@@ -214,7 +214,7 @@ void main() {
       expect(listed.first.enabled, isFalse);
     });
 
-    test('老单个订阅平滑成主订阅：不丢绑定，默认名“自家面板”', () async {
+    test('老单个订阅平滑成主订阅：不丢绑定，默认名“主订阅”', () async {
       final storage = _FakeSecureStorage();
       final service = SubscriptionService(storage: storage);
       await service.saveSubscriptionLink(_primaryUrl);
@@ -224,10 +224,72 @@ void main() {
       );
       expect(listed.length, 1);
       expect(listed.first.id, SubscriptionEntry.primaryId);
-      expect(listed.first.name, '自家面板');
+      expect(listed.first.name, '主订阅');
       expect(listed.first.url, _primaryUrl);
       expect(listed.first.enabled, isTrue);
       expect(await store.listCustom(), isEmpty);
+    });
+
+    test('主订阅改名 0.1.23：存过旧默认名“自家面板”的按新默认名“主订阅”显示', () async {
+      SharedPreferences.setMockInitialValues({
+        'primary_subscription_name': '自家面板',
+      });
+      final store = SubscriptionStore(storage: _FakeSecureStorage());
+      final listed = await store.listSubscriptions(primaryUrl: _primaryUrl);
+      expect(listed.length, 1);
+      expect(listed.first.name, '主订阅');
+    });
+
+    test('主订阅改名 0.1.23：用户自己改过的名字不动', () async {
+      SharedPreferences.setMockInitialValues({
+        'primary_subscription_name': '我的面板',
+      });
+      final store = SubscriptionStore(storage: _FakeSecureStorage());
+      final listed = await store.listSubscriptions(primaryUrl: _primaryUrl);
+      expect(listed.length, 1);
+      expect(listed.first.name, '我的面板');
+    });
+
+    test('改手动订阅：链接＋名字一起改，校验不过不保存', () async {
+      final store = SubscriptionStore(storage: _FakeSecureStorage());
+      final added = await store.addCustom(_customUrl);
+      final id = added.entry!.id;
+      expect(
+        await store.updateCustom(id, url: '', name: '新名字'),
+        '订阅链接不能为空',
+      );
+      expect(
+        await store.updateCustom(id, url: 'not a url', name: '新名字'),
+        '订阅链接不对，要以 http:// 或 https:// 开头',
+      );
+      expect(
+        await store.updateCustom(id, url: _customUrl, name: ''),
+        '订阅名字不能为空',
+      );
+      // 与别的订阅重复。
+      const otherUrl = 'https://other.example.com/sub/xyz';
+      await store.addCustom(otherUrl);
+      expect(
+        await store.updateCustom(id, url: otherUrl, name: '新名字'),
+        '这个订阅已经加过了',
+      );
+      // 主订阅不给改链接。
+      expect(
+        await store.updateCustom(
+          SubscriptionEntry.primaryId,
+          url: _customUrl,
+          name: '主订阅',
+        ),
+        '主订阅的链接由登录绑定管理，不能在这里改',
+      );
+      // 成功：链接与名字都改了，启用态不变。
+      const newUrl = 'https://new.example.com/sub/abc123';
+      expect(await store.updateCustom(id, url: newUrl, name: '新名字'), isNull);
+      final listed = await store.listCustom();
+      final updated = listed.firstWhere((e) => e.id == id);
+      expect(updated.url, newUrl);
+      expect(updated.name, '新名字');
+      expect(updated.enabled, isTrue);
     });
 
     test('没有主订阅时列表只有手动加的', () async {
@@ -292,10 +354,38 @@ void main() {
       );
       // 去重留的是主订阅那条，来源也是主订阅。
       expect(state.nodes[1].subscriptionId, SubscriptionEntry.primaryId);
-      expect(state.nodes[1].subscriptionName, '自家面板');
+      expect(state.nodes[1].subscriptionName, '主订阅');
       expect(state.nodes[2].subscriptionId, custom.id);
       expect(state.nodes[2].subscriptionName, 'airport.example.com');
       expect(service.calls, [_primaryUrl, _customUrl]);
+    });
+
+    test('只刷一条：重拉该条、其余用缓存，成功后列表跟着变', () async {
+      await buildContainer(primaryUrl: _primaryUrl);
+      final custom = await addCustom();
+      service.results[_primaryUrl] = _result([_node('自家 A')]);
+      service.results[_customUrl] = _result([
+        _node('机场 B', address: '203.0.113.2'),
+      ]);
+      await container.read(nodesProvider.notifier).refresh();
+      // 服务端多了个节点，只刷主订阅：主订阅更新，机场 B 不动。
+      service.results[_primaryUrl] = _result([
+        _node('自家 A'),
+        _node('自家 C', address: '203.0.113.3'),
+      ]);
+      final ok = await container
+          .read(nodesProvider.notifier)
+          .refreshSubscription(SubscriptionEntry.primaryId);
+      expect(ok, isTrue);
+      final state = container.read(nodesProvider);
+      expect(
+        state.nodes.map((n) => n.name).toList(),
+        ['自家 A', '自家 C', '机场 B'],
+      );
+      expect(state.nodes[2].subscriptionId, custom.id);
+      expect(state.lastUpdated, isNotNull);
+      // 只拉了主订阅这一条，机场订阅没动。
+      expect(service.calls, [_primaryUrl, _customUrl, _primaryUrl]);
     });
 
     test('两个手动订阅同时挂载：节点合并，摘要各一条', () async {
@@ -543,7 +633,7 @@ void main() {
   });
 
   group('管理页与节点页 widget', () {
-    testWidgets('管理页：列出订阅，主订阅无删除按钮，手动加的有', (
+    testWidgets('管理页：列出订阅，每条只有刷新＋编辑，删除收进菜单', (
       tester,
     ) async {
       SharedPreferences.setMockInitialValues({});
@@ -563,15 +653,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('自家面板'), findsOneWidget);
+      // 主订阅的名字行与卡片上的“主订阅”角标各出现一次。
+      expect(find.text('主订阅'), findsNWidgets(2));
       // 手动加的默认名就是 host，名字行与 host 行各出现一次。
       expect(find.text('airport.example.com'), findsNWidgets(2));
       expect(find.text('example.com'), findsOneWidget);
       expect(find.text('添加订阅'), findsOneWidget);
       expect(find.text('扫码'), findsOneWidget);
-      // 删除按钮只有手动加的那一条有。
-      expect(find.text('删除'), findsOneWidget);
-      expect(find.text('改名'), findsNWidgets(2));
+      // 每条订阅两个按钮：独立的“刷新”＋“编辑”，改名/删除收进菜单，
+      // 页面上看不到。
+      expect(find.text('刷新'), findsNWidgets(2));
+      expect(find.text('编辑'), findsNWidgets(2));
+      expect(find.text('删除'), findsNothing);
+      expect(find.text('改名'), findsNothing);
       expect(find.byType(Switch), findsNWidgets(2));
     });
 

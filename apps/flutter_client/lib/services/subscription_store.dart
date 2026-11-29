@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 一条订阅（多订阅：主订阅＋用户手动加的订阅共用这个模型）。
 ///
-/// - 主订阅（自家面板）：id 固定为 [SubscriptionEntry.primaryId]，
+/// - 主订阅：id 固定为 [SubscriptionEntry.primaryId]，
 ///   地址与令牌仍走 [SubscriptionService] 原来的存储（地址进
 ///   shared_preferences、令牌进系统密钥库），不动；
 /// - 手动加的订阅（XBoard 等机场订阅）：整条以 JSON 存进
@@ -24,13 +24,18 @@ class SubscriptionEntry {
   /// 主订阅的固定 id。
   static const String primaryId = 'primary';
 
-  /// 主订阅的默认显示名。
-  static const String primaryDefaultName = '自家面板';
+  /// 主订阅的默认显示名（0.1.23 起叫“主订阅”）。
+  static const String primaryDefaultName = '主订阅';
+
+  /// 0.1.23 之前的默认显示名：已绑定的主订阅如果存的是这个名字，
+  /// 加载时按新默认值显示（见 [SubscriptionStore.listSubscriptions]）；
+  /// 用户自己改过的名字（不是这个）一律不动。
+  static const String primaryLegacyDefaultName = '自家面板';
 
   /// 唯一 id：主订阅是 [primaryId]，手动加的是 `custom_<毫秒时间戳>`。
   final String id;
 
-  /// 显示名：手动加的默认取域名/ host，用户可改；主订阅默认“自家面板”。
+  /// 显示名：手动加的默认取域名/ host，用户可改；主订阅默认“主订阅”。
   final String name;
 
   /// 完整订阅地址（手动加的原样存、原样拿去拉，不拆令牌）。
@@ -39,7 +44,7 @@ class SubscriptionEntry {
   /// 是否启用：停用的订阅不拉、节点不显示。
   final bool enabled;
 
-  /// 是否主订阅（自家面板）。
+  /// 是否主订阅。
   final bool isPrimary;
 
   /// 地址的 host（管理页显示用；解析不出时回落完整地址）。
@@ -103,12 +108,19 @@ class SubscriptionStore {
     final entries = <SubscriptionEntry>[];
     if (primaryUrl != null && primaryUrl.isNotEmpty) {
       final prefs = await _prefsInstance;
+      // 0.1.23 改名：没存过名字、或存的是旧默认名“自家面板”的，
+      // 都按新默认名“主订阅”显示；用户自己改过的名字不动。
+      // 只在读时归一化，不回写存储（rename 写入新名字后自然不再命中）。
+      final storedName = prefs.getString(_primaryNameKey);
+      final name =
+          storedName == null ||
+                  storedName == SubscriptionEntry.primaryLegacyDefaultName
+              ? SubscriptionEntry.primaryDefaultName
+              : storedName;
       entries.add(
         SubscriptionEntry(
           id: SubscriptionEntry.primaryId,
-          name:
-              prefs.getString(_primaryNameKey) ??
-              SubscriptionEntry.primaryDefaultName,
+          name: name,
           url: primaryUrl,
           enabled: prefs.getBool(_primaryEnabledKey) ?? true,
           isPrimary: true,
@@ -199,6 +211,42 @@ class SubscriptionStore {
     );
     await _saveCustom(entries);
     return true;
+  }
+
+  /// 改一条手动加的订阅（链接＋名字一起改，管理页“编辑”入口用）。
+  /// 主订阅不给改链接（链接由登录绑定管理，见改动记录 0.1.23），
+  /// 传主订阅 id 直接返回错误。
+  /// 校验不过返回原因（没保存）：链接为空、格式不对、与别的订阅重复、
+  /// 名字为空；成功返回 null。
+  Future<String?> updateCustom(
+    String id, {
+    required String url,
+    required String name,
+  }) async {
+    if (id == SubscriptionEntry.primaryId) {
+      return '主订阅的链接由登录绑定管理，不能在这里改';
+    }
+    final trimmedUrl = url.trim();
+    if (trimmedUrl.isEmpty) return '订阅链接不能为空';
+    final urlError = validateCustomUrl(trimmedUrl);
+    if (urlError != null) return urlError;
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) return '订阅名字不能为空';
+    final entries = await listCustom();
+    final index = entries.indexWhere((e) => e.id == id);
+    if (index < 0) return '这个订阅已经不在了';
+    if (entries.any((e) => e.id != id && e.url == trimmedUrl)) {
+      return '这个订阅已经加过了';
+    }
+    entries[index] = SubscriptionEntry(
+      id: entries[index].id,
+      name: trimmedName,
+      url: trimmedUrl,
+      enabled: entries[index].enabled,
+      isPrimary: false,
+    );
+    await _saveCustom(entries);
+    return null;
   }
 
   /// 启用 / 停用（主订阅与手动加的都支持）。

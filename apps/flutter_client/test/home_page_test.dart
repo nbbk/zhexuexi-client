@@ -1199,12 +1199,12 @@ void main() {
         _node(
           '甲-A',
           subscriptionId: 'sub-a',
-          subscriptionName: '自家面板',
+          subscriptionName: '主订阅',
         ),
         _node(
           '乙-A',
           subscriptionId: 'sub-a',
-          subscriptionName: '自家面板',
+          subscriptionName: '主订阅',
         ),
         _node('丙-B', subscriptionId: 'sub-b', subscriptionName: '机场B'),
         _node(
@@ -1219,22 +1219,22 @@ void main() {
     await tester.tap(find.text('当前节点：甲-A'));
     await tester.pumpAndSettle();
     // 默认全部折叠：三个组头都在，节点一个都不显示。
-    expect(find.text('自家面板'), findsOneWidget);
+    expect(find.text('主订阅'), findsOneWidget);
     expect(find.text('机场B'), findsOneWidget);
     expect(find.text('手动添加'), findsOneWidget);
     expect(find.text('甲-A'), findsNothing);
     expect(find.text('乙-A'), findsNothing);
     expect(find.text('丙-B'), findsNothing);
     expect(find.text('丁-手'), findsNothing);
-    // 点“自家面板”展开：只看到该组的甲、乙，丙、丁还藏着。
-    await tester.tap(find.text('自家面板'));
+    // 点“主订阅”展开：只看到该组的甲、乙，丙、丁还藏着。
+    await tester.tap(find.text('主订阅'));
     await tester.pumpAndSettle();
     expect(find.text('甲-A'), findsOneWidget);
     expect(find.text('乙-A'), findsOneWidget);
     expect(find.text('丙-B'), findsNothing);
     expect(find.text('丁-手'), findsNothing);
     // 再点收起：甲、乙又藏起来。
-    await tester.tap(find.text('自家面板'));
+    await tester.tap(find.text('主订阅'));
     await tester.pumpAndSettle();
     expect(find.text('甲-A'), findsNothing);
     expect(find.text('乙-A'), findsNothing);
@@ -1279,7 +1279,7 @@ void main() {
         _node(
           '甲-A',
           subscriptionId: 'sub-a',
-          subscriptionName: '自家面板',
+          subscriptionName: '主订阅',
         ),
         _node('丙-B', subscriptionId: 'sub-b', subscriptionName: '机场B'),
       ],
@@ -1293,7 +1293,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(stub.testAllCalls, 1);
     expect(stub.testSingleCalls, 0);
-    await tester.tap(find.text('自家面板'));
+    await tester.tap(find.text('主订阅'));
     await tester.tap(find.text('机场B'));
     await tester.pumpAndSettle();
     expect(find.text('55ms'), findsNWidgets(2));
@@ -1358,12 +1358,12 @@ void main() {
         _node(
           '甲-A',
           subscriptionId: 'sub-a',
-          subscriptionName: '自家面板',
+          subscriptionName: '主订阅',
         ),
         _node(
           '乙-A',
           subscriptionId: 'sub-a',
-          subscriptionName: '自家面板',
+          subscriptionName: '主订阅',
         ),
       ],
       selected: '甲-A',
@@ -1371,7 +1371,7 @@ void main() {
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-A'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('自家面板'));
+    await tester.tap(find.text('主订阅'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('乙-A'));
     await tester.pumpAndSettle();
@@ -1379,7 +1379,7 @@ void main() {
     // 重进弹窗再展开：甲仍在乙上面，没被挪到下面、也没重排。
     await tester.tap(find.text('当前节点：乙-A'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('自家面板'));
+    await tester.tap(find.text('主订阅'));
     await tester.pumpAndSettle();
     final topA = tester.getTopLeft(find.text('甲-A')).dy;
     final topB = tester.getTopLeft(find.text('乙-A')).dy;

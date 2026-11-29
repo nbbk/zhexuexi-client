@@ -11,8 +11,8 @@ import 'subscriptions_notifier.dart';
 ///
 /// - 单条节点链接（VLESS/VMess/Trojan/SS/HY2/TUIC/AnyTLS/SOCKS5，
 ///   复用现有链接解析器）→ 单节点流程；
-/// - 自家面板订阅链接（最后一段是 `sub_` 开头的令牌）→ 主订阅绑定
-///   （走原来的主订阅单槽位，只认自家面板链接，别处来的链接不进这里）；
+/// - 主订阅链接（最后一段是 `sub_` 开头的令牌）→ 主订阅绑定
+///   （走原来的主订阅单槽位，只认主订阅链接，别处来的链接不进这里）；
 /// - 其它 http(s) 订阅链接（XBoard 等机场）→ 往多订阅列表里加一个，
 ///   不是替换（第 10 项：再加订阅就是往列表里加一个）；
 /// - 三种格式的订阅正文（sing-box JSON / Clash YAML / 链接列表，
@@ -22,7 +22,7 @@ enum ScannedContentKind {
   /// 单条节点链接。
   singleNode,
 
-  /// 自家面板订阅链接（`sub_` 令牌结尾）。
+  /// 主订阅链接（`sub_` 令牌结尾）。
   primarySubscriptionUrl,
 
   /// 其它 http(s) 订阅链接。
@@ -79,7 +79,7 @@ bool _isHttpUrl(String text) {
       uri.host.isNotEmpty;
 }
 
-/// 是不是自家面板订阅链接：最后一段是 `sub_` 开头的令牌
+/// 是不是主订阅链接：最后一段是 `sub_` 开头的令牌
 ///（与 [SubscriptionService.saveSubscriptionLink] 同一口径）。
 bool isPrimarySubscriptionLink(String url) {
   final uri = Uri.tryParse(url.trim());

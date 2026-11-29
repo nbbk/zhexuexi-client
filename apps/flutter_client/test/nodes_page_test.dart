@@ -79,6 +79,28 @@ class _StubNodesNotifier extends NodesNotifier {
     return true;
   }
 
+  /// refreshSubscription 被调了几次、最后一次刷的订阅 id
+  /// （0.1.23 组头更新测试用）。
+  int refreshSubCalls = 0;
+  String? lastRefreshId;
+
+  /// refreshSubscription 的门：设了就等它完成才回（测“更新中…”用），
+  /// 不设就立即完成。
+  Completer<bool>? refreshSubGate;
+
+  /// refreshSubscription 的返回值（默认 true；设 false 测失败提示）。
+  bool refreshSubResult = true;
+
+  @override
+  Future<bool> refreshSubscription(String id) async {
+    refreshSubCalls++;
+    lastRefreshId = id;
+    if (refreshSubGate != null) {
+      return refreshSubGate!.future;
+    }
+    return refreshSubResult;
+  }
+
   @override
   Future<bool> autoSelect() async {
     calls.add('auto');
@@ -847,6 +869,117 @@ void main() {
         // 清掉，否则测试框架报 Timer 挂起。
         expect(find.text('A1'), findsOneWidget);
         await tester.pumpAndSettle();
+      });
+    });
+
+    // 0.1.23：节点页组头“更新”按钮（照抄组头测速的模式）。
+    group('组头更新', () {
+      /// 四组：订阅 A（2 个节点）＋订阅 B（1 个节点）＋手动单节点组
+      /// （1 个节点）＋未分组（1 个节点，无订阅信息）。
+      NodesState fourGroupsState() => NodesState(
+        nodes: [
+          _node(
+            'A1',
+            NodeSource.direct,
+            subscriptionId: 'sub-a',
+            subscriptionName: '订阅A',
+          ),
+          _node(
+            'A2',
+            NodeSource.direct,
+            subscriptionId: 'sub-a',
+            subscriptionName: '订阅A',
+          ),
+          _node(
+            'B1',
+            NodeSource.direct,
+            subscriptionId: 'sub-b',
+            subscriptionName: '订阅B',
+          ),
+          _node(
+            '手1',
+            NodeSource.direct,
+            subscriptionId: 'single_nodes',
+            subscriptionName: '手动添加',
+          ),
+          _node('散1', NodeSource.direct),
+        ],
+        status: NodesStatus.loaded,
+      );
+
+      testWidgets('组头有“更新”按钮：只有订阅组有，点后只刷该组', (
+        tester,
+      ) async {
+        final stub = await _pumpPage(tester, fourGroupsState());
+        // 四组里只有两个订阅组有“更新”，手动单节点组与未分组组没有。
+        expect(find.text('更新'), findsNWidgets(2));
+
+        await tester.tap(find.text('更新').first);
+        await tester.pumpAndSettle();
+        expect(stub.refreshSubCalls, 1);
+        expect(stub.lastRefreshId, 'sub-a');
+      });
+
+      testWidgets('点组头“更新”不触发展开/收起', (tester) async {
+        final stub = await _pumpPage(tester, fourGroupsState());
+        await tester.tap(find.text('更新').first);
+        await tester.pumpAndSettle();
+        expect(stub.refreshSubCalls, 1);
+        // 四组都还是折叠的：节点行没渲染出来。
+        expect(find.text('A1'), findsNothing);
+        expect(find.text('B1'), findsNothing);
+        expect(find.text('手1'), findsNothing);
+        expect(find.text('散1'), findsNothing);
+      });
+
+      testWidgets('更新进行中：该组按钮变“更新中…”、该组“测速”禁用', (
+        tester,
+      ) async {
+        final stub = await _pumpPage(tester, fourGroupsState());
+        stub.refreshSubGate = Completer<bool>();
+        await tester.tap(find.text('更新').first);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('更新中…'), findsOneWidget);
+        // A 组正在更新，它的“测速”已禁用：再点不重复测。
+        await tester.tap(find.text('测速').first);
+        await tester.pump();
+        expect(stub.testGroupCalls, 0);
+        // 另一组（B 组）的“更新”不受影响，仍可点。
+        await tester.tap(find.text('更新').first);
+        await tester.pump();
+        expect(stub.refreshSubCalls, 2);
+        expect(stub.lastRefreshId, 'sub-b');
+
+        stub.refreshSubGate!.complete(true);
+        await tester.pumpAndSettle();
+        expect(find.text('更新'), findsNWidgets(2));
+        expect(find.text('更新中…'), findsNothing);
+      });
+
+      testWidgets('测速中时组头“更新”禁用，不重复刷', (tester) async {
+        final state = fourGroupsState();
+        final stub = await _pumpPage(
+          tester,
+          state.copyWith(testingSpeed: true),
+        );
+        await tester.tap(find.text('更新').first);
+        await tester.pump();
+        expect(stub.refreshSubCalls, 0);
+        // 点禁用的“更新”不会重复刷，但手势会落到外层 InkWell 上把
+        // 组展开（与组头“测速”同一做法）；行入场动画的延时要跑完，
+        // 末尾 pumpAndSettle 清掉，否则测试框架报 Timer 挂起。
+        expect(find.text('A1'), findsOneWidget);
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('更新失败弹 SnackBar 提示', (tester) async {
+        final stub = await _pumpPage(tester, fourGroupsState());
+        stub.refreshSubResult = false;
+        await tester.tap(find.text('更新').first);
+        await tester.pumpAndSettle();
+        expect(stub.refreshSubCalls, 1);
+        expect(find.text('「订阅A」刷新失败，原因见列表'), findsOneWidget);
       });
     });
   });

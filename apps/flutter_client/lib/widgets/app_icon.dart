@@ -83,6 +83,9 @@ class AppIcons {
   /// 编辑（Icons.edit_outlined）。
   static const IconData pencil = LucideIcons.pencil;
 
+  /// 复制（Icons.copy_outlined）。
+  static const IconData copy = LucideIcons.copy;
+
   /// 删除 / 清除（Icons.delete_outline、Icons.delete_sweep_outlined）。
   static const IconData trash = LucideIcons.trash;
 

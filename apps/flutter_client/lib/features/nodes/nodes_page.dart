@@ -12,6 +12,7 @@ import '../../core/app_tokens.dart';
 import '../../core/node_model.dart';
 import '../../services/content_intake.dart';
 import '../../services/nodes_notifier.dart';
+import '../../services/single_node_store.dart';
 import '../../widgets/glass_card.dart';
 import 'node_detail_page.dart';
 import 'scan_page.dart';
@@ -37,6 +38,13 @@ import 'subscriptions_page.dart';
 /// 复用一键测速的同一套逻辑），其他组不动；测速中该组按钮变“测速中…”、
 /// 其他测速入口禁用时它也禁用；点它不触发展开/收起。
 /// 组头的测速态由组头自己 select（见 [_GroupHeader]），不经过整页重建。
+///
+/// 组头更新（0.1.23，照抄组头测速的模式）：每组组头右侧“测速”按钮
+/// 的左边有个“更新”按钮（只订阅组有，手动单节点组与未分组组没有），
+/// 只重拉该组对应的那一条订阅（[NodesNotifier.refreshSubscription]，
+/// 其余用缓存重建）；更新中该组按钮变“更新中…”、该组测速按钮禁用，
+/// 测速中时更新按钮也禁用；点它不触发展开/收起；成功后节点列表
+/// 自动更新、底部“上次更新”跟着变，失败弹 SnackBar。
 ///
 /// 性能（UI 优化）：页面只监听结构性数据（状态、节点集合、选中、
 /// 失败数、测速进度、提示文案），单个节点的延迟变化不触发整页重建——
@@ -342,6 +350,25 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     }
   }
 
+  /// 正在更新的订阅组（分组键，见 [_subscriptionGroupKey]）：
+  /// 只记在页面 State 里，更新完就清掉。
+  final Set<String> _refreshingGroups = {};
+
+  /// 只刷一订阅组（组头“更新”入口，见 [_GroupHeader]）：只重拉该组
+  /// 对应的那一条订阅（[NodesNotifier.refreshSubscription]，其余用缓存
+  /// 重建），成功后节点列表自动更新、底部“上次更新”跟着变；
+  /// 失败弹 SnackBar（复用订阅管理页单个刷新的提示写法）。
+  Future<void> _refreshGroup(String groupKey, String title) async {
+    if (_refreshingGroups.contains(groupKey)) return;
+    setState(() => _refreshingGroups.add(groupKey));
+    final ok = await ref
+        .read(nodesProvider.notifier)
+        .refreshSubscription(groupKey);
+    if (!mounted) return;
+    setState(() => _refreshingGroups.remove(groupKey));
+    if (!ok) _showSnack('「$title」刷新失败，原因见列表');
+  }
+
   /// 测速口径提示文案：没测过时讲清两种口径的区别；测过后写明上次
   /// 测的是哪种口径、几点测的，失败的按原因分开数（超时不可达 vs
   /// 其他连接失败），别让用户以为两个口径的数能直接比。
@@ -379,7 +406,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   }
 
   /// 粘贴框提交：订阅链接、单条节点链接、订阅正文都走 [handleContent]
-  /// 分流——自家面板链接进主订阅绑定，其它订阅链接往多订阅列表里
+  /// 分流——主订阅链接进主订阅绑定，其它订阅链接往多订阅列表里
   /// 加一个（不顶掉旧的），节点链接加为单节点。
   /// 默认读未绑定态的框；失败态传它自己的框。
   Future<void> _submitPastedLink([
@@ -564,7 +591,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     };
   }
 
-  /// 未绑定：粘贴订阅链接或单条节点链接的入口（自家面板链接进主订阅
+  /// 未绑定：粘贴订阅链接或单条节点链接的入口（主订阅链接进主订阅
   /// 绑定，其它订阅链接往多订阅列表里加，节点链接加为单节点，
   /// 见 [_submitPastedLink]）。
   /// 链接只拆成地址与令牌分开存，令牌进系统密钥库。
@@ -840,6 +867,13 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     // 展开态按分组键记（不是按标题：同名不同订阅的键不同，
     // 各自独立折叠/展开）。
     final expanded = _expandedGroups.contains(groupKey);
+    // 只有订阅组才有“更新”按钮（见 [_GroupHeader]）：手动单节点组
+    // （订阅 id 是 `single_nodes`）和未分组组没有可刷新的订阅。
+    final firstSubId = nodes.first.subscriptionId?.trim();
+    final refreshable =
+        firstSubId != null &&
+        firstSubId.isNotEmpty &&
+        firstSubId != SingleNodeStore.singleNodesId;
     return [
       SliverToBoxAdapter(
         child: _GroupHeader(
@@ -855,6 +889,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             }
           }),
           onTestGroup: () => _testGroup(groupKey, nodes),
+          refreshable: refreshable,
+          refreshing: _refreshingGroups.contains(groupKey),
+          onRefreshGroup: () => _refreshGroup(groupKey, title),
         ),
       ),
       if (expanded)
@@ -896,10 +933,15 @@ class _NodesPageState extends ConsumerState<NodesPage> {
 /// 右侧有个“测速”小按钮：只测该组内的节点（0.1.15，照抄首页节点
 /// 弹窗组头的做法）；测速中变“测速中…”、其他测速入口禁用时它也
 /// 禁用；点它不触发展开/收起（按钮自己吃掉点击）。
+/// “测速”左边还有个“更新”小按钮（0.1.23，只订阅组有）：只重拉该组
+/// 对应的那一条订阅；更新中变“更新中…”、该组测速按钮禁用，测速中时
+/// 更新按钮也禁用；点它同样不触发展开/收起。
 /// 测速态自己 select（只读 testingGroupKey／testingSpeed／
 /// testingSingleNodeKey 三个字段）：一键测速与组测速进行中时
 /// testingSpeed 为真，组头按钮禁用；正在测这一组时 testingGroupKey
 /// 是本组 key，按钮变“测速中…”；不经过整页重建（见文件头注释）。
+/// 更新态不经过 provider：正在更新的组记在页面 State 里（见
+/// [_NodesPageState._refreshingGroups]），经构造参数传进来。
 class _GroupHeader extends ConsumerWidget {
   const _GroupHeader({
     required this.groupKey,
@@ -908,6 +950,9 @@ class _GroupHeader extends ConsumerWidget {
     required this.expanded,
     required this.onTap,
     required this.onTestGroup,
+    required this.refreshable,
+    required this.refreshing,
+    required this.onRefreshGroup,
   });
 
   final String groupKey;
@@ -918,6 +963,15 @@ class _GroupHeader extends ConsumerWidget {
 
   /// 点“测速”只测这一组。
   final VoidCallback onTestGroup;
+
+  /// 该组有没有可刷新的订阅（订阅组才有；手动单节点组与未分组组没有）。
+  final bool refreshable;
+
+  /// 正在刷新这一组（按钮变“更新中…”、该组测速按钮禁用）。
+  final bool refreshing;
+
+  /// 点“更新”只刷这一组对应的订阅。
+  final VoidCallback onRefreshGroup;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -965,8 +1019,29 @@ class _GroupHeader extends ConsumerWidget {
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
+            if (refreshable)
+              TextButton(
+                onPressed:
+                    (refreshing || testingAny) ? null : onRefreshGroup,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const AppIcon(
+                      icon: AppIcons.refresh,
+                      size: AppIconSize.sm,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(refreshing ? '更新中…' : '更新'),
+                  ],
+                ),
+              ),
             TextButton(
-              onPressed: testingAny ? null : onTestGroup,
+              onPressed:
+                  (testingAny || refreshing) ? null : onTestGroup,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,

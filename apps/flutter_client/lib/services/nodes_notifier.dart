@@ -266,7 +266,7 @@ class SubscriptionSummary {
   /// 显示名。
   final String name;
 
-  /// 是否主订阅（自家面板）。
+  /// 是否主订阅。
   final bool isPrimary;
 
   /// 是否启用。
@@ -662,7 +662,7 @@ class NodesNotifier extends Notifier<NodesState> {
         final url = await service.readSubscriptionUrl();
         if (url == null) continue;
         final result = await service.fetchNodes(subscriptionUrl: url);
-        // 换地址后主订阅的显示名不变（仍是“自家面板”或用户改过的名）。
+        // 换地址后主订阅的显示名不变（仍是“主订阅”或用户改过的名）。
         final entries = await _loadEntries();
         var entry = const SubscriptionEntry(
           id: SubscriptionEntry.primaryId,

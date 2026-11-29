@@ -43,6 +43,17 @@ class SubscriptionsNotifier extends Notifier<List<SubscriptionEntry>> {
     return ok;
   }
 
+  /// 改一条手动加的订阅（链接＋名字，管理页“编辑”入口用）：
+  /// 校验不过返回原因（没保存）；保存成功返回 null，调用方接着重拉。
+  /// 主订阅不给改链接（链接由登录绑定管理），返回错误文案。
+  Future<String?> edit(String id, String url, String name) async {
+    final store = ref.read(subscriptionStoreProvider);
+    final error = await store.updateCustom(id, url: url, name: name);
+    if (error != null) return error;
+    await load();
+    return null;
+  }
+
   /// 启用 / 停用；改完立刻重拉，节点列表跟着变。
   Future<bool> setEnabled(String id, bool enabled) async {
     final store = ref.read(subscriptionStoreProvider);

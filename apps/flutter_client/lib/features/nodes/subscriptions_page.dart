@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,12 +16,16 @@ import '../../widgets/glass_card.dart';
 import 'scan_page.dart';
 
 /// 订阅管理页：订阅列表（名字、地址 host、启用开关、节点数、
-/// 流量/到期摘要、上次刷新/报错）＋添加＋删除＋改名＋启用/停用
-/// ＋刷新（单个刷新与全部刷新）。
+/// 流量/到期摘要、上次刷新/报错）＋添加＋启用/停用
+/// ＋刷新（单个刷新与全部刷新）＋操作菜单。
 ///
+/// 每条订阅两个按钮（0.1.23）：独立的“刷新”按钮＋“编辑”按钮；
+/// 点“编辑”弹出菜单：手动加的订阅是编辑订阅（链接＋名字）／
+/// 复制链接／删除订阅，主订阅是改名／复制链接。
 /// 入口在节点页（粘贴入口附近的“管理订阅”按钮）。主订阅在列表里
-/// 只支持改名/启用/刷新，不给删除按钮（解绑走现有的“退出登录/
-/// 换绑”清除绑定流程，不在这里另起一套，避免跟远程配置打架）。
+/// 只支持改名/启用/刷新/复制链接，不给删除按钮（解绑走现有的
+/// “退出登录/换绑”清除绑定流程，不在这里另起一套，避免跟远程配置
+/// 打架），也不给改链接入口（链接由登录绑定管理，下次登录会重写）。
 /// 界面沿用客户端原定的简洁列表风格＋共用毛玻璃卡片与品牌色，
 /// 不照抄别的客户端的卡片样式；图标统一用 Material Icons 的
 /// outlined 细线型（与客户端现有图标同一套），大小与线条一致。
@@ -147,7 +152,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                 child: _entries.isEmpty
                     ? Center(
                         child: Text(
-                          '还没有订阅，在上面粘贴订阅链接或扫码添加，\n或在节点页绑定自家面板的订阅。',
+                          '还没有订阅，在上面粘贴订阅链接或扫码添加，\n或在节点页绑定主订阅。',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: appThemeTokensOf(context).secondaryText,
@@ -412,24 +417,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                       ),
                 label: const Text('刷新'),
               ),
-              TextButton.icon(
-                onPressed: () => _onRename(entry),
-                icon: const AppIcon(
-                  icon: AppIcons.pencil,
-                  size: AppIconSize.sm,
-                ),
-                label: const Text('改名'),
-              ),
-              // 主订阅不给删除按钮：解绑走现有的退出登录/换绑流程。
-              if (!entry.isPrimary)
-                TextButton.icon(
-                  onPressed: () => _onDelete(entry),
-                  icon: const AppIcon(
-                    icon: AppIcons.trash,
-                    size: AppIconSize.sm,
-                  ),
-                  label: const Text('删除'),
-                ),
+              _buildEditMenuButton(entry),
             ],
           ),
         ],
@@ -477,6 +465,103 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     if (!mounted) return;
     setState(() => _refreshingIds.remove(entry.id));
     if (!ok) _showSnack('「${entry.name}」刷新失败，原因见列表');
+  }
+
+  /// 每条订阅的操作菜单（0.1.23）：原来一排的改名／删除收进“编辑”
+  /// 菜单，刷新保留独立按钮（不动）。
+  /// 手动加的：编辑订阅（链接＋名字）／复制链接／删除订阅；
+  /// 主订阅：改名／复制链接（链接由登录绑定管理，不给改；不给删除，
+  /// 解绑走退出登录／换绑）。
+  Widget _buildEditMenuButton(SubscriptionEntry entry) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return PopupMenuButton<String>(
+      onSelected: (value) => _onMenuSelected(entry, value),
+      itemBuilder: (context) => [
+        if (entry.isPrimary)
+          const PopupMenuItem<String>(value: 'rename', child: Text('改名'))
+        else
+          const PopupMenuItem<String>(
+            value: 'edit',
+            child: Text('编辑订阅'),
+          ),
+        const PopupMenuItem<String>(value: 'copy', child: Text('复制链接')),
+        if (!entry.isPrimary)
+          const PopupMenuItem<String>(
+            value: 'delete',
+            child: Text('删除订阅'),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppIcon(
+              icon: AppIcons.pencil,
+              size: AppIconSize.sm,
+              color: primary,
+            ),
+            const SizedBox(width: 4),
+            Text('编辑', style: TextStyle(color: primary)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onMenuSelected(SubscriptionEntry entry, String value) async {
+    switch (value) {
+      case 'edit':
+        await _onEdit(entry);
+      case 'rename':
+        await _onRename(entry);
+      case 'copy':
+        await _onCopyLink(entry);
+      case 'delete':
+        await _onDelete(entry);
+    }
+  }
+
+  /// 复制这条订阅的链接到剪贴板（只读操作，主订阅也给）。
+  Future<void> _onCopyLink(SubscriptionEntry entry) async {
+    await Clipboard.setData(ClipboardData(text: entry.url));
+    if (!mounted) return;
+    _showSnack('已复制');
+  }
+
+  /// 编辑一条手动加的订阅（链接＋名字，菜单“编辑订阅”入口）：
+  /// 两个字段都能改；链接必填、沿用加订阅时的同一套校验（格式、
+  /// 与别的订阅重复时提示），名字沿用改名的规则（去首尾空白、
+  /// 不能为空）；校验不过留在弹窗里提示、不保存。
+  /// 保存后自动重拉一次该订阅（节点列表跟着更新）；重拉失败弹提示
+  /// 说明原因，但新链接保留（不静默回滚，可再进编辑改）。
+  Future<void> _onEdit(SubscriptionEntry entry) async {
+    final otherUrls = _entries
+        .where((e) => e.id != entry.id)
+        .map((e) => e.url)
+        .toList();
+    final result = await showAppDialog<({String url, String name})>(
+      context: context,
+      builder: (dialogContext) => _EditSubscriptionDialog(
+        entry: entry,
+        otherUrls: otherUrls,
+      ),
+    );
+    if (result == null) return;
+    if (result.url == entry.url && result.name == entry.name) return;
+    final saveError = await ref
+        .read(subscriptionsProvider.notifier)
+        .edit(entry.id, result.url, result.name);
+    if (!mounted) return;
+    if (saveError != null) {
+      _showSnack(saveError);
+      return;
+    }
+    final ok = await ref
+        .read(subscriptionsProvider.notifier)
+        .refreshOne(entry.id);
+    if (!mounted) return;
+    if (!ok) _showSnack('「${result.name}」刷新失败，原因见列表');
   }
 
   Future<void> _onRename(SubscriptionEntry entry) async {
@@ -530,5 +615,131 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     );
     if (ok != true) return;
     await ref.read(subscriptionsProvider.notifier).remove(entry.id);
+  }
+}
+
+/// 编辑订阅弹窗（链接＋名字，菜单“编辑订阅”入口）。
+///
+/// 输入框的控制器归弹窗自己的 State 管、弹窗 dispose 时才 dispose：
+/// 控制器不能建在外面（`_onEdit` 里建、弹窗一关就 dispose 会炸——
+/// showAppDialog 的退出动画期间弹窗还在树上，页面一重建就会摸到
+/// 已 dispose 的控制器）。
+class _EditSubscriptionDialog extends StatefulWidget {
+  const _EditSubscriptionDialog({required this.entry, required this.otherUrls});
+
+  final SubscriptionEntry entry;
+  final List<String> otherUrls;
+
+  /// 编辑弹窗的校验（与加订阅同一套口径）：链接必填、格式合法、
+  /// 不与别的订阅重复；名字不能为空。合法返回 null。
+  static String? validate(String url, String name, List<String> otherUrls) {
+    if (url.isEmpty) return '订阅链接不能为空';
+    final urlError = SubscriptionStore.validateCustomUrl(url);
+    if (urlError != null) return urlError;
+    if (otherUrls.contains(url)) return '这个订阅已经加过了';
+    if (name.isEmpty) return '订阅名字不能为空';
+    return null;
+  }
+
+  @override
+  State<_EditSubscriptionDialog> createState() =>
+      _EditSubscriptionDialogState();
+}
+
+class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
+  late final TextEditingController _linkController;
+  late final TextEditingController _nameController;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _linkController = TextEditingController(text: widget.entry.url);
+    _nameController = TextEditingController(text: widget.entry.name);
+  }
+
+  @override
+  void dispose() {
+    _linkController.dispose();
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('编辑订阅'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _linkController,
+            decoration: InputDecoration(
+              hintText: '订阅链接',
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: '复制链接',
+                onPressed: () async {
+                  final text = _linkController.text.trim();
+                  if (text.isEmpty) return;
+                  await Clipboard.setData(ClipboardData(text: text));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('已复制')),
+                    );
+                  }
+                },
+                icon: const AppIcon(
+                  icon: AppIcons.copy,
+                  size: AppIconSize.sm,
+                ),
+              ),
+            ),
+            keyboardType: TextInputType.url,
+            maxLines: 3,
+            minLines: 1,
+          ),
+          const SizedBox(height: AppTokens.spacingSm),
+          TextField(
+            controller: _nameController,
+            decoration: const InputDecoration(
+              hintText: '订阅名字',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppTokens.spacingXs),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final url = _linkController.text.trim();
+            final name = _nameController.text.trim();
+            final validation = _EditSubscriptionDialog.validate(
+              url,
+              name,
+              widget.otherUrls,
+            );
+            if (validation != null) {
+              setState(() => _error = validation);
+              return;
+            }
+            Navigator.pop(context, (url: url, name: name));
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    );
   }
 }
