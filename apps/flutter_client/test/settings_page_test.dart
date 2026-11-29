@@ -35,8 +35,7 @@ class _FakePlugin extends FlutterSingBox {
   // 0.1.9：日志流也桩掉——真实现走 EventChannel `log_event`，
   // 测试里无原生实现，listen 会报 MissingPluginException。
   @override
-  Stream<List<ClientLog>> get logStream =>
-      Stream<List<ClientLog>>.empty();
+  Stream<List<ClientLog>> get logStream => Stream<List<ClientLog>>.empty();
 
   @override
   Future<void> init() async {}
@@ -155,9 +154,7 @@ void main() {
           ),
           ...extraOverrides,
         ],
-        child: const MaterialApp(
-          home: Scaffold(body: SettingsPage()),
-        ),
+        child: const MaterialApp(home: Scaffold(body: SettingsPage())),
       ),
     );
     await tester.pumpAndSettle();
@@ -181,9 +178,7 @@ void main() {
   /// 读回写盘的配置：真实文件 IO，必须包在 runAsync 里（测试体是
   /// fake-async 区，裸 await 真实 IO 会死锁，见本片模式切换测试
   /// 的定位过程）。
-  Future<Map<String, dynamic>> readWrittenConfig(
-    WidgetTester tester,
-  ) async {
+  Future<Map<String, dynamic>> readWrittenConfig(WidgetTester tester) async {
     late final String content;
     await tester.runAsync(() async {
       content = await File(configPath).readAsString();
@@ -200,7 +195,7 @@ void main() {
     expect(find.text('订阅自动更新'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.24'), findsOneWidget);
+    expect(find.text('0.1.25'), findsOneWidget);
     // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
     expect(find.text('TUN 模式'), findsNothing);
     expect(find.text('导出诊断包'), findsNothing);
@@ -214,14 +209,8 @@ void main() {
     expect(find.text('清除缓存'), findsOneWidget);
   });
 
-  testWidgets('模式切换入口：点全局模式，配置写盘 final 指 Proxy', (
-    tester,
-  ) async {
-    await pumpSettings(
-      tester,
-      nodes: [_node('日本-直连')],
-      selected: '日本-直连',
-    );
+  testWidgets('模式切换入口：点全局模式，配置写盘 final 指 Proxy', (tester) async {
+    await pumpSettings(tester, nodes: [_node('日本-直连')], selected: '日本-直连');
     await tapAsync(tester, find.text('全局模式'));
     final config = await readWrittenConfig(tester);
     expect((config['route'] as Map)['final'], 'Proxy');
@@ -237,9 +226,7 @@ void main() {
     expect(prefs.getBool('settings_auto_update'), isFalse);
   });
 
-  testWidgets('通知行：副标题只写新版本提醒，不再写后续版本接入', (
-    tester,
-  ) async {
+  testWidgets('通知行：副标题只写新版本提醒，不再写后续版本接入', (tester) async {
     await pumpSettings(tester);
     expect(find.text('通知'), findsOneWidget);
     expect(find.text('新版本提醒'), findsOneWidget);
@@ -247,27 +234,20 @@ void main() {
     expect(find.textContaining('后续版本接入'), findsNothing);
   });
 
-  testWidgets('DNS 配置查看：DoH 双路可见，写明不可关闭', (
-    tester,
-  ) async {
+  testWidgets('DNS 配置查看：DoH 双路可见，写明不可关闭', (tester) async {
     await pumpSettings(tester);
     await expandAdvanced(tester);
     await tester.tap(find.text('DNS 配置'));
     await tester.pumpAndSettle();
     expect(find.text('DoH https://223.5.5.5/dns-query'), findsOneWidget);
     expect(find.text('DoH https://8.8.8.8/dns-query（经代理出站）'), findsOneWidget);
-    expect(
-      find.text('规则模式默认走代理 DNS；.cn 始终直连解析'),
-      findsOneWidget,
-    );
+    expect(find.text('规则模式默认走代理 DNS；.cn 始终直连解析'), findsOneWidget);
     expect(find.text('防泄漏不可关闭'), findsOneWidget);
     // 全配置摘要里没有明文 UDP 服务器写法。
     expect(find.textContaining('udp'), findsNothing);
   });
 
-  testWidgets('自定义规则：添加成功进列表；重复添加提示且不重复', (
-    tester,
-  ) async {
+  testWidgets('自定义规则：添加成功进列表；重复添加提示且不重复', (tester) async {
     await pumpSettings(tester);
     await expandAdvanced(tester);
     expect(find.text('暂无自定义规则，默认按内置规则分流'), findsOneWidget);
@@ -303,11 +283,7 @@ void main() {
   });
 
   testWidgets('TUN 开关：默认开启，关掉后 tun 入站消失、再打开又出现', (tester) async {
-    await pumpSettings(
-      tester,
-      nodes: [_node('日本-直连')],
-      selected: '日本-直连',
-    );
+    await pumpSettings(tester, nodes: [_node('日本-直连')], selected: '日本-直连');
     await expandAdvanced(tester);
     // 默认开：点一次关掉，配置里只剩 mixed 入站。
     await tapAsync(tester, find.text('TUN 模式'));
@@ -323,22 +299,16 @@ void main() {
     expect((inbounds[1] as Map)['tag'], 'tun-in');
   });
 
-  testWidgets('局域网代理开关：默认关闭，打开后 mixed 监听 0.0.0.0＋写 users、再关回去', (
-    tester,
-  ) async {
-    await pumpSettings(
-      tester,
-      nodes: [_node('日本-直连')],
-      selected: '日本-直连',
-    );
+  testWidgets('局域网代理开关：默认关闭，打开后 mixed 监听 0.0.0.0＋写 users、再关回去', (tester) async {
+    await pumpSettings(tester, nodes: [_node('日本-直连')], selected: '日本-直连');
     await expandAdvanced(tester);
     // 默认关：点一次打开，mixed 改听 0.0.0.0。
     await tapAsync(tester, find.text('局域网代理'));
     var config = await readWrittenConfig(tester);
     var inbounds = config['inbounds'] as List;
-    var mixed = inbounds
-        .cast<Map<String, dynamic>>()
-        .firstWhere((inbound) => inbound['tag'] == 'mixed-in');
+    var mixed = inbounds.cast<Map<String, dynamic>>().firstWhere(
+      (inbound) => inbound['tag'] == 'mixed-in',
+    );
     expect(mixed['listen'], '0.0.0.0');
     expect(mixed['listen_port'], 2080);
     // 鉴权默认开：users 里是默认用户名＋自动生成的 12 位密码。
@@ -350,9 +320,9 @@ void main() {
     await tapAsync(tester, find.text('局域网代理'));
     config = await readWrittenConfig(tester);
     inbounds = config['inbounds'] as List;
-    mixed = inbounds
-        .cast<Map<String, dynamic>>()
-        .firstWhere((inbound) => inbound['tag'] == 'mixed-in');
+    mixed = inbounds.cast<Map<String, dynamic>>().firstWhere(
+      (inbound) => inbound['tag'] == 'mixed-in',
+    );
     expect(mixed['listen'], '127.0.0.1');
     expect(mixed.containsKey('users'), isFalse);
   });
@@ -381,6 +351,8 @@ void main() {
   testWidgets('清除缓存：确认后提示已清除，节点延迟清零', (tester) async {
     final node = _node('日本-直连');
     node.latencyMs = 123;
+    // 0.1.25：夹具模拟“刚测到”的结果，时间一起写。
+    node.latencyAt = DateTime.now();
     await pumpSettings(tester, nodes: [node], selected: '日本-直连');
     await expandAdvanced(tester);
     await tester.tap(find.text('清除缓存'));
@@ -391,25 +363,19 @@ void main() {
     expect(node.latencyMs, isNull);
   });
 
-  testWidgets('检查更新：拉不到配置时报检查失败，不假装已检查', (
-    tester,
-  ) async {
+  testWidgets('检查更新：拉不到配置时报检查失败，不假装已检查', (tester) async {
     // 地址链为空：一次都不拉，直接 failed。
     final failing = RemoteConfigService(configUrls: const []);
     await pumpSettings(
       tester,
-      extraOverrides: [
-        remoteConfigServiceProvider.overrideWithValue(failing),
-      ],
+      extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.24'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.25'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
-  testWidgets('检查更新：全部地址都 404 时报远程配置暂未发布，不说网络问题', (
-    tester,
-  ) async {
+  testWidgets('检查更新：全部地址都 404 时报远程配置暂未发布，不说网络问题', (tester) async {
     // 假 Dio：任何地址都以 DioException 抛 404（服务端缺口：配置还没发布）。
     final dio = Dio();
     dio.interceptors.add(
@@ -435,12 +401,10 @@ void main() {
     );
     await pumpSettings(
       tester,
-      extraOverrides: [
-        remoteConfigServiceProvider.overrideWithValue(service),
-      ],
+      extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.24'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.25'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -452,9 +416,8 @@ void main() {
     // 真实 IO 永远等不到完成，见 readWrittenConfig 的注释）。
     late final String envelope;
     await tester.runAsync(() async {
-      envelope = await File(
-        'test/fixtures/remote_config_v1.json',
-      ).readAsString();
+      envelope = await File('test/fixtures/remote_config_v1.json')
+          .readAsString();
     });
     final dio = Dio();
     dio.interceptors.add(
@@ -476,12 +439,10 @@ void main() {
     );
     await pumpSettings(
       tester,
-      extraOverrides: [
-        remoteConfigServiceProvider.overrideWithValue(service),
-      ],
+      extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.24'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.25'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 
@@ -489,6 +450,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final node = _node('日本-直连');
     node.latencyMs = 123;
+    // 0.1.25：夹具模拟“刚测到”的结果，时间一起写，清除后应连时间一起清掉。
+    node.latencyAt = DateTime.now();
     final node2 = _node('韩国-直连');
     node2.latencyFailed = true;
     final container = ProviderContainer(
@@ -506,6 +469,7 @@ void main() {
     final state = container.read(nodesProvider);
     expect(state.nodes.length, 2);
     expect(state.nodes[0].latencyMs, isNull);
+    expect(state.nodes[0].latencyAt, isNull);
     expect(state.nodes[1].latencyFailed, isFalse);
     expect(state.speedTestAt, isNull);
   });
@@ -580,9 +544,7 @@ void main() {
     expect(find.textContaining('发现新版本'), findsNothing);
   });
 
-  testWidgets('检查应用更新：两条通道都失败时报原因，不说已是最新', (
-    tester,
-  ) async {
+  testWidgets('检查应用更新：两条通道都失败时报原因，不说已是最新', (tester) async {
     await pumpSettings(
       tester,
       extraOverrides: [
@@ -590,9 +552,7 @@ void main() {
           AppUpdater(
             sources: [
               _StubUpdateSource(
-                error: const UpdateException.notFound(
-                  'GitHub 上还没有 Release。',
-                ),
+                error: const UpdateException.notFound('GitHub 上还没有 Release。'),
               ),
               _StubUpdateSource(
                 name: '自托管',
@@ -639,9 +599,7 @@ void main() {
     );
     await pumpSettings(
       tester,
-      extraOverrides: [
-        remoteConfigServiceProvider.overrideWithValue(service),
-      ],
+      extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
     // 先一句定性，再逐条列原因（两个地址各一条）。

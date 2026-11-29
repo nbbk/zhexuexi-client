@@ -13,6 +13,7 @@ import '../../core/node_model.dart';
 import '../../services/content_intake.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/single_node_store.dart';
+import '../../services/speed_result_store.dart';
 import '../../widgets/glass_card.dart';
 import 'node_detail_page.dart';
 import 'scan_page.dart';
@@ -1096,6 +1097,8 @@ class _NodeRow extends ConsumerWidget {
           latencyMs: current.latencyMs,
           failed: current.latencyFailed,
           failureReason: current.latencyFailureReason,
+          latencyAt: current.latencyAt,
+          latencyDirect: current.latencyDirect,
           selected: s.selectedNodeName == current.name,
           testingThis: s.testingSingleNodeKey == current.dedupKey,
           testingAll: s.testingSpeed,
@@ -1106,7 +1109,11 @@ class _NodeRow extends ConsumerWidget {
     final latencyMs = live?.latencyMs ?? node.latencyMs;
     final failed = live?.failed ?? node.latencyFailed;
     final failureReason = live?.failureReason ?? node.latencyFailureReason;
-    final direct = live?.direct ?? false;
+    final latencyAt = live?.latencyAt ?? node.latencyAt;
+    // 0.1.25：过期（超过 30 分钟）的结果灰显；口径优先用本节点上次
+    // 测到的那一次（恢复的值），没有时才用最近一轮的口径。
+    final stale = latencyMs != null && !SpeedResultStore.isFresh(latencyAt);
+    final direct = live?.latencyDirect ?? live?.direct ?? false;
     final isSelected = live?.selected ?? false;
     final testingThis = live?.testingThis ?? false;
     final testingAll = live?.testingAll ?? false;
@@ -1201,6 +1208,8 @@ class _NodeRow extends ConsumerWidget {
                   testingThis: testingThis,
                   testingAll: testingAll,
                   direct: direct,
+                  stale: stale,
+                  latencyAt: latencyAt,
                 ),
                 // 详情/编辑：铅笔进详情页（OpenContainer 450ms）；
                 // 点铅笔只进详情、不选中（手势仲裁内层优先）。
@@ -1236,10 +1245,24 @@ class _NodeRow extends ConsumerWidget {
   }
 }
 
+/// 过期延迟的 tooltip 文案（0.1.25）：“X分钟前 / X小时前 / X天前”。
+/// 时间为 null（理论上到不了这里，防御一下）时只写“之前”。
+String _staleAgoText(DateTime? at) {
+  if (at == null) return '之前';
+  final minutes = DateTime.now().difference(at).inMinutes;
+  if (minutes < 1) return '刚才';
+  if (minutes < 60) return '$minutes分钟前';
+  final hours = minutes ~/ 60;
+  if (hours < 24) return '$hours小时前';
+  return '${hours ~/ 24}天前';
+}
+
 /// 延迟芯片（可点）：点一下只测这一个节点。
 ///
 /// - 测速中：芯片转圈（只这一行转，其他行不动）；
 /// - 测完：延迟数字本身用绿色（问题 4：通了就是绿字毫秒数）；
+/// - 过期（0.1.25）：超过 30 分钟的结果灰字显示（不是绿色），
+///   长按看是多久前测的；
 /// - 失败：只显示一个红色圆点，不再写“测速失败”四个字；
 /// - 没测过：灰字“未测速”；
 /// - 长按看 tooltip：测到的写明是哪种口径（直连延迟还是代理延迟，
@@ -1256,6 +1279,8 @@ class _LatencyChip extends ConsumerWidget {
     required this.testingThis,
     required this.testingAll,
     required this.direct,
+    required this.stale,
+    this.latencyAt,
   });
 
   final Node node;
@@ -1271,10 +1296,17 @@ class _LatencyChip extends ConsumerWidget {
   /// 这次延迟是哪种口径：true＝直连延迟，false＝代理延迟。
   final bool direct;
 
+  /// 是否过期（超过 30 分钟）：过期只灰显，不当新鲜延迟用。
+  final bool stale;
+
+  /// 上次测到的时间（tooltip 写“多久前测的”用）。
+  final DateTime? latencyAt;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // 延迟数字本身的绿色（问题 4）：主题 token 里没有成功/绿色，
     // 走 AppTokens.latencyOkColor（首页节点弹窗共用同一对，别各写各的）。
+    // 过期（0.1.25）的不用绿色，用次要文字的灰色。
     final latencyOkColor = AppTokens.latencyOkColor(
       Theme.of(context).brightness,
     );
@@ -1287,7 +1319,12 @@ class _LatencyChip extends ConsumerWidget {
         : latencyMs != null
         ? Text(
             '${latencyMs}ms',
-            style: TextStyle(fontSize: 12, color: latencyOkColor),
+            style: TextStyle(
+              fontSize: 12,
+              color: stale
+                  ? appThemeTokensOf(context).secondaryText
+                  : latencyOkColor,
+            ),
           )
         : failed
         // 测速失败只显示一个红色圆点，不再写“测速失败”四个字；
@@ -1310,7 +1347,9 @@ class _LatencyChip extends ConsumerWidget {
     final tooltip = testingThis
         ? '正在测速…'
         : latencyMs != null
-        ? direct
+        ? stale
+              ? '${_staleAgoText(latencyAt)}测的延迟（已过期），点一下重测'
+              : direct
               ? '直连延迟：开关关着测的，到服务器的延迟'
               : '代理延迟：开关开着测的，走代理的真实延迟'
         : failed

@@ -192,3 +192,13 @@
 - 升版：`pubspec.yaml` `0.1.23+24` → `0.1.24+25`（arm64 versionCode 2025）、`lib/brand/remote_config.dart` `appVersion` → `0.1.24`、`test/settings_page_test.dart` 4 处版本号同步改。
 - 测试：`flutter test` **702/702 全过**（0.1.23 的 701＋本版新增 1 项：401 用例；另 404/410/超时/500 用例改文案、3 处旧文案同步改；日志 `~/workspace/031-invest/flutter-test-043.log`），`flutter analyze lib test` 零问题。关键覆盖：401（kind unauthorized＋「订阅令牌不对，请重新导入链接」＋不回退）、404/410（kind 不变＋同一句「订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次」＋不回退）、超时与 500（network＋「网络不通，稍后重试」）。
 - 未核实：真机（拉一次失效链接看提示、401/404/410 各看一句）。
+
+### v0.1.25 测速结果持久化（六项优化第⑤项，2026-11-30）
+
+- 测速结果落盘：测通的延迟＋测得的时间＋口径（直连/代理）存进 SharedPreferences（新 `lib/services/speed_result_store.dart`：全部结果一个键 `speed_results_v1`、一条 JSON；键是“订阅 id＋节点去重键”，同一节点在不同订阅里分开存，手动单节点走 `single` 前缀；超过 7 天的条目读出来直接丢掉）。测到就写进 `Node.latencyMs`／`latencyAt`／`latencyDirect`（`_testOneNode` 成功分支，两路并发用串行队列写，读-改-写不互相盖）；测失败不写，上次的好结果留着。重启 App、刷新订阅后节点页先显示上次存的延迟（`_rebuildFromCache` 里恢复；当次会话里刚测失败的节点不恢复，失败是新鲜状态）。
+- 过期灰显：超过 30 分钟的结果灰显（节点页延迟芯片灰字、tooltip 写“X分钟前测的延迟（已过期），点一下重测”；首页节点弹窗与详情页延迟行同样灰显／标“已过期”）。定 30 分钟的依据：后台重测每 5 分钟一轮（仅自动选择＋已连接时），30 分钟＝6 轮重测的宽限——自动选择开着时结果永远在 5 分钟内，不会灰；手动测完 30 分钟内仍算新鲜；超过 30 分钟基本是上个时段或上次打开 App 的结果，该灰了。
+- 自动选择只认新鲜结果：过期的不算“已测过”（否则拿几小时前的延迟直接选人、不重测），也不进候选。测速本身的机制、触发时机、后台重测逻辑一律不动。
+- 设置页“清除缓存”连落盘的一起清掉（不然下次刷新又恢复回来）。
+- 升版：`pubspec.yaml` `0.1.24+25` → `0.1.25+26`（arm64 versionCode 2026）、`lib/brand/remote_config.dart` `appVersion` → `0.1.25`、`test/settings_page_test.dart` 4 处版本号同步改。
+- 测试：`flutter test` **711/711 全过**（0.1.24 的 702＋本版新增 9 项：落盘→重启→读回、过期恢复＋自动选择重测、新结果覆盖旧值、测失败不覆盖旧值、清除缓存连落盘一起清、键分开存、过期判定 30 分钟边界、坏 JSON／超 7 天丢掉、过期灰显 widget；另 `node_override_test` 的 applyTo 用例补断言——编辑过的节点测到的时间与口径一起带过去；日志 `~/workspace/031-invest/flutter-test-044.log`），`flutter analyze lib test` 零问题。关键覆盖见 `test/speed_test_test.dart`“测速结果持久化（0.1.25）”组。
+- 未核实：真机（重启后延迟还在、过期灰显、切节点／重拉订阅后表现）。

@@ -202,6 +202,14 @@ class Node {
   /// （走代理测速只回成功/失败、不分原因）时为 null。
   String? latencyFailureReason;
 
+  /// 上次测到延迟的时间（测速成功时写；重启后从落盘结果恢复）。
+  /// null 表示没测过（或只有失败记录）。
+  DateTime? latencyAt;
+
+  /// 上次测到的延迟是哪种口径：true＝直连延迟，false＝代理延迟。
+  /// 恢复显示时 tooltip 按它写。
+  bool? latencyDirect;
+
   @override
   String toString() =>
       'Node($name, ${protocol.label}, $address:$port, ${source.name})';

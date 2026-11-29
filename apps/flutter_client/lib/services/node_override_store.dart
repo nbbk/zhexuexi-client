@@ -158,6 +158,10 @@ class NodeOverrideStore {
     applied.latencyMs = node.latencyMs;
     applied.latencyFailed = node.latencyFailed;
     applied.latencyFailureReason = node.latencyFailureReason;
+    // 0.1.25：测到的时间与口径一起带过去，不然编辑过的节点延迟还在、
+    // 时间丢了，界面会把它当过期灰显。
+    applied.latencyAt = node.latencyAt;
+    applied.latencyDirect = node.latencyDirect;
     return applied;
   }
 

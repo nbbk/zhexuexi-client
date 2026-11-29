@@ -19,6 +19,7 @@ import 'package:zhexuexi_client/core/direct_ping.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
+import 'package:zhexuexi_client/services/speed_result_store.dart';
 import 'package:zhexuexi_client/services/subscription_parser.dart';
 import 'package:zhexuexi_client/services/subscription_service.dart';
 import 'package:zhexuexi_client/services/subscription_store.dart';
@@ -224,6 +225,33 @@ void main() {
   late _StubCoreService core;
   late _StubSubscriptionService subscription;
   late ProviderContainer container;
+  late String baseUrl;
+  late SharedPreferences testPrefs;
+
+  /// 建一个 container（setUp 与“重启”测试共用：重启＝dispose 旧的、
+  /// 用同一套 overrides 建新的，mock 偏好是全局的、落盘的值还在）。
+  ProviderContainer buildContainer() => ProviderContainer(
+        overrides: [
+          subscriptionServiceProvider.overrideWithValue(subscription),
+          coreServiceProvider.overrideWithValue(core),
+          clashApiClientProvider.overrideWithValue(
+            ClashApiClient(baseUrl: baseUrl),
+          ),
+          // 直连探测走桩（按地址给数）：核心关着时的测速不碰真网络。
+          directProbeProvider.overrideWithValue(_fakeProbe),
+          // 订阅列表走假存储＋测试偏好：不碰真安全存储的 MethodChannel。
+          subscriptionStoreProvider.overrideWithValue(
+            SubscriptionStore(
+              storage: _FakeSecureStorage(),
+              prefs: testPrefs,
+            ),
+          ),
+          // 0.1.25：测速结果落盘走同一个 mock 偏好（重启模拟靠它）。
+          speedResultStoreProvider.overrideWithValue(
+            SpeedResultStore(prefs: testPrefs),
+          ),
+        ],
+      );
 
   /// 起一个 Clash API 假服务器：delay 按 [delays] 表给数，
   /// 没在表里的返回 503；PUT /proxies/Proxy 记 body、回 204。
@@ -314,27 +342,14 @@ void main() {
     currentConcurrent = 0;
     maxConcurrent = 0;
     putStatus = HttpStatus.noContent;
-    final baseUrl = await startApiServer();
+    baseUrl = await startApiServer();
+    testPrefs = await SharedPreferences.getInstance();
+    // 0.1.25：测速结果落盘走同一个 mock 偏好，各用例开始前清掉，
+    // 不然上一个用例存的值会被下一个用例的 refresh() 恢复回来。
+    await SpeedResultStore(prefs: testPrefs).clear();
     core = _StubCoreService();
     subscription = _StubSubscriptionService()..nodes = _fiveNodes();
-    container = ProviderContainer(
-      overrides: [
-        subscriptionServiceProvider.overrideWithValue(subscription),
-        coreServiceProvider.overrideWithValue(core),
-        clashApiClientProvider.overrideWithValue(
-          ClashApiClient(baseUrl: baseUrl),
-        ),
-        // 直连探测走桩（按地址给数）：核心关着时的测速不碰真网络。
-        directProbeProvider.overrideWithValue(_fakeProbe),
-        // 订阅列表走假存储＋测试偏好：不碰真安全存储的 MethodChannel。
-        subscriptionStoreProvider.overrideWithValue(
-          SubscriptionStore(
-            storage: _FakeSecureStorage(),
-            prefs: await SharedPreferences.getInstance(),
-          ),
-        ),
-      ],
-    );
+    container = buildContainer();
     addTearDown(() async {
       container.dispose();
       await apiServer.close(force: true);
@@ -892,6 +907,176 @@ void main() {
       expect(await notifier.testSingleSpeed(grpc), isTrue);
       expect(grpc.latencyMs, isNull);
       expect(grpc.latencyFailed, isTrue);
+    });
+  });
+
+  group('测速结果持久化（0.1.25）', () {
+    SpeedResultStore store() => container.read(speedResultStoreProvider);
+
+    test('落盘：测完重启（新 container）后刷新，延迟恢复回来', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      // 落盘的值：三个测通的节点各一条。
+      final saved = await store().loadAll();
+      expect(saved.length, 3);
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      for (final name in ['香港-中转', '智利-直连', '日本-直连']) {
+        final node = byName[name]!;
+        final key = SpeedResultStore.keyFor(
+          subscriptionId: node.subscriptionId,
+          dedupKey: node.dedupKey,
+        );
+        expect(saved[key]?.latencyMs, node.latencyMs);
+      }
+      // 重启：dispose 旧 container，用同一套 overrides 建新的
+      // （mock 偏好是全局的，落盘的值还在）。
+      container.dispose();
+      container = buildContainer();
+      await container.read(nodesProvider.notifier).refresh();
+      final restoredByName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(restoredByName['香港-中转']!.latencyMs, 300);
+      expect(restoredByName['智利-直连']!.latencyMs, 86);
+      expect(restoredByName['日本-直连']!.latencyMs, 210);
+      expect(restoredByName['智利-直连']!.latencyAt, isNotNull);
+      expect(restoredByName['坏节点-直连']!.latencyMs, isNull);
+    });
+
+    test('过期：40 分钟前的结果恢复回来但算过期，自动选择重测', () async {
+      core.statusValue = CoreStatus.started;
+      // 先把智利写成 40 分钟前测的 10ms（当时最快）：刷新后恢复回来，
+      // 但已过期，自动选择不能直接拿它选人。
+      final chileKey = SpeedResultStore.keyFor(
+        subscriptionId: 'primary',
+        dedupKey: _fiveNodes()[1].dedupKey,
+      );
+      await store().save(
+        chileKey,
+        SpeedResult(
+          latencyMs: 10,
+          measuredAt: DateTime.now().subtract(const Duration(minutes: 40)),
+          direct: false,
+        ),
+      );
+      final notifier = await loadNodes();
+      final chile = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '智利-直连');
+      expect(chile.latencyMs, 10);
+      expect(SpeedResultStore.isFresh(chile.latencyAt), isFalse);
+      expect(delayHits, 0);
+      expect(await notifier.autoSelect(), isTrue);
+      // 重测了（不是拿 10ms 直接选），新鲜结果里智利 86ms 最快。
+      expect(delayHits, greaterThan(0));
+      expect(container.read(nodesProvider).selectedNodeName, '智利-直连');
+    });
+
+    test('新结果覆盖旧值：再测一次，落盘的值跟着变', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      delays['香港-中转'] = 150;
+      expect(await notifier.testAllSpeeds(), isTrue);
+      final hongKong = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '香港-中转');
+      expect(hongKong.latencyMs, 150);
+      final saved = await store().loadAll();
+      final key = SpeedResultStore.keyFor(
+        subscriptionId: hongKong.subscriptionId,
+        dedupKey: hongKong.dedupKey,
+      );
+      expect(saved[key]?.latencyMs, 150);
+    });
+
+    test('测失败不覆盖旧值：上次测通的结果留着', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      final chile = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '智利-直连');
+      expect(chile.latencyMs, 86);
+      // 让智利这次测不通（假服务器 503）。
+      delays.remove('智利-直连');
+      expect(await notifier.testSingleSpeed(chile), isTrue);
+      expect(chile.latencyFailed, isTrue);
+      expect(chile.latencyMs, isNull);
+      final saved = await store().loadAll();
+      final key = SpeedResultStore.keyFor(
+        subscriptionId: chile.subscriptionId,
+        dedupKey: chile.dedupKey,
+      );
+      expect(saved[key]?.latencyMs, 86);
+    });
+
+    test('清除缓存：连落盘的一起清掉', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect((await store().loadAll()).length, 3);
+      notifier.clearSpeedResults();
+      // clear() 的磁盘写是 fire-and-forget，等一拍再查。
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect((await store().loadAll()).isEmpty, isTrue);
+      final state = container.read(nodesProvider);
+      expect(state.nodes.every((n) => n.latencyMs == null), isTrue);
+      expect(state.nodes.every((n) => n.latencyAt == null), isTrue);
+    });
+
+    test('键：同一节点在不同订阅里分开存，单节点走 single 前缀', () {
+      final dedup = _fiveNodes()[1].dedupKey;
+      final a = SpeedResultStore.keyFor(subscriptionId: 'a', dedupKey: dedup);
+      final b = SpeedResultStore.keyFor(subscriptionId: 'b', dedupKey: dedup);
+      final single = SpeedResultStore.keyFor(
+        subscriptionId: null,
+        dedupKey: dedup,
+      );
+      expect(a, isNot(b));
+      expect(single.startsWith('single|'), isTrue);
+    });
+
+    test('过期判定：30 分钟内新鲜、31 分钟过期', () {
+      final now = DateTime.now();
+      expect(
+        SpeedResultStore.isFresh(
+          now.subtract(const Duration(minutes: 29)),
+          now: now,
+        ),
+        isTrue,
+      );
+      expect(
+        SpeedResultStore.isFresh(
+          now.subtract(const Duration(minutes: 31)),
+          now: now,
+        ),
+        isFalse,
+      );
+      expect(SpeedResultStore.isFresh(null, now: now), isFalse);
+    });
+
+    test('坏数据：坏 JSON 与超 7 天的条目被丢掉', () async {
+      await testPrefs.setString(
+        SpeedResultStore.resultsKey,
+        '{"bad": "not-json-object}',
+      );
+      expect((await store().loadAll()).isEmpty, isTrue);
+      await store().save(
+        'old-key',
+        SpeedResult(
+          latencyMs: 99,
+          measuredAt: DateTime.now().subtract(const Duration(days: 8)),
+          direct: false,
+        ),
+      );
+      expect((await store().loadAll()).isEmpty, isTrue);
     });
   });
 }

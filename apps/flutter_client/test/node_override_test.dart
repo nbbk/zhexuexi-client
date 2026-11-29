@@ -80,9 +80,7 @@ class _StubSubscriptionService extends SubscriptionService {
   Future<void> updateBaseUrl(String base) async {}
 
   @override
-  Future<NodeListResult> fetchNodes({
-    required String subscriptionUrl,
-  }) async {
+  Future<NodeListResult> fetchNodes({required String subscriptionUrl}) async {
     final failure = failures[subscriptionUrl];
     if (failure != null) throw failure;
     final result = results[subscriptionUrl];
@@ -207,10 +205,9 @@ void main() {
     });
 
     test('applyTo：只换可编辑字段，来源/订阅/分组/明文沿用原节点', () {
-      final node = _node(
-        '订阅节点',
-        subscriptionId: 'primary',
-      )..latencyMs = 86;
+      final node = _node('订阅节点', subscriptionId: 'primary')
+        ..latencyMs = 86
+        ..latencyAt = DateTime.now();
       final applied = NodeOverrideStore.applyTo(node, {
         ...NodeOverrideStore.fieldsOf(node),
         'name': '改名后',
@@ -218,6 +215,10 @@ void main() {
       });
       expect(applied.name, '改名后');
       expect(applied.address, '203.0.113.99');
+      // 0.1.25：测到的时间与口径一起带过去，不然编辑过的节点延迟还在、
+      // 时间丢了，界面会把它当过期灰显。
+      expect(applied.latencyMs, 86);
+      expect(applied.latencyAt, isNotNull);
       expect(applied.subscriptionId, 'primary');
       expect(applied.source, NodeSource.direct);
       // 原始键记下来，供再次编辑/删除时找回这条覆盖。
@@ -280,14 +281,8 @@ void main() {
     });
 
     test('名称/地址空着拒绝', () {
-      expect(
-        NodeOverrideStore.validateFields(fields(name: '  ')),
-        '名称不能为空',
-      );
-      expect(
-        NodeOverrideStore.validateFields(fields(address: '')),
-        '地址不能为空',
-      );
+      expect(NodeOverrideStore.validateFields(fields(name: '  ')), '名称不能为空');
+      expect(NodeOverrideStore.validateFields(fields(address: '')), '地址不能为空');
     });
 
     test('端口非法拒绝：0、65536、非数字', () {
@@ -297,10 +292,7 @@ void main() {
           '端口须是 1–65535 的整数',
         );
       }
-      expect(
-        NodeOverrideStore.validateFields(fields(port: '8443')),
-        isNull,
-      );
+      expect(NodeOverrideStore.validateFields(fields(port: '8443')), isNull);
     });
 
     test('VLESS/VMess/Trojan 没 UUID 拒绝', () {
@@ -503,9 +495,7 @@ void main() {
       await tester.enterText(field, text);
     }
 
-    testWidgets('编辑：改名改地址，保存调 updateNodeOverride 并回显“已保存”', (
-      tester,
-    ) async {
+    testWidgets('编辑：改名改地址，保存调 updateNodeOverride 并回显“已保存”', (tester) async {
       await pumpDetail(tester, _node('智利-直连'));
       expect(find.text('203.0.113.1:443'), findsOneWidget);
       await tester.tap(find.byTooltip('编辑'));
@@ -526,9 +516,7 @@ void main() {
       expect(find.text('改名后'), findsOneWidget);
     });
 
-    testWidgets('校验：地址清空、端口 70000、VLESS 缺 UUID，保存被拒', (
-      tester,
-    ) async {
+    testWidgets('校验：地址清空、端口 70000、VLESS 缺 UUID，保存被拒', (tester) async {
       await pumpDetail(tester, _node('智利-直连'));
       await tester.tap(find.byTooltip('编辑'));
       await tester.pumpAndSettle();
@@ -560,9 +548,7 @@ void main() {
       expect(stub.updateCalls, isEmpty);
     });
 
-    testWidgets('已修改节点显示“已修改”，点“恢复默认”调 clearNodeOverride', (
-      tester,
-    ) async {
+    testWidgets('已修改节点显示“已修改”，点“恢复默认”调 clearNodeOverride', (tester) async {
       final node = Node(
         name: '智利-直连',
         protocol: NodeProtocol.vless,

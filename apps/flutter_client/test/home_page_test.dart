@@ -41,8 +41,7 @@ class _FakePlugin extends FlutterSingBox {
   // 0.1.9：日志流也桩掉——真实现走 EventChannel `log_event`，
   // 测试里无原生实现，listen 会报 MissingPluginException。
   @override
-  Stream<List<ClientLog>> get logStream =>
-      Stream<List<ClientLog>>.empty();
+  Stream<List<ClientLog>> get logStream => Stream<List<ClientLog>>.empty();
 
   @override
   Future<void> init() async {}
@@ -79,8 +78,7 @@ class _FakeValidator implements ConfigValidator {
   List<String> errors = const [];
 
   @override
-  Future<List<String>> validate(Map<String, dynamic> config) async =>
-      errors;
+  Future<List<String>> validate(Map<String, dynamic> config) async => errors;
 }
 
 /// Clash API fake：启动后校验（`CoreService._verifyControlApi`）取一帧
@@ -138,10 +136,7 @@ class _StubNodesNotifier extends NodesNotifier {
 /// 节点选择弹窗桩：selectNode / testSingleSpeed 可注入行为，
 /// 不走真核心与真 Clash API（问题 5 的弹窗测试用）。
 class _PickerStubNodesNotifier extends _StubNodesNotifier {
-  _PickerStubNodesNotifier({
-    required super.nodes,
-    super.selected,
-  });
+  _PickerStubNodesNotifier({required super.nodes, super.selected});
 
   /// selectNode 返回什么（false 时模拟切换失败）。
   bool selectResult = true;
@@ -183,9 +178,7 @@ class _PickerStubNodesNotifier extends _StubNodesNotifier {
     bool auto = false,
   }) async {
     if (!selectResult) {
-      state = state.copyWith(
-        selectionReason: selectReason ?? '切换失败，核心没有响应',
-      );
+      state = state.copyWith(selectionReason: selectReason ?? '切换失败，核心没有响应');
       return false;
     }
     state = state.copyWith(
@@ -202,6 +195,8 @@ class _PickerStubNodesNotifier extends _StubNodesNotifier {
     final target = nodes.where((n) => n.name == node.name).firstOrNull;
     if (target != null) {
       target.latencyMs = singleLatencyMs;
+      // 0.1.25：桩模拟“刚测到”的结果，时间一起写（不然界面判过期变灰）。
+      target.latencyAt = DateTime.now();
       target.latencyFailed = false;
       target.latencyFailureReason = null;
     }
@@ -219,6 +214,8 @@ class _PickerStubNodesNotifier extends _StubNodesNotifier {
     final nodes = state.nodes;
     for (final node in nodes) {
       node.latencyMs = allLatencyMs;
+      // 0.1.25：桩模拟“刚测到”的结果，时间一起写（不然界面判过期变灰）。
+      node.latencyAt = DateTime.now();
       node.latencyFailed = false;
       node.latencyFailureReason = null;
     }
@@ -239,6 +236,8 @@ class _PickerStubNodesNotifier extends _StubNodesNotifier {
     final nodes = state.nodes;
     for (final node in groupNodes) {
       node.latencyMs = groupLatencyMs;
+      // 0.1.25：桩模拟“刚测到”的结果，时间一起写（不然界面判过期变灰）。
+      node.latencyAt = DateTime.now();
       node.latencyFailed = false;
       node.latencyFailureReason = null;
     }
@@ -271,49 +270,50 @@ Node _node(
 
 /// 远程配置桩：只返回给定的配置与来源，不拉网络、不读缓存。
 class _StubRemoteConfigNotifier extends RemoteConfigNotifier {
-  _StubRemoteConfigNotifier(this._config, {this.source = RemoteConfigSource.fresh});
+  _StubRemoteConfigNotifier(
+    this._config, {
+    this.source = RemoteConfigSource.fresh,
+  });
 
   final RemoteConfig _config;
   final RemoteConfigSource source;
 
   @override
-  RemoteConfigState build() => RemoteConfigState(
-        config: _config,
-        source: source,
-      );
+  RemoteConfigState build() =>
+      RemoteConfigState(config: _config, source: source);
 }
 
 /// bundled 配置（包内默认值、没拉到远程时）：不强制更新。
 RemoteConfig _bundledConfig() => RemoteConfig(
-      configVersion: 2,
-      minAppVersion: '0.1.0',
-      forceUpdate: false,
-      brand: BrandConfig.defaults(),
-      panelDomain: 'panel.example.com',
-      panelApiBase: '',
-      minPanelVersion: '1.3.29',
-      subscriptionUrl: '',
-      subscriptionBackupUrls: const [],
-      subscriptionFormat: 'singbox',
-      features: const RemoteConfigFeatures(),
-    );
+  configVersion: 2,
+  minAppVersion: '0.1.0',
+  forceUpdate: false,
+  brand: BrandConfig.defaults(),
+  panelDomain: 'panel.example.com',
+  panelApiBase: '',
+  minPanelVersion: '1.3.29',
+  subscriptionUrl: '',
+  subscriptionBackupUrls: const [],
+  subscriptionFormat: 'singbox',
+  features: const RemoteConfigFeatures(),
+);
 
 /// 强制更新的配置（当前版本 0.1.1 < 最低 0.2.0，带下载地址）。
 RemoteConfig _forceUpdateConfig() => RemoteConfig(
-      configVersion: 2,
-      minAppVersion: '0.2.0',
-      forceUpdate: true,
-      forceUpdateMessage: '当前版本无法解析新订阅格式，请升级到最新版。',
-      downloadUrl: 'https://example.com/download',
-      brand: BrandConfig.defaults(),
-      panelDomain: 'panel.example.com',
-      panelApiBase: '',
-      minPanelVersion: '1.3.29',
-      subscriptionUrl: '',
-      subscriptionBackupUrls: const [],
-      subscriptionFormat: 'singbox',
-      features: const RemoteConfigFeatures(),
-    );
+  configVersion: 2,
+  minAppVersion: '0.2.0',
+  forceUpdate: true,
+  forceUpdateMessage: '当前版本无法解析新订阅格式，请升级到最新版。',
+  downloadUrl: 'https://example.com/download',
+  brand: BrandConfig.defaults(),
+  panelDomain: 'panel.example.com',
+  panelApiBase: '',
+  minPanelVersion: '1.3.29',
+  subscriptionUrl: '',
+  subscriptionBackupUrls: const [],
+  subscriptionFormat: 'singbox',
+  features: const RemoteConfigFeatures(),
+);
 
 /// 限流测试用的 userinfo：已用 usedMB / 总量 totalMB（MB）。
 SubscriptionUserinfo _limitedInfo({required int usedMB, int totalMB = 1024}) {
@@ -411,10 +411,8 @@ void main() {
           ),
           if (remoteConfig != null)
             remoteConfigProvider.overrideWith(
-              () => _StubRemoteConfigNotifier(
-                remoteConfig,
-                source: remoteSource,
-              ),
+              () =>
+                  _StubRemoteConfigNotifier(remoteConfig, source: remoteSource),
             ),
           if (settingsOverride != null)
             settingsProvider.overrideWith(() => settingsOverride),
@@ -458,9 +456,7 @@ void main() {
     await pumpFrames(tester);
   }
 
-  testWidgets('未绑定：静候连接、节点未选择、三格全是“—”、写明全部节点', (
-    tester,
-  ) async {
+  testWidgets('未绑定：静候连接、节点未选择、三格全是“—”、写明全部节点', (tester) async {
     await pumpHome(tester);
     expect(find.text('静候连接'), findsOneWidget);
     expect(find.text('轻触开启'), findsOneWidget);
@@ -476,20 +472,14 @@ void main() {
     expect(segmented.selected, {'rule'});
   });
 
-  testWidgets('有 userinfo 头：三格按字节格式化显示、到期带剩余天数', (
-    tester,
-  ) async {
+  testWidgets('有 userinfo 头：三格按字节格式化显示、到期带剩余天数', (tester) async {
     final expire =
         DateTime.now().add(const Duration(days: 30)).millisecondsSinceEpoch ~/
         1000;
     final info = SubscriptionUserinfo.parse(
       'upload=100; download=200; total=1000; expire=$expire',
     );
-    await pumpHome(
-      tester,
-      nodes: [_node('甲-直连')],
-      userinfo: info,
-    );
+    await pumpHome(tester, nodes: [_node('甲-直连')], userinfo: info);
     expect(find.text('当前节点：甲-直连'), findsOneWidget);
     expect(find.text('300 B / 1000 B'), findsOneWidget);
     expect(find.text('700 B'), findsOneWidget);
@@ -498,33 +488,22 @@ void main() {
     expect(find.textContaining('流量口径：全部节点'), findsOneWidget);
   });
 
-  testWidgets('节点页选过的节点：首页当前节点跟着走，显示测到的延迟', (
-    tester,
-  ) async {
+  testWidgets('节点页选过的节点：首页当前节点跟着走，显示测到的延迟', (tester) async {
     final selected = _node('乙-中转', source: NodeSource.relay)
-      ..latencyMs = 120;
-    await pumpHome(
-      tester,
-      nodes: [_node('甲-直连'), selected],
-      selected: '乙-中转',
-    );
+      ..latencyMs = 120
+      ..latencyAt = DateTime.now();
+    await pumpHome(tester, nodes: [_node('甲-直连'), selected], selected: '乙-中转');
     // 没选过时默认是第一个直连节点（甲）；选过乙之后首页认乙。
     expect(find.text('当前节点：乙-中转'), findsOneWidget);
     expect(find.text('延迟 120ms'), findsOneWidget);
   });
 
-  testWidgets('头里只有 expire（管理面板模式）：用量格是“—”，到期正常显示', (
-    tester,
-  ) async {
+  testWidgets('头里只有 expire（管理面板模式）：用量格是“—”，到期正常显示', (tester) async {
     final expire =
         DateTime.now().add(const Duration(days: 30)).millisecondsSinceEpoch ~/
         1000;
     final info = SubscriptionUserinfo.parse('expire=$expire');
-    await pumpHome(
-      tester,
-      nodes: [_node('甲-直连')],
-      userinfo: info,
-    );
+    await pumpHome(tester, nodes: [_node('甲-直连')], userinfo: info);
     // 已用 / 总量与实时速率两格是“—”，剩余格是不限量（total 没给），
     // 到期格正常显示日期＋剩余天数。
     expect(find.text('—'), findsNWidgets(2));
@@ -536,11 +515,7 @@ void main() {
     final info = SubscriptionUserinfo.parse(
       'upload=100; download=200; total=1000; expire=1000000000',
     );
-    await pumpHome(
-      tester,
-      nodes: [_node('甲-直连')],
-      userinfo: info,
-    );
+    await pumpHome(tester, nodes: [_node('甲-直连')], userinfo: info);
     expect(find.text('已到期'), findsOneWidget);
   });
 
@@ -552,9 +527,7 @@ void main() {
     expect(find.textContaining('已连接 '), findsOneWidget);
     // 真文件 IO 也必须在 runAsync 里 await：testWidgets 的 fake 时间
     // 下直接 await File.exists() 永远等不到完成（实测挂 30 秒超时）。
-    final configExists = await tester.runAsync(
-      () => File(configPath).exists(),
-    );
+    final configExists = await tester.runAsync(() => File(configPath).exists());
     expect(configExists, isTrue);
     // 再点一次停核心：停也要在 runAsync 里点，不然插件流的第二跳
     // 广播微任务在 fake 时间里赶不上 pumpAndSettle，界面还停在“运行中”。
@@ -567,9 +540,7 @@ void main() {
     expect(find.text('静候连接'), findsOneWidget);
   });
 
-  testWidgets('探活失败：首页仍显示运行中＋拨测失败提示＋重新拨测按钮', (
-    tester,
-  ) async {
+  testWidgets('探活失败：首页仍显示运行中＋拨测失败提示＋重新拨测按钮', (tester) async {
     // 2026-11-26 二轮修复（方案 A）：拨测失败不再翻 error——首页
     // 保持“运行中”，副标题写失败原因，另给“重新拨测”按钮；
     // 红字失败区只在真 error 时显示，这里不出现。
@@ -609,9 +580,7 @@ void main() {
     expect(find.textContaining('已连接 '), findsOneWidget);
   });
 
-  testWidgets('点开关（TUN 关着）：自动打开 TUN 再启动，配置里有 tun 入站', (
-    tester,
-  ) async {
+  testWidgets('点开关（TUN 关着）：自动打开 TUN 再启动，配置里有 tun 入站', (tester) async {
     await pumpHome(
       tester,
       nodes: [_node('甲-直连')],
@@ -621,11 +590,9 @@ void main() {
     expect(plugin.startCalls, 1);
     expect(find.text('运行中'), findsOneWidget);
     expect(find.text('已自动开启 TUN，否则无法代理'), findsOneWidget);
-    final decoded =
-        jsonDecode((await tester.runAsync<String>(
-              () => File(configPath).readAsString(),
-            ))!)
-            as Map<String, dynamic>;
+    final decoded = jsonDecode(
+      (await tester.runAsync<String>(() => File(configPath).readAsString()))!,
+    ) as Map<String, dynamic>;
     final inbounds = decoded['inbounds'] as List;
     expect(inbounds.any((e) => (e as Map)['type'] == 'tun'), isTrue);
   });
@@ -637,16 +604,11 @@ void main() {
     await pumpHome(tester, nodes: [_node('甲-直连')]);
     await tapSwitch(tester);
     expect(plugin.startCalls, 0);
-    expect(
-      find.textContaining('inbounds[1] 的 stack 字段不被允许'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('inbounds[1] 的 stack 字段不被允许'), findsOneWidget);
     expect(find.text('静候连接'), findsOneWidget);
   });
 
-  testWidgets('点开关（无节点）：不启动，提示先绑定订阅并跳到我的页', (
-    tester,
-  ) async {
+  testWidgets('点开关（无节点）：不启动，提示先绑定订阅并跳到我的页', (tester) async {
     await pumpHome(tester);
     await tapSwitch(tester);
     expect(plugin.startCalls, 0);
@@ -667,11 +629,9 @@ void main() {
     await pumpFrames(tester);
     expect(plugin.reloadCalls, 1);
     // 读盘断言同样走 runAsync（见上）。
-    var decoded =
-        jsonDecode((await tester.runAsync<String>(
-              () => File(configPath).readAsString(),
-            ))!)
-            as Map<String, dynamic>;
+    var decoded = jsonDecode(
+      (await tester.runAsync<String>(() => File(configPath).readAsString()))!,
+    ) as Map<String, dynamic>;
     expect((decoded['route'] as Map)['final'], 'Proxy');
 
     await tester.runAsync(() async {
@@ -680,23 +640,17 @@ void main() {
     });
     await pumpFrames(tester);
     expect(plugin.reloadCalls, 2);
-    decoded =
-        jsonDecode((await tester.runAsync<String>(
-              () => File(configPath).readAsString(),
-            ))!)
-            as Map<String, dynamic>;
+    decoded = jsonDecode(
+      (await tester.runAsync<String>(() => File(configPath).readAsString()))!,
+    ) as Map<String, dynamic>;
     expect((decoded['route'] as Map)['final'], 'direct');
     // 0.1.6：直连模式只有 2 条前缀（sniff/私网旁路；
     // QUIC 阻断已随 0.1.6 回滚删掉），但没有任何规则引用 Proxy（全直连）。
-    final directRules =
-        ((decoded['route'] as Map)['rules'] as List)
-            .cast<Map<String, dynamic>>();
+    final directRules = ((decoded['route'] as Map)['rules'] as List)
+        .cast<Map<String, dynamic>>();
     expect(directRules.length, 2);
     expect(directRules[0], {'action': 'sniff', 'timeout': '300ms'});
-    expect(
-      directRules[1],
-      {'ip_is_private': true, 'outbound': 'direct'},
-    );
+    expect(directRules[1], {'ip_is_private': true, 'outbound': 'direct'});
     expect(directRules.any((r) => r['outbound'] == 'Proxy'), isFalse);
   });
 
@@ -723,18 +677,12 @@ void main() {
   // 切片 8：限流状态行与强制更新下载地址。
   testWidgets('已用 85%：首页显示接近限额状态行', (tester) async {
     await pumpHome(tester, userinfo: _limitedInfo(usedMB: 870));
-    expect(
-      find.text('已用 85%，接近限额，超量后节点可能停用'),
-      findsOneWidget,
-    );
+    expect(find.text('已用 85%，接近限额，超量后节点可能停用'), findsOneWidget);
   });
 
   testWidgets('已超量：首页显示超量状态行', (tester) async {
     await pumpHome(tester, userinfo: _limitedInfo(usedMB: 1100));
-    expect(
-      find.text('已超量：面板可能已停用该订阅，节点连不上时请联系管理员'),
-      findsOneWidget,
-    );
+    expect(find.text('已超量：面板可能已停用该订阅，节点连不上时请联系管理员'), findsOneWidget);
   });
 
   testWidgets('强制更新：升级说明里显示可复制的下载地址', (tester) async {
@@ -763,9 +711,7 @@ void main() {
     expect(find.text('当前版本过低，请升级后使用'), findsNothing);
   });
 
-  testWidgets('bundled 提示：点 × 后整条消失、标志已持久化、重进不再出现', (
-    tester,
-  ) async {
+  testWidgets('bundled 提示：点 × 后整条消失、标志已持久化、重进不再出现', (tester) async {
     await pumpHome(
       tester,
       remoteConfig: _bundledConfig(),
@@ -781,9 +727,7 @@ void main() {
     await tester.pump();
     expect(find.text('首次启动需要联网拉取配置'), findsNothing);
     expect(find.text('拉不到配置也能先手动粘贴订阅使用'), findsNothing);
-    final prefs = await tester.runAsync(
-      () => SharedPreferences.getInstance(),
-    );
+    final prefs = await tester.runAsync(() => SharedPreferences.getInstance());
     expect(prefs?.getBool(HomePage.bundledConfigHintDismissedKey), isTrue);
     // 重进首页（新 ProviderScope、新 HomePage 状态）：仍不出现。
     await pumpHome(
@@ -840,14 +784,13 @@ void main() {
         .evaluate()
         .map((e) => e.widget)
         .firstWhere(
-          (w) =>
-              find
-                  .descendant(
-                    of: find.byWidget(w),
-                    matching: find.textContaining(text),
-                  )
-                  .evaluate()
-                  .isNotEmpty,
+          (w) => find
+              .descendant(
+                of: find.byWidget(w),
+                matching: find.textContaining(text),
+              )
+              .evaluate()
+              .isNotEmpty,
         );
     return tester.getSize(
       find.descendant(
@@ -857,9 +800,7 @@ void main() {
     );
   }
 
-  testWidgets('卡片固定尺寸（bundled 场景）：状态卡等高 72、流量格等高 102', (
-    tester,
-  ) async {
+  testWidgets('卡片固定尺寸（bundled 场景）：状态卡等高 72、流量格等高 102', (tester) async {
     // 长节点名＋大流量数值：改动前标题换行、数值换行会把卡片撑高，
     // 现在超长文案内部省略，卡片高度不动。
     final expire =
@@ -885,27 +826,17 @@ void main() {
     for (final size in statusSizes) {
       expect(size.height, 72);
     }
-    expect(
-      statusSizes.map((s) => s.width).toSet(),
-      hasLength(1),
-    );
+    expect(statusSizes.map((s) => s.width).toSet(), hasLength(1));
     // bundled 提示卡：标题副标题完整显示、不省略（390 宽下标题
     // intrinsic 198px、可用只有 148px，单行会被截成“首次启动需要联网…”），
     // 卡片因此比 72 高。
-    final hintTitle = tester.widget<Text>(
-      find.text('首次启动需要联网拉取配置'),
-    );
+    final hintTitle = tester.widget<Text>(find.text('首次启动需要联网拉取配置'));
     expect(hintTitle.maxLines, isNull);
     expect(hintTitle.overflow, isNot(TextOverflow.ellipsis));
-    final hintSubtitle = tester.widget<Text>(
-      find.text('拉不到配置也能先手动粘贴订阅使用'),
-    );
+    final hintSubtitle = tester.widget<Text>(find.text('拉不到配置也能先手动粘贴订阅使用'));
     expect(hintSubtitle.maxLines, isNull);
     expect(hintSubtitle.overflow, isNot(TextOverflow.ellipsis));
-    expect(
-      cardBoxSize(tester, '首次启动需要联网拉取配置').height,
-      greaterThan(72),
-    );
+    expect(cardBoxSize(tester, '首次启动需要联网拉取配置').height, greaterThan(72));
     // 流量格：实时速率、已用 / 总量、剩余流量、到期日、流量口径——
     // 同高同宽（数值两行那格不再比单行那格高）。
     final statSizes = [
@@ -918,17 +849,12 @@ void main() {
     for (final size in statSizes) {
       expect(size.height, 102);
     }
-    expect(
-      statSizes.map((s) => s.width).toSet(),
-      hasLength(1),
-    );
+    expect(statSizes.map((s) => s.width).toSet(), hasLength(1));
     // 超长节点名被省略显示，没有把卡片撑高（上两组断言已覆盖高度）。
     expect(find.textContaining('当前节点：测试机-reality-443'), findsOneWidget);
   });
 
-  testWidgets('卡片固定尺寸（强制更新＋离线场景）：五张状态卡都等高 72', (
-    tester,
-  ) async {
+  testWidgets('卡片固定尺寸（强制更新＋离线场景）：五张状态卡都等高 72', (tester) async {
     await pumpHome(
       tester,
       nodes: [_node('甲-直连')],
@@ -945,10 +871,7 @@ void main() {
     for (final size in statusSizes) {
       expect(size.height, 72);
     }
-    expect(
-      statusSizes.map((s) => s.width).toSet(),
-      hasLength(1),
-    );
+    expect(statusSizes.map((s) => s.width).toSet(), hasLength(1));
   });
 
   // 问题 5：首页当前节点卡片可点，弹节点列表弹窗选节点。
@@ -980,9 +903,7 @@ void main() {
     expect(find.text('当前节点：乙-中转'), findsOneWidget);
   });
 
-  testWidgets('节点弹窗：点“测当前节点”，只测选中节点、延迟就地更新', (
-    tester,
-  ) async {
+  testWidgets('节点弹窗：点“测当前节点”，只测选中节点、延迟就地更新', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [_node('甲-直连'), _node('乙-中转')],
       selected: '甲-直连',
@@ -1002,15 +923,14 @@ void main() {
     expect(latencyText.style?.color, const Color(0xFF157347));
   });
 
-  testWidgets('节点弹窗：切节点失败时原因留在弹窗里，不静默、不关弹窗', (
-    tester,
-  ) async {
-    final stub = _PickerStubNodesNotifier(
-      nodes: [_node('甲-直连'), _node('乙-中转')],
-      selected: '甲-直连',
-    )
-      ..selectResult = false
-      ..selectReason = '切换失败，核心没有响应';
+  testWidgets('节点弹窗：切节点失败时原因留在弹窗里，不静默、不关弹窗', (tester) async {
+    final stub =
+        _PickerStubNodesNotifier(
+            nodes: [_node('甲-直连'), _node('乙-中转')],
+            selected: '甲-直连',
+          )
+          ..selectResult = false
+          ..selectReason = '切换失败，核心没有响应';
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-直连'));
     await tester.pumpAndSettle();
@@ -1023,9 +943,7 @@ void main() {
     expect(find.text('当前节点：甲-直连'), findsOneWidget);
   });
 
-  testWidgets('节点弹窗：无节点时点当前节点卡片不弹弹窗、提示去绑定', (
-    tester,
-  ) async {
+  testWidgets('节点弹窗：无节点时点当前节点卡片不弹弹窗、提示去绑定', (tester) async {
     await pumpHome(tester);
     await tester.tap(find.text('当前节点：未选择'));
     await tester.pumpAndSettle();
@@ -1038,21 +956,9 @@ void main() {
   testWidgets('节点弹窗：组头“测速”只测该组节点，点按钮不触发展开', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [
-        _node(
-          '甲1-直连',
-          subscriptionId: 'sub-a',
-          subscriptionName: '订阅甲',
-        ),
-        _node(
-          '甲2-直连',
-          subscriptionId: 'sub-a',
-          subscriptionName: '订阅甲',
-        ),
-        _node(
-          '乙1-中转',
-          subscriptionId: 'sub-b',
-          subscriptionName: '订阅乙',
-        ),
+        _node('甲1-直连', subscriptionId: 'sub-a', subscriptionName: '订阅甲'),
+        _node('甲2-直连', subscriptionId: 'sub-a', subscriptionName: '订阅甲'),
+        _node('乙1-中转', subscriptionId: 'sub-b', subscriptionName: '订阅乙'),
       ],
       selected: '甲1-直连',
     );
@@ -1080,11 +986,7 @@ void main() {
       nodes: [_node('甲-直连'), _node('乙-中转')],
       selected: '甲-直连',
     );
-    await pumpHome(
-      tester,
-      nodesOverride: stub,
-      viewSize: const Size(360, 800),
-    );
+    await pumpHome(tester, nodesOverride: stub, viewSize: const Size(360, 800));
     await tester.tap(find.text('当前节点：甲-直连'));
     await tester.pumpAndSettle();
     final yAll = tester.getCenter(find.text('测速全部')).dy;
@@ -1121,9 +1023,7 @@ void main() {
   });
 
   // 问题 8：首页小卡片之间留 8px 缝隙，两行都改，高度与内容不变。
-  testWidgets('小卡片间距：两行三格之间各留 8px，流量格仍是 102 高', (
-    tester,
-  ) async {
+  testWidgets('小卡片间距：两行三格之间各留 8px，流量格仍是 102 高', (tester) async {
     await pumpHome(
       tester,
       nodes: [_node('甲-直连')],
@@ -1135,14 +1035,10 @@ void main() {
           .evaluate()
           .map((e) => e.widget)
           .firstWhere(
-            (w) =>
-                find
-                    .descendant(
-                      of: find.byWidget(w),
-                      matching: find.text(label),
-                    )
-                    .evaluate()
-                    .isNotEmpty,
+            (w) => find
+                .descendant(of: find.byWidget(w), matching: find.text(label))
+                .evaluate()
+                .isNotEmpty,
           );
       return tester.getRect(
         find.descendant(
@@ -1168,50 +1064,30 @@ void main() {
   });
 
   // 问题 9：360 窄屏下 bundled 提示标题副标题仍完整显示、不省略。
-  testWidgets('bundled 提示：360 窄屏下标题副标题完整显示、不省略', (
-    tester,
-  ) async {
+  testWidgets('bundled 提示：360 窄屏下标题副标题完整显示、不省略', (tester) async {
     await pumpHome(
       tester,
       remoteConfig: _bundledConfig(),
       remoteSource: RemoteConfigSource.bundled,
       viewSize: const Size(360, 2000),
     );
-    final hintTitle = tester.widget<Text>(
-      find.text('首次启动需要联网拉取配置'),
-    );
+    final hintTitle = tester.widget<Text>(find.text('首次启动需要联网拉取配置'));
     expect(hintTitle.maxLines, isNull);
     expect(hintTitle.overflow, isNot(TextOverflow.ellipsis));
-    final hintSubtitle = tester.widget<Text>(
-      find.text('拉不到配置也能先手动粘贴订阅使用'),
-    );
+    final hintSubtitle = tester.widget<Text>(find.text('拉不到配置也能先手动粘贴订阅使用'));
     expect(hintSubtitle.maxLines, isNull);
     expect(hintSubtitle.overflow, isNot(TextOverflow.ellipsis));
   });
 
   // 节点弹窗按订阅分组（2026-11-26）：不同订阅的节点不混在一起，
   // 分组默认折叠，点组头展开/收起；测速全部与单行测速入口。
-  testWidgets('节点弹窗分组：默认全部折叠，点组头展开只看到该组节点', (
-    tester,
-  ) async {
+  testWidgets('节点弹窗分组：默认全部折叠，点组头展开只看到该组节点', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [
-        _node(
-          '甲-A',
-          subscriptionId: 'sub-a',
-          subscriptionName: '主订阅',
-        ),
-        _node(
-          '乙-A',
-          subscriptionId: 'sub-a',
-          subscriptionName: '主订阅',
-        ),
+        _node('甲-A', subscriptionId: 'sub-a', subscriptionName: '主订阅'),
+        _node('乙-A', subscriptionId: 'sub-a', subscriptionName: '主订阅'),
         _node('丙-B', subscriptionId: 'sub-b', subscriptionName: '机场B'),
-        _node(
-          '丁-手',
-          subscriptionId: 'single_nodes',
-          subscriptionName: '手动添加',
-        ),
+        _node('丁-手', subscriptionId: 'single_nodes', subscriptionName: '手动添加'),
       ],
       selected: '甲-A',
     );
@@ -1245,9 +1121,7 @@ void main() {
     expect(find.text('甲-A'), findsNothing);
   });
 
-  testWidgets('节点弹窗分组标题：没订阅名用订阅 id，两者都没有叫未命名订阅', (
-    tester,
-  ) async {
+  testWidgets('节点弹窗分组标题：没订阅名用订阅 id，两者都没有叫未命名订阅', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [
         _node('甲', subscriptionId: 'sub-x'),
@@ -1276,11 +1150,7 @@ void main() {
   testWidgets('节点弹窗测速全部：点一次测全部节点，延迟就地更新', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [
-        _node(
-          '甲-A',
-          subscriptionId: 'sub-a',
-          subscriptionName: '主订阅',
-        ),
+        _node('甲-A', subscriptionId: 'sub-a', subscriptionName: '主订阅'),
         _node('丙-B', subscriptionId: 'sub-b', subscriptionName: '机场B'),
       ],
       selected: '甲-A',
@@ -1350,21 +1220,11 @@ void main() {
     expect(find.text('未测速'), findsOneWidget);
   });
 
-  testWidgets('节点弹窗选中不挪位置：选了组内第二个，重进后顺序不变', (
-    tester,
-  ) async {
+  testWidgets('节点弹窗选中不挪位置：选了组内第二个，重进后顺序不变', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [
-        _node(
-          '甲-A',
-          subscriptionId: 'sub-a',
-          subscriptionName: '主订阅',
-        ),
-        _node(
-          '乙-A',
-          subscriptionId: 'sub-a',
-          subscriptionName: '主订阅',
-        ),
+        _node('甲-A', subscriptionId: 'sub-a', subscriptionName: '主订阅'),
+        _node('乙-A', subscriptionId: 'sub-a', subscriptionName: '主订阅'),
       ],
       selected: '甲-A',
     );
@@ -1405,9 +1265,7 @@ void main() {
     expect(find.textContaining('2026-11-26'), findsOneWidget);
   });
 
-  testWidgets('开关五种状态文案：未连接/连接中/运行中/断开中/失败', (
-    tester,
-  ) async {
+  testWidgets('开关五种状态文案：未连接/连接中/运行中/断开中/失败', (tester) async {
     await pumpHome(tester, nodes: [_node('甲-直连')]);
     // 未连接。
     expect(find.text('静候连接'), findsOneWidget);

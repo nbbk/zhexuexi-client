@@ -6,6 +6,7 @@ import '../../core/app_tokens.dart';
 import '../../core/node_model.dart';
 import '../../services/node_override_store.dart';
 import '../../services/nodes_notifier.dart';
+import '../../services/speed_result_store.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/glass_card.dart';
 
@@ -274,6 +275,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
         return (
           node: current,
           latencyMs: current.latencyMs,
+          latencyAt: current.latencyAt,
           failed: current.latencyFailed,
           selected: s.selectedNodeName == current.name,
           testing: s.testingSingleNodeKey == current.dedupKey,
@@ -285,6 +287,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
     // provider 里没有时（刚删掉等）退回进页时的快照。
     final display = live?.node ?? _node;
     final latencyMs = live?.latencyMs ?? _node.latencyMs;
+    final latencyAt = live?.latencyAt ?? _node.latencyAt;
     final failed = live?.failed ?? _node.latencyFailed;
     final isSelected = live?.selected ?? false;
     final testing = (live?.testing ?? false) || (live?.testingAll ?? false);
@@ -335,7 +338,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                         icon: AppIcons.gauge,
                         label: '延迟',
                         value: latencyMs != null
-                            ? '${latencyMs}ms'
+                            ? '${latencyMs}ms${!SpeedResultStore.isFresh(latencyAt) ? '（已过期）' : ''}'
                             : failed
                             ? '测速失败'
                             : '未测速',

@@ -22,6 +22,7 @@ import '../../services/custom_rules_notifier.dart';
 import '../../services/lan_address.dart';
 import '../../services/lan_proxy_notifier.dart';
 import '../../services/nodes_notifier.dart';
+import '../../services/speed_result_store.dart';
 import '../../services/remote_config_notifier.dart';
 import '../../services/routing_mode_notifier.dart';
 import '../../services/settings_notifier.dart';
@@ -965,6 +966,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
   /// 弹窗里的延迟文案：与节点页延迟芯片同一口径——测到的数字本身绿色，
   /// 失败只显示红色圆点＋原因（不写“测速失败”四个字当标题），没测过灰字。
   /// 绿色走 [AppTokens.latencyOkColor]（两处共用一对，别各写各的）。
+  /// 0.1.25：超过 30 分钟的结果灰字显示（与节点页一致）。
   Widget _latencyLabel(Node node, bool testingThis) {
     final theme = Theme.of(context);
     // 测速中该行转圈（复用节点页 _LatencyChip 的做法），其他行不动。
@@ -976,10 +978,15 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
       );
     }
     if (node.latencyMs != null) {
+      final stale = !SpeedResultStore.isFresh(node.latencyAt);
       final okColor = AppTokens.latencyOkColor(theme.brightness);
       return Text(
         '${node.latencyMs}ms',
-        style: TextStyle(color: okColor),
+        style: TextStyle(
+          color: stale
+              ? appThemeTokensOf(context).secondaryText
+              : okColor,
+        ),
       );
     }
     if (node.latencyFailed) {

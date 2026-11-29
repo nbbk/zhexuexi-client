@@ -13,6 +13,7 @@ import '../core/userinfo.dart';
 import 'remote_config_notifier.dart';
 import 'node_override_store.dart';
 import 'single_node_store.dart';
+import 'speed_result_store.dart';
 import 'subscription_parser.dart';
 import 'subscription_service.dart';
 import 'subscription_store.dart';
@@ -594,8 +595,10 @@ class NodesNotifier extends Notifier<NodesState> {
     // Node 对象也不会丢改动（见 node_override_store.dart）。
     // 盖完再算选中：改名后选中按新名字认。
     final nodes = await _applyOverrides(merged);
-    // 刷新后节点是新对象，延迟清零重测；选中名字还在就保留，
-    // 不在了回落默认规则；自动选择开关保持。
+    // 0.1.25：刷新重建的节点是新对象，以前延迟直接清零；现在把落盘的
+    // 上次测速结果恢复回来（见 [_restoreSpeedResults]）。
+    await _restoreSpeedResults(nodes);
+    // 刷新后选中名字还在就保留，不在了回落默认规则；自动选择开关保持。
     final prevSelected = state.selectedNodeName;
     final stillThere =
         prevSelected != null && nodes.any((n) => n.name == prevSelected);
@@ -633,6 +636,39 @@ class NodesNotifier extends Notifier<NodesState> {
         errorMessage: firstError ?? '网络不通，稍后重试',
         subscriptionSummaries: summaries,
       );
+    }
+  }
+
+  /// 把落盘的上次测速结果恢复到刚重建的节点上（0.1.25）。
+  ///
+  /// 只填还没延迟的节点；当次会话里刚测失败的节点不恢复——失败是
+  /// 新鲜状态，别拿旧值把它盖回去（刷新后失败标记仍在，见
+  /// [Node.latencyFailed]）。恢复的是“上次测通”的值，超过
+  /// [SpeedResultStore.staleAfter] 的照样恢复回来，只是在界面上
+  /// 灰显（节点页按 [SpeedResultStore.isFresh] 判断）。
+  Future<void> _restoreSpeedResults(List<Node> nodes) async {
+    Map<String, SpeedResult> saved;
+    try {
+      saved = await ref.read(speedResultStoreProvider).loadAll();
+    } catch (_) {
+      return;
+    }
+    if (saved.isEmpty) return;
+    final failedKeys = <String>{
+      for (final n in state.nodes)
+        if (n.latencyFailed) n.dedupKey,
+    };
+    for (final node in nodes) {
+      if (node.latencyMs != null) continue;
+      if (failedKeys.contains(node.dedupKey)) continue;
+      final result = saved[SpeedResultStore.keyFor(
+        subscriptionId: node.subscriptionId,
+        dedupKey: node.dedupKey,
+      )];
+      if (result == null) continue;
+      node.latencyMs = result.latencyMs;
+      node.latencyAt = result.measuredAt;
+      node.latencyDirect = result.direct;
     }
   }
 
@@ -872,7 +908,8 @@ class NodesNotifier extends Notifier<NodesState> {
   }
 
   /// 清除测速缓存（切片 6 设置页“清除缓存”）：全部节点的延迟与
-  /// 失败标记清零，上次测速时间清掉；节点列表本身不动。后台重测
+  /// 失败标记清零，上次测速时间清掉；落盘的结果一起清掉（不然下次
+  /// 刷新又会恢复回来）；节点列表本身不动。后台重测
   /// 开关保持（下次重测 tick 还会再测一轮）。
   void clearSpeedResults() {
     final nodes = state.nodes;
@@ -880,7 +917,10 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyMs = null;
       node.latencyFailed = false;
       node.latencyFailureReason = null;
+      node.latencyAt = null;
+      node.latencyDirect = null;
     }
+    unawaited(_clearPersistedSpeedResults());
     state = state.copyWith(
       nodes: List.of(nodes),
       speedTestedCount: 0,
@@ -890,6 +930,15 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestDirect: false,
       speedTestDirectFallback: false,
     );
+  }
+
+  /// 落盘的测速结果清掉（失败也不影响界面上的清除结果）。
+  Future<void> _clearPersistedSpeedResults() async {
+    try {
+      await ref.read(speedResultStoreProvider).clear();
+    } catch (_) {
+      // 清不掉也不影响界面上的清除结果。
+    }
   }
 
   /// 退出登录 / 换绑时清除绑定与列表（只清主订阅绑定，
@@ -947,6 +996,8 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyMs = null;
       node.latencyFailed = false;
       node.latencyFailureReason = null;
+      node.latencyAt = null;
+      node.latencyDirect = null;
     }
     state = state.copyWith(
       nodes: List.of(nodes),
@@ -990,6 +1041,8 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyMs = null;
       node.latencyFailed = false;
       node.latencyFailureReason = null;
+      node.latencyAt = null;
+      node.latencyDirect = null;
     }
     state = state.copyWith(
       nodes: List.of(nodes),
@@ -1071,6 +1124,8 @@ class NodesNotifier extends Notifier<NodesState> {
     node.latencyMs = null;
     node.latencyFailed = false;
     node.latencyFailureReason = null;
+    node.latencyAt = null;
+    node.latencyDirect = null;
     state = state.copyWith(
       nodes: List.of(nodes),
       testingSingleNodeKey: node.dedupKey,
@@ -1112,6 +1167,9 @@ class NodesNotifier extends Notifier<NodesState> {
       );
       if (result.isReachable) {
         node.latencyMs = result.latencyMs;
+        node.latencyAt = DateTime.now();
+        node.latencyDirect = true;
+        await _persistSpeedResult(node);
       } else {
         node.latencyFailed = true;
         node.latencyFailureReason = result.failure?.label;
@@ -1158,24 +1216,67 @@ class NodesNotifier extends Notifier<NodesState> {
       };
     } else {
       node.latencyMs = result.delay;
+      node.latencyAt = DateTime.now();
+      node.latencyDirect = false;
+      await _persistSpeedResult(node);
     }
+  }
+
+  /// 测通了就把结果落盘（0.1.25）。
+  ///
+  /// 只写成功：失败不写，上次的好结果留着（下次刷新/重启还能恢复）。
+  /// 串行写：[_testNodeBatch] 两路并发，读-改-写要排队，不然两路
+  /// 同时读到同一份旧 map、后写的会把先写的盖掉。落盘失败不影响
+  /// 测速本身（内存里的结果照常显示，下次测速再写）。
+  Future<void> _persistQueue = Future.value();
+
+  Future<void> _persistSpeedResult(Node node) {
+    final ms = node.latencyMs;
+    final at = node.latencyAt;
+    if (ms == null || at == null) return Future.value();
+    final key = SpeedResultStore.keyFor(
+      subscriptionId: node.subscriptionId,
+      dedupKey: node.dedupKey,
+    );
+    final result = SpeedResult(
+      latencyMs: ms,
+      measuredAt: at,
+      direct: node.latencyDirect ?? false,
+    );
+    final run = _persistQueue.then((_) async {
+      try {
+        await ref.read(speedResultStoreProvider).save(key, result);
+      } catch (_) {
+        // 落盘失败不影响测速本身（见上）。
+      }
+    });
+    _persistQueue = run;
+    return run;
   }
 
   /// 自动选择：延迟最低的可用节点。
   ///
   /// 还没测过时先测一轮再选；已有结果直接选，省时间。
+  /// 0.1.25：持久化后重启/刷新会带回上次的结果；过期的不算“已测过”，
+  /// 否则自动选择会拿几个小时前的延迟直接选人、不重测——过期
+  /// 的结果也不进候选（宁可重测，不要拿旧数选错节点）。
   /// 全部测速失败时不选，原因写进 [NodesState.selectionReason]。
   /// 选上后打开自动选择开关（后台每 5 分钟重测，仅已连接时）。
   /// 直连测速时配置里没有出站的节点（如 grpc）也能测到延迟，但它
   /// 选不了：候选只取“测到了＋配置里有出站”的节点。
   Future<bool> autoSelect() async {
     if (state.nodes.isEmpty) return false;
-    if (!state.nodes.any((n) => n.latencyMs != null)) {
+    final hasFresh = state.nodes.any(
+      (n) => n.latencyMs != null && SpeedResultStore.isFresh(n.latencyAt),
+    );
+    if (!hasFresh) {
       final ok = await testAllSpeeds();
       if (!ok) return false;
     }
     final candidates = state.nodes
-        .where((n) => n.latencyMs != null)
+        .where(
+          (n) => n.latencyMs != null && SpeedResultStore.isFresh(n.latencyAt),
+        )
         .where(
           (n) => SingboxConfigBuilder.tagForNode(state.nodes, n) != null,
         )

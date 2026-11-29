@@ -68,6 +68,8 @@ class _StubNodesNotifier extends NodesNotifier {
     final nodes = state.nodes;
     for (final node in groupNodes) {
       node.latencyMs = groupLatencyMs;
+      // 0.1.25：桩模拟“刚测到”的结果，时间一起写（不然界面判过期变灰）。
+      node.latencyAt = DateTime.now();
       node.latencyFailed = false;
       node.latencyFailureReason = null;
     }
@@ -339,9 +341,7 @@ void main() {
     expect(find.text('智利-直连'), findsNothing);
   });
 
-  testWidgets('订阅名缺失时组头回落订阅 id；两者都没有时显示“未分组”', (
-    tester,
-  ) async {
+  testWidgets('订阅名缺失时组头回落订阅 id；两者都没有时显示“未分组”', (tester) async {
     await _pumpPage(
       tester,
       NodesState(
@@ -361,9 +361,7 @@ void main() {
     expect(find.text('未分组（1）'), findsOneWidget);
   });
 
-  testWidgets('节点行左侧圆圈放协议简称：VLESS 显示 VL，Hysteria2 显示 HY2', (
-    tester,
-  ) async {
+  testWidgets('节点行左侧圆圈放协议简称：VLESS 显示 VL，Hysteria2 显示 HY2', (tester) async {
     await _pumpPage(
       tester,
       NodesState(
@@ -464,10 +462,7 @@ void main() {
         errorMessage: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
       ),
     );
-    expect(
-      find.text('订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次'),
-      findsOneWidget,
-    );
+    expect(find.text('订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次'), findsOneWidget);
     expect(find.text('重新拉取'), findsOneWidget);
   });
 
@@ -487,10 +482,10 @@ void main() {
     expect(stub.calls, contains('auto'));
   });
 
-  testWidgets('测速结果：测到的延迟数字本身是绿色，失败的只显示红色圆点', (
-    tester,
-  ) async {
-    final fast = _node('智利-直连', NodeSource.direct)..latencyMs = 86;
+  testWidgets('测速结果：测到的延迟数字本身是绿色，失败的只显示红色圆点', (tester) async {
+    final fast = _node('智利-直连', NodeSource.direct)
+      ..latencyMs = 86
+      ..latencyAt = DateTime.now();
     final bad = _node('坏节点-直连', NodeSource.direct)
       ..latencyFailed = true
       ..latencyFailureReason = '超时不可达';
@@ -505,9 +500,9 @@ void main() {
     expect(okText.style?.color, const Color(0xFF157347));
     // 不通：不再写“测速失败”四个字，只显示一个红色圆点。
     expect(find.text('测速失败'), findsNothing);
-    final errorColor = Theme.of(
-      tester.element(find.text('86ms')),
-    ).colorScheme.error;
+    final errorColor = Theme.of(tester.element(find.text('86ms')))
+        .colorScheme
+        .error;
     final redDot = find.byWidgetPredicate(
       (w) =>
           w is Container &&
@@ -517,15 +512,14 @@ void main() {
     );
     expect(redDot, findsOneWidget);
     // 失败原因仍在 tooltip 与长按说明里。
-    expect(
-      find.byTooltip('测速失败：超时不可达，点一下重测'),
-      findsOneWidget,
-    );
+    expect(find.byTooltip('测速失败：超时不可达，点一下重测'), findsOneWidget);
     expect(find.text('未测速'), findsNothing);
   });
 
   testWidgets('测速结果（夜晚主题）：延迟数字用夜晚可读的浅绿', (tester) async {
-    final fast = _node('智利-直连', NodeSource.direct)..latencyMs = 86;
+    final fast = _node('智利-直连', NodeSource.direct)
+      ..latencyMs = 86
+      ..latencyAt = DateTime.now();
     await _pumpPage(
       tester,
       NodesState(nodes: [fast], status: NodesStatus.loaded),
@@ -537,9 +531,32 @@ void main() {
     expect(okText.style?.color, const Color(0xFF4ADE80));
   });
 
-  testWidgets('选中节点不挪位置：只变选中态，顺序保持原样，不再写“使用中”', (
-    tester,
-  ) async {
+  testWidgets('过期灰显（0.1.25）：40 分钟前的延迟灰字，tooltip 写多久前测的', (tester) async {
+    final stale = _node('智利-直连', NodeSource.direct)
+      ..latencyMs = 86
+      ..latencyAt = DateTime.now().subtract(const Duration(minutes: 40));
+    final fresh = _node('日本-直连', NodeSource.direct)
+      ..latencyMs = 120
+      ..latencyAt = DateTime.now();
+    await _pumpPage(
+      tester,
+      NodesState(nodes: [stale, fresh], status: NodesStatus.loaded),
+    );
+    await _expandGroup(tester, '未分组（2）');
+    // 过期的灰字（次要文字色），不是绿色。
+    final staleText = tester.widget<Text>(find.text('86ms'));
+    expect(
+      staleText.style?.color,
+      appThemeTokensOf(tester.element(find.text('86ms'))).secondaryText,
+    );
+    // 新鲜的还是绿色。
+    final freshText = tester.widget<Text>(find.text('120ms'));
+    expect(freshText.style?.color, const Color(0xFF157347));
+    // tooltip 写明多久前测的、已过期。
+    expect(find.byTooltip('40分钟前测的延迟（已过期），点一下重测'), findsOneWidget);
+  });
+
+  testWidgets('选中节点不挪位置：只变选中态，顺序保持原样，不再写“使用中”', (tester) async {
     await _pumpPage(
       tester,
       NodesState(
@@ -560,10 +577,7 @@ void main() {
         .widgetList<Text>(find.byType(Text))
         .map((t) => t.data ?? '')
         .toList();
-    expect(
-      texts.indexOf('日本-直连') < texts.indexOf('智利-直连'),
-      isTrue,
-    );
+    expect(texts.indexOf('日本-直连') < texts.indexOf('智利-直连'), isTrue);
   });
 
   testWidgets('节点行：只有名称一行，超长名单行省略，不折行', (tester) async {
@@ -698,24 +712,18 @@ void main() {
     // 正式代码走的仍是 Clipboard.getData，不改。
     setUp(() => addTearDown(_unmockClipboard));
 
-    testWidgets('未绑定：点“粘贴”把剪贴板内容（去首尾空白）填进输入框', (
-      tester,
-    ) async {
+    testWidgets('未绑定：点“粘贴”把剪贴板内容（去首尾空白）填进输入框', (tester) async {
       _mockClipboard('  $primaryLink\n');
       await _pumpPage(tester, const NodesState(status: NodesStatus.initial));
       expect(find.text('粘贴'), findsOneWidget);
       await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(
-        find.byType(TextField).at(1),
-      );
+      final field = tester.widget<TextField>(find.byType(TextField).at(1));
       expect(field.controller?.text, primaryLink);
       expect(field.keyboardType, TextInputType.url);
     });
 
-    testWidgets('未绑定：粘贴后点“添加”走 handleContent（绑定主订阅）', (
-      tester,
-    ) async {
+    testWidgets('未绑定：粘贴后点“添加”走 handleContent（绑定主订阅）', (tester) async {
       _mockClipboard(primaryLink);
       final stub = await _pumpPage(
         tester,
@@ -729,9 +737,7 @@ void main() {
       expect(find.text('已绑定订阅'), findsOneWidget);
     });
 
-    testWidgets('失败态：粘贴框独立，点“粘贴”填入后点“添加”走失败态的框', (
-      tester,
-    ) async {
+    testWidgets('失败态：粘贴框独立，点“粘贴”填入后点“添加”走失败态的框', (tester) async {
       _mockClipboard(primaryLink);
       final stub = await _pumpPage(
         tester,
@@ -742,18 +748,14 @@ void main() {
       );
       await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(
-        find.byType(TextField).at(1),
-      );
+      final field = tester.widget<TextField>(find.byType(TextField).at(1));
       expect(field.controller?.text, primaryLink);
       await tester.tap(find.text('添加'));
       await tester.pumpAndSettle();
       expect(stub.calls, contains('bind:$primaryLink'));
     });
 
-    testWidgets('添加节点弹窗：点“粘贴”把剪贴板内容填进弹窗输入框', (
-      tester,
-    ) async {
+    testWidgets('添加节点弹窗：点“粘贴”把剪贴板内容填进弹窗输入框', (tester) async {
       const nodeLink =
           'vless://11111111-2222-3333-4444-555555555555@203.0.113.1:443'
           '?encryption=none&security=reality'
@@ -772,9 +774,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(
-        find.byType(TextField).last,
-      );
+      final field = tester.widget<TextField>(find.byType(TextField).last);
       expect(field.controller?.text, nodeLink);
     });
 
@@ -833,9 +833,7 @@ void main() {
         expect(find.text('B1'), findsNothing);
       });
 
-      testWidgets('组测速进行中：该组按钮变“测速中…”，另一组按钮禁用', (
-        tester,
-      ) async {
+      testWidgets('组测速进行中：该组按钮变“测速中…”，另一组按钮禁用', (tester) async {
         final stub = await _pumpPage(tester, twoGroupsState());
         stub.testGroupGate = Completer<bool>();
         await tester.tap(find.text('测速').first);
@@ -907,9 +905,7 @@ void main() {
         status: NodesStatus.loaded,
       );
 
-      testWidgets('组头有“更新”按钮：只有订阅组有，点后只刷该组', (
-        tester,
-      ) async {
+      testWidgets('组头有“更新”按钮：只有订阅组有，点后只刷该组', (tester) async {
         final stub = await _pumpPage(tester, fourGroupsState());
         // 四组里只有两个订阅组有“更新”，手动单节点组与未分组组没有。
         expect(find.text('更新'), findsNWidgets(2));
@@ -932,9 +928,7 @@ void main() {
         expect(find.text('散1'), findsNothing);
       });
 
-      testWidgets('更新进行中：该组按钮变“更新中…”、该组“测速”禁用', (
-        tester,
-      ) async {
+      testWidgets('更新进行中：该组按钮变“更新中…”、该组“测速”禁用', (tester) async {
         final stub = await _pumpPage(tester, fourGroupsState());
         stub.refreshSubGate = Completer<bool>();
         await tester.tap(find.text('更新').first);
