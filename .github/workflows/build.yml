@@ -227,6 +227,8 @@ jobs:
         # 同一份补丁）。CI 在这里从源码编打补丁版：
         # 下 sing-box 1.14.4 源码 → git apply reality-xray.patch
         # → 下 metacubex/utls v1.8.7 → git apply utls-presets.patch
+        # 源码 tarball 从自家 fork 拉（nbbk/sing-box、nbbk/utls，防上游删库；
+        # 与上游 tarball 逐字节一致，见 apps/flutter_client/tool/UPSTREAM.md）。
         # → go mod edit -replace 指过去 → 交叉编译 windows/amd64
         # 与 windows/arm64（CGO_ENABLED=0，tags 与 libbox 构建一致）
         # → 放进插件资产目录。版本戳 1.14.4-patched（与 libbox 同款，
@@ -238,8 +240,8 @@ jobs:
           $tags = "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api"
           $ldflags = "-X github.com/sagernet/sing-box/constant.Version=1.14.4-patched -s -w -buildid="
           New-Item -ItemType Directory -Force -Path "sb-src" | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/archive/refs/tags/v1.14.4.tar.gz" -OutFile "sb-src/sing-box-1.14.4.tar.gz"
-          Invoke-WebRequest -Uri "https://github.com/metacubex/utls/archive/refs/tags/v1.8.7.tar.gz" -OutFile "sb-src/utls-1.8.7.tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/nbbk/sing-box/archive/refs/tags/v1.14.4.tar.gz" -OutFile "sb-src/sing-box-1.14.4.tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/nbbk/utls/archive/refs/tags/v1.8.7.tar.gz" -OutFile "sb-src/utls-1.8.7.tar.gz"
           tar -xzf "sb-src/sing-box-1.14.4.tar.gz" -C "sb-src"
           if ($LASTEXITCODE -ne 0) { throw "sing-box 源码解压失败" }
           tar -xzf "sb-src/utls-1.8.7.tar.gz" -C "sb-src"

@@ -1,0 +1,6 @@
+[submodule "apps/flutter_client/tool/sing-box-src"]
+	path = apps/flutter_client/tool/sing-box-src
+	url = https://github.com/nbbk/sing-box
+[submodule "apps/flutter_client/tool/utls-src"]
+	path = apps/flutter_client/tool/utls-src
+	url = https://github.com/nbbk/utls

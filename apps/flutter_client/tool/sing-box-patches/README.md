@@ -1,6 +1,7 @@
 # sing-box REALITY 补丁（Windows 版 sing-box.exe 构建输入）
 
 > 来源：Tunl 的两份补丁，原样复用（见 `~/workspace/libbox-patch/PATCH_DESIGN.md`）。
+> 上游仓库、fork 与版本钉点见 `../UPSTREAM.md`。
 > Android 的 libbox（`tools/build-patched-libbox.sh`）打的是同一份补丁，
 > Windows 的 sing-box.exe 必须打同一份，否则 Windows 上 REALITY 握不过
 > Xray v26.11.9（0.1.20：未打补丁的上游 1.14.4 在 Windows 上三个 REALITY
