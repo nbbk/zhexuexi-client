@@ -155,7 +155,7 @@ void main() {
       );
     });
 
-    test('404 不回退，直接报“订阅链接不对或令牌不对，请检查链接或重新获取”', () async {
+    test('404 = 链接已失效：报 invalid“订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次”，不回退', () async {
       var calls = 0;
       final service = SubscriptionService(
         dio: _fakeDio(
@@ -176,14 +176,42 @@ void main() {
               .having(
                 (e) => e.message,
                 'message',
-                '订阅链接不对或令牌不对，请检查链接或重新获取',
+                '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
               ),
         ),
       );
       expect(calls, 1);
     });
 
-    test('410 = 订阅已退场（不是到期）：报 retired，不回退', () async {
+    test('401 = 订阅令牌不对：报 unauthorized“订阅令牌不对，请重新导入链接”，不回退、不误报成网络问题', () async {
+      var calls = 0;
+      final service = SubscriptionService(
+        dio: _fakeDio(
+          {'singbox': (status: 401, body: '', headers: {})},
+          onRequest: () => calls++,
+        ),
+        storage: _FakeSecureStorage(),
+      );
+      await expectLater(
+        () => service.fetchNodes(subscriptionUrl: url),
+        throwsA(
+          isA<SubscriptionException>()
+              .having(
+                (e) => e.kind,
+                'kind',
+                SubscriptionErrorKind.unauthorized,
+              )
+              .having(
+                (e) => e.message,
+                'message',
+                '订阅令牌不对，请重新导入链接',
+              ),
+        ),
+      );
+      expect(calls, 1);
+    });
+
+    test('410 = 链接已失效（退场也一样）：报 retired 同一句，不回退', () async {
       var calls = 0;
       final service = SubscriptionService(
         dio: _fakeDio(
@@ -204,14 +232,14 @@ void main() {
               .having(
                 (e) => e.message,
                 'message',
-                '该订阅已退场，请使用订阅用户的新订阅链接',
+                '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
               ),
         ),
       );
       expect(calls, 1);
     });
 
-    test('超时/断网（无响应）→ 报 network“网络不通，请检查网络后重试”', () async {
+    test('超时/断网（无响应）→ 报 network“网络不通，稍后重试”', () async {
       final service = SubscriptionService(
         dio: _errorDio(
           (options) => DioException(
@@ -233,7 +261,7 @@ void main() {
               .having(
                 (e) => e.message,
                 'message',
-                '网络不通，请检查网络后重试',
+                '网络不通，稍后重试',
               ),
         ),
       );
@@ -256,7 +284,7 @@ void main() {
               .having(
                 (e) => e.message,
                 'message',
-                '网络不通，请检查网络后重试',
+                '网络不通，稍后重试',
               ),
         ),
       );

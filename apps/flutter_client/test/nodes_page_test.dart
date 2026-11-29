@@ -461,11 +461,11 @@ void main() {
       tester,
       const NodesState(
         status: NodesStatus.error,
-        errorMessage: '订阅链接不对或令牌不对，请检查链接或重新获取',
+        errorMessage: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
       ),
     );
     expect(
-      find.text('订阅链接不对或令牌不对，请检查链接或重新获取'),
+      find.text('订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次'),
       findsOneWidget,
     );
     expect(find.text('重新拉取'), findsOneWidget);
@@ -737,7 +737,7 @@ void main() {
         tester,
         const NodesState(
           status: NodesStatus.error,
-          errorMessage: '订阅链接不对或令牌不对，请检查链接或重新获取',
+          errorMessage: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
         ),
       );
       await tester.tap(find.text('粘贴'));

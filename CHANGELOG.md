@@ -185,3 +185,10 @@
 - 升版：`pubspec.yaml` `0.1.22+23` → `0.1.23+24`（arm64 versionCode 2024）、`lib/brand/remote_config.dart` `appVersion` → `0.1.23`、`test/settings_page_test.dart` 4 处版本号同步改。
 - 测试：`flutter test` **701/701 全过**（0.1.22 的 687＋本版新增 14 项：组头更新 5、主订阅改名迁移 2、改链接 1、单条刷新 1、管理页 widget 1、订阅管理页菜单／编辑／复制 5，另 home_page_test 12 处文案随改名同步；日志 `~/workspace/031-invest/flutter-test-042.log`），`flutter analyze lib test` 零问题。关键覆盖：组头更新（只订阅组有、点后只刷该组 id、不触发展开/收起、更新中“更新中…”且测速禁用、测速中更新禁用、失败弹提示）、主订阅改名迁移（存过旧默认名→“主订阅”、自定义名不动）、改链接（保存后重拉、空链接/格式错/重复/空名不保存并提示、主订阅拒改）、菜单（主订阅两项、手动加的三项、复制后剪贴板内容与提示、刷新按钮仍在原位可用）、单条刷新（只拉该条、其余用缓存、列表跟着变）。
 - 未核实：真机（组头更新按钮真机手感、编辑弹窗与菜单在真机上的表现）、APK/Win 打包真机安装。
+
+### v0.1.24 订阅拉取失败给人话提示（六项优化第 ④ 项，2026-11-30）
+
+- 订阅拉取失败不再只显示原始报错，按失败原因给人话提示（面板 1.4.54 同版）：404/410 →「订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次」（kind 不变：404 仍是 invalid，410 仍是 retired；410 旧文案“该订阅已退场，请使用订阅用户的新订阅链接”改为同一句——退场订阅的用户同样要重新导入新链接或找管理员轮换）；401 → 新增 kind `unauthorized`，提示「订阅令牌不对，请重新导入链接」（401 此前落入 default 被误报成网络问题）；网络／超时／未列出状态码 →「网络不通，稍后重试」（旧文案“网络不通，请检查网络后重试”同步改，含 `nodes_notifier.dart` 两处兜底提示与一处注释）。提示文案只改 `_mapDioError` 一处映射（`message` 字段经 `_CachedSubscriptionResult.errorMessage` 流到节点页、订阅管理页与刷新/导入的 SnackBar），刷新与导入两条路都覆盖；`fetchNodes` 只有 `network` 与 `parseFailed` 才回退重试、其余 rethrow，主订阅重试分支只认 `invalid`——新增 kind 不影响这两处。只改提示，别的不动：不碰跑马灯、主题、玻璃 token、QUIC。
+- 升版：`pubspec.yaml` `0.1.23+24` → `0.1.24+25`（arm64 versionCode 2025）、`lib/brand/remote_config.dart` `appVersion` → `0.1.24`、`test/settings_page_test.dart` 4 处版本号同步改。
+- 测试：`flutter test` **702/702 全过**（0.1.23 的 701＋本版新增 1 项：401 用例；另 404/410/超时/500 用例改文案、3 处旧文案同步改；日志 `~/workspace/031-invest/flutter-test-043.log`），`flutter analyze lib test` 零问题。关键覆盖：401（kind unauthorized＋「订阅令牌不对，请重新导入链接」＋不回退）、404/410（kind 不变＋同一句「订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次」＋不回退）、超时与 500（network＋「网络不通，稍后重试」）。
+- 未核实：真机（拉一次失效链接看提示、401/404/410 各看一句）。

@@ -471,11 +471,11 @@ void main() {
       service.primaryUrl = primaryLink;
       service.failures[primaryLink] = const SubscriptionException(
         kind: SubscriptionErrorKind.retired,
-        message: '该订阅已退场，请使用订阅用户的新订阅链接',
+        message: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
       );
       final ref = await pumpRef(tester);
       final result = await handleContent(ref, primaryLink);
-      expect(result.error, '该订阅已退场，请使用订阅用户的新订阅链接');
+      expect(result.error, '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次');
       expect(result.message, isNull);
       expect(container.read(nodesProvider).status, NodesStatus.error);
     });

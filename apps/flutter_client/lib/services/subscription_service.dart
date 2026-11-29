@@ -142,7 +142,7 @@ class SubscriptionService {
       options: Options(
         responseType: ResponseType.plain,
         headers: {'User-Agent': userAgent},
-        // 订阅拉取超时 15 秒，失败由调用方提示“网络不通，请检查网络后重试”。
+        // 订阅拉取超时 15 秒，失败由调用方提示“网络不通，稍后重试”。
         sendTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
       ),
@@ -244,18 +244,28 @@ class SubscriptionService {
     final retryAfter = e.response?.headers.value('retry-after');
     switch (status) {
       case 404:
-        // 面板语义：令牌不对或路由不对（Worker 对未知路径也回 404），
-        // 不是“订阅失效”——别让用户以为订阅本身没了。
+        // 面板语义：令牌查无此人（轮换后旧链接、错令牌）或路由不对。
+        // 0.1.24 起按 brief 与 404/410 同按“链接已失效”提示：用户要的是
+        // 重新导入最新链接，或找管理员在面板里轮换一次。
         return const SubscriptionException(
           kind: SubscriptionErrorKind.invalid,
-          message: '订阅链接不对或令牌不对，请检查链接或重新获取',
+          message: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
         );
       case 410:
-        // 面板 1.4.27 语义：410 = 该订阅已退场（通用/合并订阅退场），
-        // 不是到期；要用户去用订阅用户的新链接。
+        // 面板 1.4.27 语义：410 = 该订阅已退场（通用/合并订阅退场）。
+        // 0.1.24 起按 brief 与 404 同按“链接已失效”提示（旧文案“该订阅
+        // 已退场，请使用订阅用户的新订阅链接”改为同一句）：退场订阅的
+        // 用户同样要重新导入新链接，或找管理员轮换。
         return const SubscriptionException(
           kind: SubscriptionErrorKind.retired,
-          message: '该订阅已退场，请使用订阅用户的新订阅链接',
+          message: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
+        );
+      case 401:
+        // 面板语义：订阅令牌不对。0.1.24 新增：401 此前落入 default 被
+        // 误报成网络问题，现在单独一种类、单独一句话。
+        return const SubscriptionException(
+          kind: SubscriptionErrorKind.unauthorized,
+          message: '订阅令牌不对，请重新导入链接',
         );
       case 429:
         return SubscriptionException(
@@ -273,7 +283,7 @@ class SubscriptionService {
         // 让用户检查网络后重试，不猜订阅本身的原因。
         return const SubscriptionException(
           kind: SubscriptionErrorKind.network,
-          message: '网络不通，请检查网络后重试',
+          message: '网络不通，稍后重试',
         );
     }
   }
@@ -320,11 +330,18 @@ class NodeListResult {
 
 /// 订阅失败的种类（界面按种类给不同的提示，不把技术细节推给用户）。
 enum SubscriptionErrorKind {
-  /// 订阅链接不对或令牌不对（404）：链接或令牌有问题，请检查或重新获取。
+  /// 订阅链接已失效（404）：令牌查无此人或路由不对，请重新导入最新链接，
+  /// 或联系管理员在面板里轮换一次。
   invalid,
 
-  /// 该订阅已退场（410）：通用/合并订阅退场，请用订阅用户的新订阅链接。
+  /// 该订阅已退场（410）：通用/合并订阅退场；0.1.24 起与 404 同按“链
+  /// 接已失效”提示，请重新导入最新链接，或联系管理员轮换一次。
   retired,
+
+  /// 订阅令牌不对（401）：令牌不对，请重新导入链接。0.1.24 新增——401
+  /// 此前落入 default 被误报成网络问题；与 404 区分：404 是链接本身找
+  /// 不到/令牌查无此人，401 是令牌不对。
+  unauthorized,
 
   /// 同一 IP 连续失败被锁（429）：退避重试，带 Retry-After。
   rateLimited,

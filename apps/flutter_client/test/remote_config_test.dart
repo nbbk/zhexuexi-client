@@ -1240,7 +1240,7 @@ void main() {
       await container.read(nodesProvider.notifier).refresh();
       final state = container.read(nodesProvider);
       expect(state.status, NodesStatus.error);
-      expect(state.errorMessage, '订阅链接不对或令牌不对，请检查链接或重新获取');
+      expect(state.errorMessage, '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次');
       final url = await subService.readSubscriptionUrl();
       expect(url, startsWith(oldBase));
     });

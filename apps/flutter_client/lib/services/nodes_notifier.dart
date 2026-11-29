@@ -490,7 +490,7 @@ class NodesNotifier extends Notifier<NodesState> {
         failedCount: 0,
         userinfo: null,
         format: null,
-        errorMessage: '网络不通，请检查网络后重试',
+        errorMessage: '网络不通，稍后重试',
         lastUpdated: null,
       );
     }
@@ -630,7 +630,7 @@ class NodesNotifier extends Notifier<NodesState> {
     } else {
       state = state.copyWith(
         status: NodesStatus.error,
-        errorMessage: firstError ?? '网络不通，请检查网络后重试',
+        errorMessage: firstError ?? '网络不通，稍后重试',
         subscriptionSummaries: summaries,
       );
     }
