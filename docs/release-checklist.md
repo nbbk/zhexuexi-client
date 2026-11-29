@@ -31,7 +31,12 @@ CI 在 `.github/workflows/build.yml`（阶段 0 已接线）：
   `/releases/latest` 里的资产。发版时须把 CI 产物里的
   `app-arm64-v8a-release.apk` 与同名 `.sha256` 挂到 Release 上
   （文件名须与 CI 产物一致，更新器按这个名字匹配），否则客户端
-  查版会报“GitHub 上还没有 Release”。
+  查版会报“GitHub 上还没有 Release”。Windows 同理：把
+  `windows-<版本>.zip` 的 SHA-256 算出来，挂成
+  `windows-<版本>.zip.sha256` 资产（zip 本身是下载下来的 CI
+  artifact 文件，直接对它算哈希；0.1.26 起 Windows 客户端下载
+  后按这个值校验，对不上不更新；没挂时下载后走“无校验值”确认，
+  由用户决定是否继续）。
 - Windows job：`flutter build windows --release`；Android job：
   `flutter build apk --release`（有 keystore Secrets 时签名）。
 - **CI 真跑尚未验过**：本机沙箱的 MITM 代理与 Java TLS 不兼容，

@@ -85,6 +85,7 @@ class UpdateHttp {
     String savePath, {
     Options? options,
     ProgressCallback? onReceiveProgress,
+    CancelToken? cancelToken,
   }) =>
       _run(
         (dio) => dio.download(
@@ -92,6 +93,7 @@ class UpdateHttp {
           savePath,
           options: options,
           onReceiveProgress: onReceiveProgress,
+          cancelToken: cancelToken,
         ),
       );
 

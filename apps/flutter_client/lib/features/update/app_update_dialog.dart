@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_motion.dart';
@@ -12,14 +13,18 @@ import '../../services/app_update/update_source.dart';
 /// 源没给校验值时先如实提示“无校验值”，由用户决定是否继续）
 /// → 调系统安装确认（侧载必须要点确认，做不到静默安装）。
 ///
-/// Windows 流程（0.1.22）：只弹提示，不下载、不安装。点“去下载”
-/// 在系统浏览器里打开下载页（优先 Windows zip 资产，拿不到时是
-/// Release 页）；打不开时把下载地址原样显示出来，让用户手动打开。
+/// Windows 流程（0.1.26，0.1.22 只给下载链接）：点“立即更新”下载
+/// windows-<版本>.zip（带进度条，下载中可点“取消下载”，取消后删掉
+/// 下了一半的文件、回提示相）→ 下完核 SHA-256（对不上删文件不更新；
+/// 源没给校验值时先如实提示，由用户决定是否继续）→ 解压到 staging
+/// 并校验包齐不齐 → 写 updater 脚本、调起脚本、应用退出，脚本等主
+/// 进程退出后替换整个安装文件夹并拉起新版。替换失败脚本会回滚旧版。
+/// 点“更新并重启”后应用立即退出，没法再取消，文案里写明。
 ///
-/// 已下载过同一版本时（[alreadyDownloaded] 非空，安卓才有）：直接进
-/// “已下载”相，点“安装”直接调起系统安装，不用重新下载；
-/// 点“重新下载”才走下载流程。下载完校验通过后待安装记录已
-/// 持久化，弹窗关了、安装提示错过了也能在设置页重调安装。
+/// 已下载过同一版本时（[alreadyDownloaded] 非空）：直接进
+/// “已下载”相，点“安装”（Windows 是“更新并重启”）直接走安装，
+/// 不用重新下载；点“重新下载”才走下载流程。下载完校验通过后待安
+/// 装记录已持久化，弹窗关了、安装提示错过了也能在设置页重调安装。
 Future<void> showAppUpdateDialog({
   required BuildContext context,
   required AppUpdater updater,
@@ -76,7 +81,13 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   _Phase _phase = _Phase.prompt;
   double _progress = 0;
   String? _error;
+
+  /// 取消下载后回提示相时显示的一行提示（如“已取消下载”）。
+  String? _notice;
   DownloadedApk? _downloaded;
+
+  /// 下载中的取消令牌（“取消下载”按钮调它；下载完/失败后置空）。
+  CancelToken? _cancelToken;
 
   @override
   void initState() {
@@ -95,18 +106,23 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   }
 
   Future<void> _startDownload() async {
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
       _phase = _Phase.downloading;
       _progress = 0;
       _error = null;
+      _notice = null;
     });
     try {
       final apk = await widget.updater.download(
         widget.info,
+        cancelToken: token,
         onProgress: (p) {
           if (mounted) setState(() => _progress = p);
         },
       );
+      _cancelToken = null;
       if (!mounted) return;
       if (!apk.sha256Verified) {
         // 源没给校验值：如实提示，由用户决定是否继续，不悄悄跳过校验。
@@ -118,13 +134,22 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       }
       await _install(apk);
     } on UpdateException catch (e) {
-      if (mounted) {
+      _cancelToken = null;
+      if (!mounted) return;
+      if (e.kind == UpdateFailureKind.cancelled) {
+        // 取消不是失败：回提示相，给一行提示，安装包已删干净。
         setState(() {
-          _error = e.message;
-          _phase = _Phase.error;
+          _notice = e.message;
+          _phase = _Phase.prompt;
         });
+        return;
       }
+      setState(() {
+        _error = e.message;
+        _phase = _Phase.error;
+      });
     } catch (e) {
+      _cancelToken = null;
       if (mounted) {
         setState(() {
           _error = '下载失败：$e';
@@ -132,6 +157,11 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
         });
       }
     }
+  }
+
+  /// 下载中点“取消下载”：取消令牌，下载抛 cancelled 后回提示相。
+  void _cancelDownload() {
+    _cancelToken?.cancel();
   }
 
   /// Windows 分支（0.1.22）：在系统浏览器里打开下载页，不下载。
@@ -206,10 +236,16 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                 Text(
                   info.openExternally
                       ? '来自${info.sourceName}，点“去下载”在浏览器里打开 Windows 安装包下载页。'
-                      : '来自${info.sourceName}，点“立即更新”下载安装。',
+                      : info.isWindowsZip
+                          ? '来自${info.sourceName}，点“立即更新”下载新版，下载完自动替换并重启应用。'
+                          : '来自${info.sourceName}，点“立即更新”下载安装。',
                 ),
                 const SizedBox(height: 8),
                 Text(_notes),
+                if (_notice != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_notice!),
+                ],
               ],
             ),
           ),
@@ -221,20 +257,31 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
               Text('正在下载… ${(_progress * 100).toStringAsFixed(0)}%'),
             ],
           ),
-        _Phase.noChecksumConfirm => const Text(
-            '这个版本没有提供校验值（SHA-256），无法核对安装包有没有被'
-            '改过。确定要继续安装吗？',
+        _Phase.noChecksumConfirm => Text(
+            info.isWindowsZip
+                ? '这个版本没有提供校验值（SHA-256），无法核对安装包有没有被'
+                    '改过。确定要继续更新吗？（将替换应用文件并重启）'
+                : '这个版本没有提供校验值（SHA-256），无法核对安装包有没有被'
+                    '改过。确定要继续安装吗？',
           ),
-        _Phase.installing => const Text('正在调起系统安装…'),
+        _Phase.installing => Text(
+            info.isWindowsZip
+                ? '正在准备重启更新，应用即将退出并自动拉起新版…'
+                : '正在调起系统安装…',
+          ),
         _Phase.readyToInstall => Text(
-            '已下载 v${info.version}，无需重新下载。\n点“安装”直接调起系统安装。',
+            info.isWindowsZip
+                ? '已下载 v${info.version}，无需重新下载。\n点“更新并重启”直接替换并重启应用，点后立即退出、没法取消。'
+                : '已下载 v${info.version}，无需重新下载。\n点“安装”直接调起系统安装。',
           ),
         _Phase.done => Text(
             info.openExternally
                 ? '已在浏览器打开下载页，下载 Windows 安装包后解压，'
                     '双击 哲学系.exe 即可运行。'
-                : '已调起系统安装，请在系统安装界面点“安装”完成更新。'
-                    '安装完成后重新打开客户端即可。',
+                : info.isWindowsZip
+                    ? '已拉起更新程序，应用即将退出并自动重启为新版。'
+                    : '已调起系统安装，请在系统安装界面点“安装”完成更新。'
+                        '安装完成后重新打开客户端即可。',
           ),
         _Phase.error => Text(_error ?? '更新失败，请稍后重试。'),
       },
@@ -255,7 +302,13 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                 child: const Text('立即更新'),
               ),
           ],
-        _Phase.downloading || _Phase.installing => const [],
+        _Phase.downloading => [
+            TextButton(
+              onPressed: _cancelDownload,
+              child: const Text('取消下载'),
+            ),
+          ],
+        _Phase.installing => const [],
         _Phase.readyToInstall => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
@@ -267,7 +320,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
             TextButton(
               onPressed: () => _install(_downloaded!),
-              child: const Text('安装'),
+              child: Text(info.isWindowsZip ? '更新并重启' : '安装'),
             ),
           ],
         _Phase.noChecksumConfirm => [
@@ -277,7 +330,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
             TextButton(
               onPressed: () => _install(_downloaded!),
-              child: const Text('仍要安装'),
+              child: Text(info.isWindowsZip ? '仍要更新' : '仍要安装'),
             ),
           ],
         _Phase.done => [

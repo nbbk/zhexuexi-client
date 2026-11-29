@@ -46,7 +46,22 @@ class UpdateReleaseInfo {
   /// 地址（优先 Windows zip 资产，拿不到时是 Release 页），
   /// [sha256] 与 [sha256Url] 恒为 null；更新器的 download()
   /// 收到这种信息直接报“不支持”，不走应用内下载。
+  /// 0.1.26 起 Windows 不再走这条（改走应用内下载，见
+  /// [isWindowsZip]）；字段留着是给以后别的源返回“只给链接”
+  /// 的信息时用的，更新器与弹窗的分支仍有效。
   final bool openExternally;
+
+  /// Windows 自更新包：下载地址以 `.zip` 结尾（GitHub Windows 分支
+  /// 0.1.26 起的应用内下载，不走浏览器下载页）。界面按“下载→替换
+  /// 重启”走；`openExternally` 为真时不看这个。
+  bool get isWindowsZip {
+    if (openExternally) return false;
+    try {
+      return Uri.parse(downloadUrl).path.toLowerCase().endsWith('.zip');
+    } catch (_) {
+      return downloadUrl.toLowerCase().endsWith('.zip');
+    }
+  }
 }
 
 /// 更新失败的原因分类（报错文案按它区分，不笼统说“失败”）。
@@ -71,6 +86,9 @@ enum UpdateFailureKind {
 
   /// 调起系统安装失败。
   install,
+
+  /// 用户中途取消了下载（不是失败，安装包已删除，可随时重新下载）。
+  cancelled,
 
   /// 当前平台不支持应用内安装（本轮只接 Android）。
   unsupported,
@@ -100,6 +118,9 @@ class UpdateException implements Exception {
 
   const UpdateException.install(String message)
       : this(UpdateFailureKind.install, message);
+
+  const UpdateException.cancelled(String message)
+      : this(UpdateFailureKind.cancelled, message);
 
   const UpdateException.unsupported(String message)
       : this(UpdateFailureKind.unsupported, message);

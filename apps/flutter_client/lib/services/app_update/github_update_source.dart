@@ -16,10 +16,12 @@ import 'update_source.dart';
 ///   两列，都只取第一列）；没有该资产时 [UpdateReleaseInfo.sha256]
 ///   为 null，下载后须让用户决定是否继续，不悄悄跳过校验。
 ///
-/// Windows 分支（0.1.22，`windows: true`）：同一接口、不下 APK。
-/// 取 `windows-<版本号>.zip` 资产的下载地址给界面在浏览器里打开
-/// （拿不到 zip 资产时给 Release 页地址）；不拉 `.sha256`、不校验，
-/// 用户在浏览器里自己下载。版本号比对与代理回落与安卓同一套。
+/// Windows 分支（0.1.22 只给下载链接，0.1.26 起应用内下载）：同一
+/// 接口，取 `windows-<版本号>.zip` 资产的下载地址，并拉同名
+/// `.sha256` 资产（`windows-<版本号>.zip.sha256`，发版时须挂到
+/// Release 上，见 docs/release-checklist.md §2）做下载校验；
+/// 没挂时 sha256 为 null，下载后走“无校验值”确认（与安卓同一口径）。
+/// 版本号比对与代理回落与安卓同一套。
 ///
 /// 注意（发版前置条件）：CI 现在只把 APK 上传为 Actions 产物，
 /// 不建 GitHub Release；`releases/latest` 在有人把 APK 挂到 Release
@@ -46,10 +48,6 @@ class GitHubUpdateSource implements UpdateSource {
 
   /// CI 产出的 arm64 APK 文件名。
   static const String arm64ApkName = 'app-arm64-v8a-release.apk';
-
-  /// Release 页地址（Windows 分支拿不到 zip 资产时的兜底下载链接）。
-  static const String releasesPageUrl =
-      'https://github.com/nbbk/zhexuexi-client/releases/latest';
 
   static const Duration requestTimeout = Duration(seconds: 10);
 
@@ -88,12 +86,28 @@ class GitHubUpdateSource implements UpdateSource {
       throw UpdateException.network('连不上 GitHub：$e');
     }
     if (windows) {
-      // Windows 分支：只取版本号＋下载链接，不拉 .sha256、不校验。
+      // Windows 分支（0.1.26）：取 zip 下载地址＋拉 zip 的 .sha256。
       final info = parseReleaseJsonWindows(json);
       if (info == null) {
         throw const UpdateException.parse(
-          'GitHub Release 里没有找到 Windows 版本信息。',
+          'GitHub Release 里没有找到 Windows 安装包。',
         );
+      }
+      // .sha256 资产有地址时拉一次文本（很小，10 秒超时）；
+      // 拉不到、格式不对都不阻断查版，校验值按“没给”处理，
+      // 下载完如实告诉用户，由用户决定是否继续更新。
+      if (info.sha256Url != null) {
+        final sha = await _fetchSha256(info.sha256Url!);
+        if (sha != null) {
+          return UpdateReleaseInfo(
+            version: info.version,
+            downloadUrl: info.downloadUrl,
+            sha256: sha,
+            sha256Url: info.sha256Url,
+            releaseNotes: info.releaseNotes,
+            sourceName: info.sourceName,
+          );
+        }
       }
       return info;
     }
@@ -181,13 +195,17 @@ class GitHubUpdateSource implements UpdateSource {
     );
   }
 
-  /// Windows 分支（0.1.22）：从 `/releases/latest` 的 JSON 解析出
+  /// Windows 分支（0.1.26）：从 `/releases/latest` 的 JSON 解析出
   /// 版本信息（纯函数，可单测，不碰网络）。不找 APK，只找 Windows
   /// zip 资产：`windows-<版本号>.zip` 精确匹配优先，兜底匹配
-  /// `windows-*.zip`；都没有时下载链接给 Release 页地址（用户
-  /// 自己在页上找 zip 下）。tag 缺失时返回 null。
-  /// 返回的 [UpdateReleaseInfo] 一律 `openExternally: true`，
-  /// sha256/sha256Url 恒为 null（不下载、不校验）。
+  /// `windows-*.zip`；都没有时返回 null（查版报“没有找到 Windows
+  /// 安装包”，不给 Release 页地址当下载链接——那不是 zip，下不了）。
+  /// 同时找 `<zip 名>.sha256` 资产（发版时挂的 zip 校验值），找到
+  /// 时填 [UpdateReleaseInfo.sha256Url]（文本由查版时再拉）；
+  /// 没找到时为 null（下载后走“无校验值”确认）。
+  /// 返回的 [UpdateReleaseInfo] 一律 `openExternally: false`：
+  /// 0.1.26 起 Windows 走应用内下载（下载 zip → 解压 → 替换重启），
+  /// 不再只给下载链接。
   static UpdateReleaseInfo? parseReleaseJsonWindows(
     Map<String, dynamic> json,
   ) {
@@ -195,35 +213,49 @@ class GitHubUpdateSource implements UpdateSource {
     if (tag == null || tag.isEmpty) return null;
     final version = normalizeSemver(tag);
     final assets = json['assets'];
+    if (assets is! List) return null;
+    String? zipName;
     String? zipUrl;
-    if (assets is List) {
+    for (final asset in assets) {
+      if (asset is! Map<String, dynamic>) continue;
+      if (asset['name'] == 'windows-$version.zip') {
+        final url = asset['browser_download_url'] as String?;
+        if (url != null && url.isNotEmpty) {
+          zipName = asset['name'] as String;
+          zipUrl = url;
+          break;
+        }
+      }
+    }
+    zipUrl ??= () {
       for (final asset in assets) {
         if (asset is! Map<String, dynamic>) continue;
-        if (asset['name'] == 'windows-$version.zip') {
+        final name = asset['name'] as String?;
+        if (name == null) continue;
+        if (name.startsWith('windows-') && name.endsWith('.zip')) {
           final url = asset['browser_download_url'] as String?;
           if (url != null && url.isNotEmpty) {
-            zipUrl = url;
-            break;
+            zipName = name;
+            return url;
           }
         }
       }
-      zipUrl ??= () {
-        for (final asset in assets) {
-          if (asset is! Map<String, dynamic>) continue;
-          final name = asset['name'] as String?;
-          if (name == null) continue;
-          if (name.startsWith('windows-') && name.endsWith('.zip')) {
-            final url = asset['browser_download_url'] as String?;
-            if (url != null && url.isNotEmpty) return url;
-          }
-        }
-        return null;
-      }();
+      return null;
+    }();
+    if (zipUrl == null || zipName == null) return null;
+    String? sha256Url;
+    for (final asset in assets) {
+      if (asset is! Map<String, dynamic>) continue;
+      if (asset['name'] == '$zipName.sha256') {
+        final url = asset['browser_download_url'] as String?;
+        if (url != null && url.isNotEmpty) sha256Url = url;
+        break;
+      }
     }
     return UpdateReleaseInfo(
       version: version,
-      downloadUrl: zipUrl ?? releasesPageUrl,
-      openExternally: true,
+      downloadUrl: zipUrl,
+      sha256Url: sha256Url,
       releaseNotes: json['body'] as String? ?? '',
       sourceName: 'GitHub',
     );

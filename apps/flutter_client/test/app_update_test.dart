@@ -15,6 +15,7 @@ import 'package:zhexuexi_client/services/app_update/self_hosted_update_source.da
 import 'package:zhexuexi_client/services/app_update/semver.dart';
 import 'package:zhexuexi_client/services/app_update/update_http.dart';
 import 'package:zhexuexi_client/services/app_update/update_source.dart';
+import 'package:zhexuexi_client/services/app_update/windows_self_update.dart';
 
 /// APK 测试字节（内容固定，SHA-256 用系统 sha256sum 算好写死，
 /// 不用被测的库自证）：
@@ -110,12 +111,15 @@ Map<String, dynamic> _releaseJson({
 
 /// Windows 分支用的 Release JSON：带 windows zip 资产（可关掉、
 /// 可改名测兜底），APK 默认也带上（Windows 解析不该理它）。
+/// [withZipSha256] 为真时再加 `<zip 名>.sha256` 资产（发版时挂的
+/// zip 校验值，0.1.26 起 Windows 查版会拉它）。
 Map<String, dynamic> _releaseJsonWindows({
   String tag = 'v1.2.3',
   String body = '新版说明',
   bool withZip = true,
   bool exactZipName = true,
   bool withApk = true,
+  bool withZipSha256 = true,
 }) {
   final assets = <Map<String, dynamic>>[];
   if (withApk) {
@@ -125,11 +129,20 @@ Map<String, dynamic> _releaseJsonWindows({
           'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/app-arm64-v8a-release.apk',
     });
   }
+  String? zipName;
   if (withZip) {
+    zipName = exactZipName ? 'windows-1.2.3.zip' : 'windows-1.2.3-rc.zip';
     assets.add({
-      'name': exactZipName ? 'windows-1.2.3.zip' : 'windows-1.2.3-rc.zip',
+      'name': zipName,
       'browser_download_url':
           'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip',
+    });
+  }
+  if (withZipSha256 && zipName != null) {
+    assets.add({
+      'name': '$zipName.sha256',
+      'browser_download_url':
+          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/$zipName.sha256',
     });
   }
   return {'tag_name': tag, 'body': body, 'assets': assets};
@@ -237,6 +250,101 @@ class _MemoryPendingUpdateStore implements PendingUpdateStore {
   @override
   Future<void> markRemindedToday(String version) async {
     _reminded.add(version);
+  }
+}
+
+/// Windows zip 测试字节（内容固定，SHA-256 用系统 sha256sum 算好写死，
+/// 不用被测的库自证）：
+/// `printf 'fake-windows-zip-bytes' | sha256sum` =
+/// 6b18e1658af73704356c31c833e97253299b19d7600f9cdc8509311a9e96f53a
+final _zipBytes = utf8.encode('fake-windows-zip-bytes');
+const _zipSha256 =
+    '6b18e1658af73704356c31c833e97253299b19d7600f9cdc8509311a9e96f53a';
+
+/// staging 里假 exe 的字节与哈希：
+/// `printf 'fake-windows-exe' | sha256sum` =
+/// abdaa64b55aca8564db11ede45828000c4d0e954877290eadb80855da7862cd1
+final _exeBytes = utf8.encode('fake-windows-exe');
+const _exeSha256 =
+    'abdaa64b55aca8564db11ede45828000c4d0e954877290eadb80855da7862cd1';
+
+/// 记数的 fake 安装器：只记调了几次、最后一次传的文件路径，不调系统安装。
+class _FakeInstaller implements AppInstaller {
+  int calls = 0;
+  String? lastPath;
+
+  @override
+  Future<void> installApk(File apk) async {
+    calls++;
+    lastPath = apk.path;
+  }
+}
+
+/// 记数的 fake 解压器：按 [filesToWrite] 把文件写进 staging，
+/// 不真解压；[error] 非空时抛错。
+class _FakeZipExtractor implements ZipExtractor {
+  _FakeZipExtractor({this.filesToWrite, this.error});
+
+  final Map<String, List<int>>? filesToWrite;
+  final UpdateException? error;
+  int calls = 0;
+  String? lastZipPath;
+  String? lastTargetPath;
+
+  @override
+  Future<void> extract(File zipFile, Directory targetDir) async {
+    calls++;
+    lastZipPath = zipFile.path;
+    lastTargetPath = targetDir.path;
+    if (error != null) throw error!;
+    final files = filesToWrite ?? _fullStagingFiles();
+    for (final entry in files.entries) {
+      final file = File('${targetDir.path}/${entry.key}');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(entry.value);
+    }
+  }
+}
+
+/// 齐全的 staging 文件：exe＋dll＋data/flutter_assets＋包内 exe 哈希
+///（哈希文件按 CI 的写法：大写 hex＋换行）。
+Map<String, List<int>> _fullStagingFiles() => {
+      '哲学系.exe': _exeBytes,
+      'flutter_windows.dll': utf8.encode('fake-dll'),
+      'data/flutter_assets/AssetManifest.json': utf8.encode('{}'),
+      '哲学系.exe.sha256': utf8.encode('${_exeSha256.toUpperCase()}\n'),
+    };
+
+/// 记数的 fake 更新脚本调起器：只记调了几次、最后一次传的脚本路径，
+/// 不真起 powershell、不退出应用。
+class _FakeWindowsUpdateRunner implements WindowsUpdateRunner {
+  int calls = 0;
+  String? lastScriptPath;
+
+  @override
+  Future<void> launchUpdaterAndExit(String scriptPath) async {
+    calls++;
+    lastScriptPath = scriptPath;
+  }
+}
+
+/// 记数的 fake Windows 自更新：只记调了几次、最后一次传的 zip 与版本，
+/// 不解压、不写脚本、不退出应用（AppUpdater.install 分支测试用）。
+class _RecordingWindowsSelfUpdater extends WindowsSelfUpdater {
+  _RecordingWindowsSelfUpdater() : super(isWindows: true);
+
+  int calls = 0;
+  File? lastZip;
+  String? lastVersion;
+
+  @override
+  Future<void> applyUpdate({
+    required File zipFile,
+    required String version,
+  }) async {
+    calls++;
+    lastZip = zipFile;
+    lastVersion = version;
   }
 }
 
@@ -1156,17 +1264,17 @@ void main() {
     });
   });
 
-  group('GitHub Release JSON 解析（Windows，0.1.22）', () {
-    test('精确匹配 windows-<版本>.zip，openExternally 为真、不带校验值', () {
+  group('GitHub Release JSON 解析（Windows，0.1.22；0.1.26 改应用内下载）', () {
+    test('精确匹配 windows-<版本>.zip，openExternally 为假、带 zip 的 .sha256 地址', () {
       final info = GitHubUpdateSource.parseReleaseJsonWindows(
         _releaseJsonWindows(),
       );
       expect(info, isNotNull);
       expect(info!.version, '1.2.3');
       expect(info.downloadUrl, contains('windows-1.2.3.zip'));
-      expect(info.openExternally, isTrue);
-      expect(info.sha256, isNull);
-      expect(info.sha256Url, isNull);
+      expect(info.openExternally, isFalse);
+      expect(info.sha256, isNull); // 文本还没拉，校验值先是 null
+      expect(info.sha256Url, contains('windows-1.2.3.zip.sha256'));
       expect(info.releaseNotes, '新版说明');
       expect(info.sourceName, 'GitHub');
     });
@@ -1177,19 +1285,25 @@ void main() {
       );
       expect(info, isNotNull);
       expect(info!.downloadUrl, contains('windows-1.2.3.zip'));
-      expect(info.openExternally, isTrue);
+      expect(info.openExternally, isFalse);
+      expect(info.sha256Url, contains('windows-1.2.3-rc.zip.sha256'));
     });
 
-    test('没有 zip 资产时下载链接给 Release 页地址', () {
+    test('没有 zip 资产时返回 null（不给 Release 页地址当下载链接）', () {
+      expect(
+        GitHubUpdateSource.parseReleaseJsonWindows(
+          _releaseJsonWindows(withZip: false),
+        ),
+        isNull,
+      );
+    });
+
+    test('有 zip、没有 .sha256 资产时 sha256Url 为 null（下载后走“无校验值”分支）', () {
       final info = GitHubUpdateSource.parseReleaseJsonWindows(
-        _releaseJsonWindows(withZip: false),
+        _releaseJsonWindows(withZipSha256: false),
       );
       expect(info, isNotNull);
-      expect(
-        info!.downloadUrl,
-        'https://github.com/nbbk/zhexuexi-client/releases/latest',
-      );
-      expect(info.openExternally, isTrue);
+      expect(info!.sha256Url, isNull);
     });
 
     test('tag 缺失时返回 null', () {
@@ -1215,8 +1329,8 @@ void main() {
     });
   });
 
-  group('GitHub 通道查版（Windows，0.1.22；fake Dio，不碰真网）', () {
-    test('拉到 Release 时给 zip 链接，不拉 .sha256、不填校验值', () async {
+  group('GitHub 通道查版（Windows，0.1.26；fake Dio，不碰真网）', () {
+    test('拉到 Release＋zip 的 .sha256 文本时 sha256 填好', () async {
       final source = GitHubUpdateSource(
         windows: true,
         dio: _fakeGitHubDio(
@@ -1227,15 +1341,14 @@ void main() {
       final info = await source.checkLatest();
       expect(info.version, '1.2.3');
       expect(info.downloadUrl, contains('windows-1.2.3.zip'));
-      expect(info.openExternally, isTrue);
-      // .sha256 资产明明在 Release 里，Windows 分支也不拉它。
-      expect(info.sha256, isNull);
-      expect(info.sha256Url, isNull);
+      expect(info.openExternally, isFalse);
+      expect(info.sha256, _apkSha256);
     });
 
-    test('只发一次请求（releases/latest），不拉 .sha256', () async {
-      final counting =
-          _CountingDio(resolveData: _releaseJsonWindows());
+    test('没有 zip 的 .sha256 资产时只发一次请求，sha256 保持 null', () async {
+      final counting = _CountingDio(
+        resolveData: _releaseJsonWindows(withZipSha256: false),
+      );
       final source = GitHubUpdateSource(
         windows: true,
         http: UpdateHttp(
@@ -1245,7 +1358,48 @@ void main() {
       );
       final info = await source.checkLatest();
       expect(info.version, '1.2.3');
+      expect(info.sha256, isNull);
       expect(counting.calls, 1);
+    });
+
+    test('有 zip 的 .sha256 资产时发两次请求（查版＋拉校验值）', () async {
+      var calls = 0;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            if (options.path.contains('.sha256')) {
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '$_apkSha256\n',
+                ),
+              );
+            } else {
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: _releaseJsonWindows(),
+                ),
+              );
+            }
+          },
+        ),
+      );
+      final source = GitHubUpdateSource(
+        windows: true,
+        http: UpdateHttp(
+          coreRunning: () => false,
+          directDio: dio,
+        ),
+      );
+      final info = await source.checkLatest();
+      expect(info.version, '1.2.3');
+      expect(info.sha256, _apkSha256);
+      expect(calls, 2);
     });
 
     test('404 时报 notFound（与安卓同一条错误路径）', () async {
@@ -1317,6 +1471,524 @@ void main() {
         ),
       );
       expect(await tmpDir.list().toList(), isEmpty);
+    });
+  });
+
+  group('Windows 应用内更新（0.1.26）：staging 校验与脚本生成', () {
+    test('缺 exe / 缺 dll / 缺 data/flutter_assets 都报 install', () async {
+      final tmpDir =
+          await Directory.systemTemp.createTemp('app-update-win26-stage-');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+      Future<void> expectMissing(
+        Map<String, List<int>> files,
+        String messageSnippet,
+      ) async {
+        final staging = Directory('${tmpDir.path}/staging');
+        if (await staging.exists()) {
+          await staging.delete(recursive: true);
+        }
+        await staging.create(recursive: true);
+        for (final entry in files.entries) {
+          final file = File('${staging.path}/${entry.key}');
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(entry.value);
+        }
+        await expectLater(
+          WindowsSelfUpdater.validateStaging(staging),
+          throwsA(
+            isA<UpdateException>()
+                .having((e) => e.kind, 'kind', UpdateFailureKind.install)
+                .having((e) => e.message, 'message', contains(messageSnippet)),
+          ),
+        );
+      }
+
+      final full = _fullStagingFiles();
+      await expectMissing(
+        Map.of(full)..remove('哲学系.exe'),
+        '哲学系.exe',
+      );
+      await expectMissing(
+        Map.of(full)..remove('flutter_windows.dll'),
+        'flutter_windows.dll',
+      );
+      await expectMissing(
+        Map.of(full)..remove('data/flutter_assets/AssetManifest.json'),
+        'flutter_assets',
+      );
+    });
+
+    test('exe 哈希对上就过、对不上就报 install；哈希文件格式不对时不拦',
+        () async {
+      final tmpDir =
+          await Directory.systemTemp.createTemp('app-update-win26-hash-');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+      Future<Directory> stagingWith(Map<String, List<int>> files) async {
+        final staging = Directory('${tmpDir.path}/staging');
+        if (await staging.exists()) {
+          await staging.delete(recursive: true);
+        }
+        await staging.create(recursive: true);
+        for (final entry in files.entries) {
+          final file = File('${staging.path}/${entry.key}');
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(entry.value);
+        }
+        return staging;
+      }
+
+      // 齐全＋哈希对上（大写 hex＋换行，按 CI 的写法）→ 过。
+      await WindowsSelfUpdater.validateStaging(
+        await stagingWith(_fullStagingFiles()),
+      );
+      // 哈希对不上 → 报 install。
+      final wrong = Map.of(_fullStagingFiles())
+        ..['哲学系.exe.sha256'] = utf8.encode('${'0' * 64}\n');
+      await expectLater(
+        WindowsSelfUpdater.validateStaging(await stagingWith(wrong)),
+        throwsA(
+          isA<UpdateException>()
+              .having((e) => e.kind, 'kind', UpdateFailureKind.install)
+              .having((e) => e.message, 'message', contains('校验没通过')),
+        ),
+      );
+      // 哈希文件是脏值（不是 64 位 hex）→ 不拿去比对，不拦更新。
+      final dirty = Map.of(_fullStagingFiles())
+        ..['哲学系.exe.sha256'] = utf8.encode('不是哈希\n');
+      await WindowsSelfUpdater.validateStaging(
+        await stagingWith(dirty),
+      );
+      // 没有哈希文件 → 只验文件齐全，也过。
+      final noSha = Map.of(_fullStagingFiles())
+        ..remove('哲学系.exe.sha256');
+      await WindowsSelfUpdater.validateStaging(
+        await stagingWith(noSha),
+      );
+    });
+
+    test('updater 脚本生成：等进程、备份、复制、回滚、拉起、自删都在', () {
+      final script = WindowsSelfUpdater.buildUpdaterScript(
+        pid: 12345,
+        stagingDir: r'C:\app\staging-1.2.3',
+        installDir: r'D:\哲学系',
+        exeName: '哲学系.exe',
+        backupDir: r'C:\app\backup-1.2.3',
+        logFile: r'C:\app\update-1.2.3.log',
+        version: '1.2.3',
+      );
+      expect(script, contains(r'$pidToWait = 12345'));
+      expect(script, contains(r'Get-Process -Id $pidToWait'));
+      expect(script, contains('60 秒内没有退出'));
+      expect(script, contains(r'C:\app\staging-1.2.3'));
+      expect(script, contains(r'D:\哲学系'));
+      expect(script, contains(r'C:\app\backup-1.2.3'));
+      expect(script, contains(r'C:\app\update-1.2.3.log'));
+      expect(script, contains('哲学系.exe'));
+      expect(script, contains('Move-Item -Destination \$backupDir'));
+      expect(script, contains('Copy-Item -Destination \$installDir'));
+      expect(script, contains('已恢复旧版'));
+      expect(script, contains('Start-Process'));
+      expect(
+        script,
+        contains(r'Remove-Item -LiteralPath $PSCommandPath'),
+      );
+    });
+
+    test('updater 脚本生成：路径里的单引号按 PowerShell 规矩双写', () {
+      final script = WindowsSelfUpdater.buildUpdaterScript(
+        pid: 1,
+        stagingDir: r"C:\app's\staging",
+        installDir: r'C:\app',
+        exeName: '哲学系.exe',
+        backupDir: r'C:\app\backup',
+        logFile: r'C:\app\update.log',
+        version: '1.2.3',
+      );
+      expect(script, contains(r"'C:\app''s\staging'"));
+    });
+  });
+
+  group('Windows 应用内更新（0.1.26）：applyUpdate', () {
+    late Directory tmpDir;
+    late Directory installDir;
+
+    setUp(() async {
+      tmpDir = await Directory.systemTemp.createTemp('app-update-win26-');
+      installDir = Directory('${tmpDir.path}/install');
+      await installDir.create(recursive: true);
+      await File('${installDir.path}/old.txt').writeAsString('old');
+    });
+
+    tearDown(() async {
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    });
+
+    WindowsSelfUpdater updaterWith({
+      ZipExtractor? extractor,
+      WindowsUpdateRunner? runner,
+      bool isWindows = true,
+    }) {
+      return WindowsSelfUpdater(
+        downloadDir: () async => tmpDir,
+        extractor: extractor ?? _FakeZipExtractor(),
+        runner: runner ?? _FakeWindowsUpdateRunner(),
+        isWindows: isWindows,
+        currentPid: () => 12345,
+        executablePath: () => '${installDir.path}/哲学系.exe',
+      );
+    }
+
+    test('全流程：脚本写盘带 BOM、调起一次、安装目录不动', () async {
+      final extractor = _FakeZipExtractor();
+      final runner = _FakeWindowsUpdateRunner();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      await updaterWith(
+        extractor: extractor,
+        runner: runner,
+      ).applyUpdate(zipFile: zip, version: '1.2.3');
+      expect(extractor.calls, 1);
+      expect(extractor.lastZipPath, zip.path);
+      expect(runner.calls, 1);
+      final scriptPath = runner.lastScriptPath!;
+      expect(scriptPath, endsWith('updater-1.2.3.ps1'));
+      final scriptFile = File(scriptPath);
+      expect(await scriptFile.exists(), isTrue);
+      final bytes = await scriptFile.readAsBytes();
+      // UTF-8 带 BOM 写盘（没 BOM 中文路径会乱码）。
+      expect(bytes.sublist(0, 3), [0xEF, 0xBB, 0xBF]);
+      final script = utf8.decode(bytes.sublist(3));
+      expect(script, contains('12345'));
+      expect(script, contains('staging-1.2.3'));
+      expect(script, contains(installDir.path));
+      expect(script, contains('哲学系.exe'));
+      // fake 调起器没真跑脚本：安装目录里的旧文件还在。
+      expect(
+        await File('${installDir.path}/old.txt').readAsString(),
+        'old',
+      );
+      expect(
+        await File('${tmpDir.path}/staging-1.2.3/哲学系.exe').exists(),
+        isTrue,
+      );
+    });
+
+    test('解压失败 → staging 已删、脚本没调起', () async {
+      final runner = _FakeWindowsUpdateRunner();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      await expectLater(
+        updaterWith(
+          extractor: _FakeZipExtractor(
+            error: const UpdateException.install('解压安装包失败。'),
+          ),
+          runner: runner,
+        ).applyUpdate(zipFile: zip, version: '1.2.3'),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.install,
+          ),
+        ),
+      );
+      expect(runner.calls, 0);
+      expect(
+        await Directory('${tmpDir.path}/staging-1.2.3').exists(),
+        isFalse,
+      );
+    });
+
+    test('staging 校验不过 → 脚本没调起', () async {
+      final runner = _FakeWindowsUpdateRunner();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      await expectLater(
+        updaterWith(
+          extractor: _FakeZipExtractor(
+            filesToWrite: {
+              'flutter_windows.dll': utf8.encode('fake-dll'),
+            },
+          ),
+          runner: runner,
+        ).applyUpdate(zipFile: zip, version: '1.2.3'),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.install,
+          ),
+        ),
+      );
+      expect(runner.calls, 0);
+    });
+
+    test('非 Windows 直接报不支持，不解压', () async {
+      final extractor = _FakeZipExtractor();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      await expectLater(
+        updaterWith(
+          extractor: extractor,
+          isWindows: false,
+        ).applyUpdate(zipFile: zip, version: '1.2.3'),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.unsupported,
+          ),
+        ),
+      );
+      expect(extractor.calls, 0);
+    });
+
+    test('清掉上次残留的 staging／脚本／旧 backup', () async {
+      final runner = _FakeWindowsUpdateRunner();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      await Directory(
+        '${tmpDir.path}/staging-0.1.0',
+      ).create(recursive: true);
+      await File(
+        '${tmpDir.path}/updater-0.1.0.ps1',
+      ).writeAsString('old script');
+      await Directory(
+        '${tmpDir.path}/backup-0.1.0',
+      ).create(recursive: true);
+      await updaterWith(runner: runner).applyUpdate(
+        zipFile: zip,
+        version: '1.2.3',
+      );
+      expect(
+        await Directory('${tmpDir.path}/staging-0.1.0').exists(),
+        isFalse,
+      );
+      expect(
+        await File('${tmpDir.path}/updater-0.1.0.ps1').exists(),
+        isFalse,
+      );
+      expect(
+        await Directory('${tmpDir.path}/backup-0.1.0').exists(),
+        isFalse,
+      );
+      expect(runner.calls, 1);
+    });
+  });
+
+  group('Windows 应用内更新（0.1.26）：下载 zip 与取消', () {
+    late HttpServer server;
+    late Directory tmpDir;
+
+    setUp(() async {
+      tmpDir = await Directory.systemTemp.createTemp('app-update-win26-dl-');
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        request.response.headers.contentType =
+            ContentType('application', 'octet-stream');
+        request.response.add(_zipBytes);
+        await request.response.close();
+      });
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    });
+
+    UpdateReleaseInfo zipInfo({String? sha256}) => UpdateReleaseInfo(
+          version: '1.2.3',
+          downloadUrl: 'http://127.0.0.1:${server.port}/windows-1.2.3.zip',
+          sha256: sha256,
+          sourceName: 'GitHub',
+        );
+
+    AppUpdater updater() => AppUpdater(
+          sources: const [],
+          currentVersionReader: () async => '1.0.0',
+          downloadDir: () async => tmpDir,
+        );
+
+    test('校验对上 → 存为 windows-<版本>.zip，sha256Verified 为真', () async {
+      final downloaded =
+          await updater().download(zipInfo(sha256: _zipSha256));
+      expect(downloaded.sha256Verified, isTrue);
+      expect(downloaded.version, '1.2.3');
+      expect(downloaded.file.path, endsWith('windows-1.2.3.zip'));
+      expect(await downloaded.file.readAsBytes(), _zipBytes);
+    });
+
+    test('校验对不上 → 抛 checksum，文件已删', () async {
+      await expectLater(
+        updater().download(zipInfo(sha256: '0' * 64)),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.checksum,
+          ),
+        ),
+      );
+      expect(await tmpDir.list().toList(), isEmpty);
+    });
+
+    test('源没给校验值 → sha256Verified 为假（弹窗让用户决定）', () async {
+      final downloaded = await updater().download(zipInfo());
+      expect(downloaded.sha256Verified, isFalse);
+      expect(await downloaded.file.exists(), isTrue);
+    });
+
+    test('预先取消的令牌 → 抛 cancelled，不留文件', () async {
+      final token = CancelToken()..cancel();
+      await expectLater(
+        updater().download(zipInfo(sha256: _zipSha256), cancelToken: token),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.cancelled,
+          ),
+        ),
+      );
+      expect(await tmpDir.list().toList(), isEmpty);
+    });
+
+    test('下到一半取消 → 抛 cancelled，下了一半的文件已删', () async {
+      // 慢速服务器：先给 10 字节、等 5 秒再给剩下的；测试在第一个
+      // 进度回调里取消，验证“更新中途取消停干净”。
+      final slow = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => slow.close(force: true));
+      slow.listen((request) async {
+        try {
+          request.response.headers.contentType =
+              ContentType('application', 'octet-stream');
+          request.response.headers.contentLength = _zipBytes.length;
+          request.response.add(_zipBytes.sublist(0, 10));
+          await request.response.flush();
+          await Future<void>.delayed(const Duration(seconds: 5));
+          request.response.add(_zipBytes.sublist(10));
+          await request.response.close();
+        } catch (_) {
+          // 客户端已取消：写剩下的会抛错，忽略。
+        }
+      });
+      final token = CancelToken();
+      var sawProgress = false;
+      final future = updater().download(
+        UpdateReleaseInfo(
+          version: '1.2.3',
+          downloadUrl:
+              'http://127.0.0.1:${slow.port}/windows-1.2.3.zip',
+          sha256: _zipSha256,
+          sourceName: 'GitHub',
+        ),
+        cancelToken: token,
+        onProgress: (p) {
+          if (p > 0 && !sawProgress) {
+            sawProgress = true;
+            token.cancel();
+          }
+        },
+      );
+      await expectLater(
+        future,
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.cancelled,
+          ),
+        ),
+      );
+      expect(sawProgress, isTrue);
+      expect(await tmpDir.list().toList(), isEmpty);
+    });
+
+    test('pendingInstall：zip 记录带版本号（install 时拼目录名用）', () async {
+      final store = _MemoryPendingUpdateStore();
+      final withStore = AppUpdater(
+        sources: const [],
+        currentVersionReader: () async => '1.0.0',
+        downloadDir: () async => tmpDir,
+        pendingStore: store,
+      );
+      await withStore.download(zipInfo(sha256: _zipSha256));
+      final pending = await withStore.pendingInstall();
+      expect(pending, isNotNull);
+      expect(pending!.version, '1.2.3');
+      expect(pending.file.path, endsWith('windows-1.2.3.zip'));
+    });
+  });
+
+  group('Windows 应用内更新（0.1.26）：install 分支', () {
+    test('zip 走自更新（版本号带过去）；没接自更新时报不支持', () async {
+      final tmpDir =
+          await Directory.systemTemp.createTemp('app-update-win26-inst-');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      final recording = _RecordingWindowsSelfUpdater();
+      final updater = AppUpdater(
+        sources: const [],
+        currentVersionReader: () async => '1.0.0',
+        downloadDir: () async => tmpDir,
+        windowsSelfUpdater: recording,
+      );
+      await updater.install(
+        DownloadedApk(file: zip, sha256Verified: true, version: '1.2.3'),
+      );
+      expect(recording.calls, 1);
+      expect(recording.lastZip, zip);
+      expect(recording.lastVersion, '1.2.3');
+
+      final noWindows = AppUpdater(
+        sources: const [],
+        currentVersionReader: () async => '1.0.0',
+        downloadDir: () async => tmpDir,
+      );
+      await expectLater(
+        noWindows.install(
+          DownloadedApk(file: zip, sha256Verified: true, version: '1.2.3'),
+        ),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.unsupported,
+          ),
+        ),
+      );
+    });
+
+    test('APK 仍走安装器，不受 Windows 自更新影响', () async {
+      final tmpDir =
+          await Directory.systemTemp.createTemp('app-update-win26-apk-');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+      final apk = File('${tmpDir.path}/app-arm64-v8a-release.apk');
+      await apk.writeAsBytes(_apkBytes);
+      final installer = _FakeInstaller();
+      final recording = _RecordingWindowsSelfUpdater();
+      final updater = AppUpdater(
+        sources: const [],
+        installer: installer,
+        currentVersionReader: () async => '1.0.0',
+        downloadDir: () async => tmpDir,
+        windowsSelfUpdater: recording,
+      );
+      await updater.install(
+        DownloadedApk(file: apk, sha256Verified: true, version: '1.2.3'),
+      );
+      expect(installer.calls, 1);
+      expect(installer.lastPath, apk.path);
+      expect(recording.calls, 0);
     });
   });
 }

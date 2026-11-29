@@ -10,6 +10,7 @@ import 'pending_update_store.dart';
 import 'semver.dart';
 import 'update_http.dart';
 import 'update_source.dart';
+import 'windows_self_update.dart';
 
 /// 一次查版的结果。
 class AppUpdateCheckResult {
@@ -57,11 +58,12 @@ class AppUpdateCheckResult {
 
 enum AppUpdateCheckStatus { available, upToDate, failed }
 
-/// 下载好的安装包。
+/// 下载好的安装包（安卓是 APK，Windows 是 zip）。
 class DownloadedApk {
   const DownloadedApk({
     required this.file,
     required this.sha256Verified,
+    this.version,
   });
 
   final File file;
@@ -69,6 +71,10 @@ class DownloadedApk {
   /// 是否已按源给的 SHA-256 核对通过；false 表示该源没给校验值，
   /// 安装前须让用户知情并决定是否继续（不要悄悄跳过校验）。
   final bool sha256Verified;
+
+  /// 该安装包的版本号（待安装记录里有；Windows 自更新拿它拼
+  /// staging / 脚本 / 备份的目录名）。没有时按 'unknown' 处理。
+  final String? version;
 }
 
 /// 调起系统安装的接口（可注入 fake 做测试；真机走 open_filex）。
@@ -114,6 +120,9 @@ class AppUpdater {
   /// APK 下载走 [UpdateHttp]：核心开着先走本机 127.0.0.1:2080
   /// 代理，代理不通回落直连（见 [UpdateHttp]）；SHA-256 校验
   /// 不变，下载完照旧核对。
+  /// Windows（0.1.26）：[windowsSelfUpdater] 非空时，下载到的 zip
+  /// 走自更新（解压 → 校验 staging → 脚本替换重启）；为 null 时
+  /// zip 安装直接报不支持（安卓流程不受影响）。
   AppUpdater({
     required this.sources,
     Dio? dio,
@@ -122,6 +131,7 @@ class AppUpdater {
     Future<String> Function()? currentVersionReader,
     Future<Directory> Function()? downloadDir,
     PendingUpdateStore? pendingStore,
+    this._windowsSelfUpdater,
   })  : _http = http ??
             UpdateHttp(coreRunning: () => false, directDio: dio),
         _installer = installer ?? OpenFilexAppInstaller(),
@@ -136,6 +146,10 @@ class AppUpdater {
   final AppInstaller _installer;
   final Future<String> Function() _currentVersionReader;
   final Future<Directory> Function() _downloadDir;
+
+  /// Windows 自更新（0.1.26；provider 只在 Windows 上传真的，
+  /// 其余平台传 null）。
+  final WindowsSelfUpdater? _windowsSelfUpdater;
 
   /// 待安装记录（下载完校验通过后持久化；弹窗关了也能重调安装）。
   final PendingUpdateStore _pendingStore;
@@ -200,9 +214,16 @@ class AppUpdater {
   /// 下载安装包（带进度回调，0.0–1.0；总大小未知时 onProgress 不调），
   /// 下完核 SHA-256：有校验值且对不上就删文件并抛错，绝不安装；
   /// 源没给校验值时返回 `sha256Verified: false`，由界面让用户决定。
+  /// [cancelToken] 非空时调用方可中途取消：取消后删掉下了一半的
+  /// 文件、抛 [UpdateFailureKind.cancelled]（不是失败，弹窗回
+  /// 提示相、可随时重新下载）。
+  /// 安卓下 APK、Windows 下 zip（0.1.26）：文件名以后缀认，`.apk`
+  /// 与 `.zip` 都原样保存，其余后缀一律按默认 APK 名保存（防源给
+  /// 的地址最后一段不是安装包名时写坏文件）。
   Future<DownloadedApk> download(
     UpdateReleaseInfo info, {
     void Function(double progress)? onProgress,
+    CancelToken? cancelToken,
   }) async {
     // Windows 分支（0.1.22）：这种信息只给下载链接，不走应用内下载。
     // 正常流程下 Windows 弹窗不会调 download，这里是防线——万一
@@ -214,14 +235,17 @@ class AppUpdater {
     }
     final dir = await _downloadDir();
     final fileName = Uri.parse(info.downloadUrl).pathSegments.lastOrNull;
-    final safeName = fileName != null && fileName.endsWith('.apk')
-        ? fileName
-        : 'app-arm64-v8a-release.apk';
+    final safeName =
+        fileName != null && (fileName.endsWith('.apk') ||
+                fileName.endsWith('.zip'))
+            ? fileName
+            : 'app-arm64-v8a-release.apk';
     final file = File('${dir.path}/$safeName');
     try {
       await _http.download(
         info.downloadUrl,
         file.path,
+        cancelToken: cancelToken,
         onReceiveProgress: (received, total) {
           if (total > 0) onProgress?.call(received / total);
         },
@@ -231,6 +255,13 @@ class AppUpdater {
         ),
       );
     } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) {
+        // 取消：删掉下了一半的文件，别留坏包；不是失败。
+        try {
+          await file.delete();
+        } catch (_) {}
+        throw const UpdateException.cancelled('已取消下载，安装包已删除。');
+      }
       throw UpdateException.download('下载失败：${_dioErrorReason(e)}');
     } catch (e) {
       throw UpdateException.download('下载失败：$e');
@@ -257,13 +288,38 @@ class AppUpdater {
           ),
         );
       } catch (_) {}
-      return DownloadedApk(file: file, sha256Verified: true);
+      return DownloadedApk(
+        file: file,
+        sha256Verified: true,
+        version: info.version,
+      );
     }
-    return DownloadedApk(file: file, sha256Verified: false);
+    return DownloadedApk(
+      file: file,
+      sha256Verified: false,
+      version: info.version,
+    );
   }
 
   /// 调系统安装确认（用户须在系统界面点确认；做不到静默安装）。
-  Future<void> install(DownloadedApk apk) => _installer.installApk(apk.file);
+  /// Windows 上下载到的是 zip：走自更新（解压 → 校验 staging →
+  /// 脚本替换重启，应用随即退出）；没接自更新时报不支持。
+  Future<void> install(DownloadedApk apk) async {
+    if (apk.file.path.toLowerCase().endsWith('.zip')) {
+      final windowsSelfUpdater = _windowsSelfUpdater;
+      if (windowsSelfUpdater == null) {
+        throw const UpdateException.unsupported(
+          '当前平台不支持 Windows 应用内更新。',
+        );
+      }
+      await windowsSelfUpdater.applyUpdate(
+        zipFile: apk.file,
+        version: apk.version ?? 'unknown',
+      );
+      return;
+    }
+    return _installer.installApk(apk.file);
+  }
 
   /// 读待安装记录（不校验文件；给设置页刷新行状态用）。
   Future<PendingUpdate?> pendingRecord() => _pendingStore.read();
@@ -292,7 +348,11 @@ class AppUpdater {
       await _discardPending(record);
       return null;
     }
-    return DownloadedApk(file: file, sha256Verified: true);
+    return DownloadedApk(
+      file: file,
+      sha256Verified: true,
+      version: record.version,
+    );
   }
 
   /// 对账：本机版本已追上待安装记录时删包清记录，别长期占地方。

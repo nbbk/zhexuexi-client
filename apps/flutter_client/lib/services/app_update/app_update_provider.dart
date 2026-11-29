@@ -11,6 +11,7 @@ import 'github_update_source.dart';
 import 'self_hosted_update_source.dart';
 import 'update_http.dart';
 import 'update_source.dart';
+import 'windows_self_update.dart';
 
 /// 更新器（可注入 fake 做测试）：主通道 GitHub，备通道自托管。
 /// 自托管的两个配置位读远程配置（见 `RemoteConfig` 的
@@ -34,8 +35,9 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
   );
   return AppUpdater(
     sources: [
-      // Windows 上 GitHub 通道走 Windows 分支：只取 Windows zip 的
-      // 下载链接、不下 APK（0.1.22）；安卓流程不动。
+      // Windows 上 GitHub 通道走 Windows 分支：0.1.26 起取 Windows zip
+      // 应用内下载（下载 → 解压 → 脚本替换重启），不再只给下载链接；
+      // 安卓流程不动。
       GitHubUpdateSource(http: http, windows: Platform.isWindows),
       SelfHostedUpdateSource(
         baseUrl: config.updateServerBaseUrl,
@@ -43,6 +45,10 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
       ),
     ],
     http: http,
+    // Windows 自更新（0.1.26）：只在 Windows 上接；其余平台传 null，
+    // zip 安装直接报不支持。
+    windowsSelfUpdater:
+        Platform.isWindows ? WindowsSelfUpdater() : null,
   );
 });
 

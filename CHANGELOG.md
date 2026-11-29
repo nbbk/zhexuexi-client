@@ -202,3 +202,13 @@
 - 升版：`pubspec.yaml` `0.1.24+25` → `0.1.25+26`（arm64 versionCode 2026）、`lib/brand/remote_config.dart` `appVersion` → `0.1.25`、`test/settings_page_test.dart` 4 处版本号同步改。
 - 测试：`flutter test` **711/711 全过**（0.1.24 的 702＋本版新增 9 项：落盘→重启→读回、过期恢复＋自动选择重测、新结果覆盖旧值、测失败不覆盖旧值、清除缓存连落盘一起清、键分开存、过期判定 30 分钟边界、坏 JSON／超 7 天丢掉、过期灰显 widget；另 `node_override_test` 的 applyTo 用例补断言——编辑过的节点测到的时间与口径一起带过去；日志 `~/workspace/031-invest/flutter-test-044.log`），`flutter analyze lib test` 零问题。关键覆盖见 `test/speed_test_test.dart`“测速结果持久化（0.1.25）”组。
 - 未核实：真机（重启后延迟还在、过期灰显、切节点／重拉订阅后表现）。
+
+### v0.1.26 Windows 应用内更新（六项优化第⑥项，2026-11-30）
+
+- Windows 检查更新改走应用内下载，不再只给下载链接（0.1.22 的做法作废）：GitHub 通道取 `windows-<版本>.zip` 资产的下载地址，并拉同名 `.sha256` 资产（`windows-<版本>.zip.sha256`，发版时须挂到 Release 上，见 docs/release-checklist.md §2；没挂时下载后走“无校验值”确认，由用户决定是否继续）。下载走 0.1.16 的代理逻辑（核心开着先走本机 127.0.0.1:2080，不通回落直连，没开直接直连；查版与下载共用同一套 `UpdateHttp`）。
+- 下载→验 SHA-256（对不上删文件不更新）→ PowerShell 解压到 staging → 校验包齐全（`哲学系.exe`＋`flutter_windows.dll`＋`data/flutter_assets`，exe 再与包内附带的 `哲学系.exe.sha256` 对一次）→ 写 updater 脚本（UTF-8 带 BOM，路径里有中文也不会乱码）、detached 调起后应用退出；脚本等主进程退出（最多 60 秒）后备份整个旧安装文件夹、复制新版、失败回滚旧版、拉起新版，全程写日志（`updates/update-<版本>.log`）。替换范围是整个安装文件夹，不是单个 exe；backup 只留最新一份。核心与 helper 服务不动（sing-box.exe 跑在应用缓存目录，不在安装文件夹里，替换时不会撞锁；新版核心二进制由插件 init() 下次启动时自己从新版资产里释放，已有 .old 降级机制）。
+- 下载中可取消：弹窗下载相有“取消下载”按钮，取消后删掉下了一半的文件、回提示相给一行提示（不是报错）；点“更新并重启”后应用立即退出，没法再取消，文案里写明。失败都给人话提示，不静默、不假装已更新。
+- 安卓流程不动（APK 下载、SHA 校验、open_filex 调系统安装、待安装记录共用同一套 `AppUpdater.download`／`pendingInstall`，只按 `.apk`／`.zip` 后缀分流；`DownloadedApk` 加 `version` 字段，待安装记录重调时版本号一起带过去）。不碰测速持久化、`_mapDioError`、跑马灯、主题、玻璃 token、QUIC。
+- 升版：`pubspec.yaml` `0.1.25+26` → `0.1.26+27`（arm64 versionCode 2027；armeabi 1027、x86_64 4027 按惯例同步进一位）、`lib/brand/remote_config.dart` `appVersion` → `0.1.26`、`test/settings_page_test.dart` 4 处版本号同步改。
+- 测试：`flutter test` **734/734 全过**（0.1.25 的 711＋本版新增 23 项：zip 解析 1、查版拉校验值 1、staging 校验 2、脚本生成 2、applyUpdate 全流程 5、zip 下载与取消 6、install 分支 2、弹窗 4；另 4 处旧 Windows 用例随行为改——解析精确匹配与没 zip 返回 null、查版拉校验值文本与没资产只发一次请求；0.1.22 的弹窗“去下载”用例不动；日志 `~/workspace/031-invest/flutter-test-045.log`），`flutter analyze lib test` 零问题。关键覆盖：zip 下载验 SHA（对上／对不上删文件／没校验值）、下到一半取消（慢速服务器实测，取消后文件已删）、staging 缺文件与 exe 哈希对不上都拒更新、脚本生成（等进程、备份、复制、回滚、拉起、自删、单引号转义）、applyUpdate 全流程（脚本 UTF-8 带 BOM 写盘、调起一次、安装目录不动、残留清理）、install 按后缀分流（zip 走自更新、APK 仍走安装器）、弹窗（立即更新→自更新、无校验值确认、取消回提示相、已下载“更新并重启”）。
+- 未核实：真机（Windows 自替换全流程：下载→替换→重启→新版起来、失败回滚、取消；PowerShell 解压与脚本在真机上的表现；发版时 zip 的 `.sha256` 资产有没有挂上）。
