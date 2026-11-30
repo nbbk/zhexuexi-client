@@ -13,6 +13,7 @@ import 'services/app_update/app_updater.dart';
 import 'services/remote_config_notifier.dart';
 import 'services/subscription_auto_refresh.dart';
 import 'services/theme_notifier.dart';
+import 'services/windows_single_instance.dart';
 import 'services/windows_tray_controller.dart';
 import 'widgets/app_shell.dart';
 
@@ -37,6 +38,20 @@ import 'widgets/app_shell.dart';
 /// 之后每次访问只剩 NoClassDefFoundError。
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Windows 单实例（0.1.29）：第二份进程在初始化核心/窗口之前就退出，
+  // 并唤醒已有实例的窗口（显示＋聚焦）；锁随进程退出自动释放，
+  // 更新流程的 exit(0) 与托盘“完全退出”都不受影响。
+  // 守卫失败不阻断启动：最坏是多开，不丢启动（见
+  // services/windows_single_instance.dart）。
+  if (Platform.isWindows) {
+    try {
+      final first =
+          await WindowsSingleInstanceGuard.instance.ensureFirstInstance();
+      if (!first) exit(0);
+    } catch (_) {
+      // 单实例接不上时继续启动。
+    }
+  }
   await MMKV.initialize();
   // Windows 托盘（0.1.27）：只在 Windows 上接；点 × 藏托盘不断代理，
   // 托盘菜单“完全退出”才真退进程；其它平台不调用插件。

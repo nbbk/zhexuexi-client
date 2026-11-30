@@ -252,6 +252,16 @@ class AppThemeDefinition {
 
 /// 主题注册表：十二套皮肤（十一套 × 白天/夜晚两档＋玻璃拟物浅色），默认墨蓝白天。
 /// 后面加更多风格主题时，只在这里加一个主题定义，不用改页面代码。
+///
+/// 0.1.29：各白天档背景统一调柔和、调暗一点（原来大面积接近纯白、
+/// 渐变末端就是纯白，看着刺眼）。只动 background 与 backgroundGradient
+/// 两端（末端不再是纯白），保持各主题色相（象牙白系往暖灰米色走、
+/// 青瓷往深一点的青瓷色走，以此类推），文字与强调色不动。暗的幅度
+/// 以对比度为准绳：正文（deepBlue）与次要文字（secondaryText）在
+/// 新背景与渐变末端上都不低于 4.5:1（实测最低 4.61，见 029-changes.md），
+/// 干净系四套（海盐/青柠/蜜桃/柠檬金正文色本身偏浅）只能小幅调暗，
+/// 玻璃浅色本来就最暗、只动一点；卡片是半透明白，背景暗了以后卡片
+/// 与背景的层次反而更清楚。
 class AppThemes {
   AppThemes._();
 
@@ -266,8 +276,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF0B3D84),
       gold: Color(0xFFEEC362),
       goldHighlight: Color(0xFFF4D89A),
-      background: Color(0xFFFAF7F0),
-      backgroundGradient: [Color(0xFFFAF7F0), Colors.white],
+      background: Color(0xFFF3ECDB),
+      backgroundGradient: [Color(0xFFF3ECDB), Color(0xFFF9F5EC)],
       secondaryText: Color(0xFF5C6B7A),
       powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -316,8 +326,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF1C1C26),
       gold: Color(0xFFD4AF37),
       goldHighlight: Color(0xFFF0D98C),
-      background: Color(0xFFF5F3EE),
-      backgroundGradient: [Color(0xFFF5F3EE), Colors.white],
+      background: Color(0xFFEFECE4),
+      backgroundGradient: [Color(0xFFEFECE4), Color(0xFFF6F4EF)],
       secondaryText: Color(0xFF5C6B7A),
       powerGradient: [Color(0xFF0B0B10), Color(0xFF2A2A35)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -364,8 +374,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF3E8A76),
       gold: Color(0xFFC9A86A),
       goldHighlight: Color(0xFFF2E3C0),
-      background: Color(0xFFF7F6F1),
-      backgroundGradient: [Color(0xFFF7F6F1), Colors.white],
+      background: Color(0xFFE7E4D5),
+      backgroundGradient: [Color(0xFFE7E4D5), Color(0xFFEFEDE4)],
       secondaryText: Color(0xFF4E6A61),
       powerGradient: [Color(0xFF1F5C4D), Color(0xFF3E8A76)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -412,8 +422,8 @@ class AppThemes {
       deepBlueLight: Color(0xFFC96A8C),
       gold: Color(0xFFF0B8C8),
       goldHighlight: Color(0xFFFBE3EA),
-      background: Color(0xFFFFF8F9),
-      backgroundGradient: [Color(0xFFFFF8F9), Colors.white],
+      background: Color(0xFFFFE4E8),
+      backgroundGradient: [Color(0xFFFFE4E8), Color(0xFFFFE5E9)],
       secondaryText: Color(0xFF7E5F6B),
       powerGradient: [Color(0xFF9E3D5E), Color(0xFFC96A8C)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -460,8 +470,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF7B5EA7),
       gold: Color(0xFFEEC362),
       goldHighlight: Color(0xFFF4D89A),
-      background: Color(0xFFF7F5FB),
-      backgroundGradient: [Color(0xFFF7F5FB), Colors.white],
+      background: Color(0xFFEEEAF7),
+      backgroundGradient: [Color(0xFFEEEAF7), Color(0xFFF0EDF8)],
       secondaryText: Color(0xFF6E6390),
       powerGradient: [Color(0xFF4C2A85), Color(0xFF7B5EA7)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -508,8 +518,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF3A90D1),
       gold: Color(0xFF8EC8EA),
       goldHighlight: Color(0xFFC1E1F3),
-      background: Color(0xFFF2F8FD),
-      backgroundGradient: [Color(0xFFF2F8FD), Colors.white],
+      background: Color(0xFFD5E9F9),
+      backgroundGradient: [Color(0xFFD5E9F9), Color(0xFFE9F3FC)],
       secondaryText: Color(0xFF1B4E75),
       powerGradient: [Color(0xFF256A9E), Color(0xFF3A90D1)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -556,8 +566,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF259760),
       gold: Color(0xFF8FD8B4),
       goldHighlight: Color(0xFFC1EAD6),
-      background: Color(0xFFF2FAF5),
-      backgroundGradient: [Color(0xFFF2FAF5), Colors.white],
+      background: Color(0xFFE1F4E8),
+      backgroundGradient: [Color(0xFFE1F4E8), Color(0xFFECF8F1)],
       secondaryText: Color(0xFF145134),
       powerGradient: [Color(0xFF1E7A4E), Color(0xFF259760)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -604,8 +614,8 @@ class AppThemes {
       deepBlueLight: Color(0xFFD37159),
       gold: Color(0xFFF6B89A),
       goldHighlight: Color(0xFFFAD8C7),
-      background: Color(0xFFFDF6F2),
-      backgroundGradient: [Color(0xFFFDF6F2), Colors.white],
+      background: Color(0xFFFBEDE5),
+      backgroundGradient: [Color(0xFFFBEDE5), Color(0xFFFCF0E9)],
       secondaryText: Color(0xFF8C3925),
       powerGradient: [Color(0xFFB44A30), Color(0xFFD37159)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -652,8 +662,8 @@ class AppThemes {
       deepBlueLight: Color(0xFFA88521),
       gold: Color(0xFFEFD27A),
       goldHighlight: Color(0xFFF6E6B6),
-      background: Color(0xFFFDF9E9),
-      backgroundGradient: [Color(0xFFFDF9E9), Colors.white],
+      background: Color(0xFFFDF8E7),
+      backgroundGradient: [Color(0xFFFDF8E7), Color(0xFFFDF8E7)],
       secondaryText: Color(0xFF5F4B13),
       powerGradient: [Color(0xFF8A6D1B), Color(0xFFA88521)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -700,8 +710,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF677E94),
       gold: Color(0xFFC8D6E8),
       goldHighlight: Color(0xFFA6B3C1),
-      background: Color(0xFFF5F7FA),
-      backgroundGradient: [Color(0xFFF5F7FA), Colors.white],
+      background: Color(0xFFD3DCE9),
+      backgroundGradient: [Color(0xFFD3DCE9), Color(0xFFE2E8F1)],
       secondaryText: Color(0xFF35404C),
       powerGradient: [Color(0xFF4A5A6A), Color(0xFF677E94)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -748,8 +758,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF1EA1B7),
       gold: Color(0xFF7ED8E0),
       goldHighlight: Color(0xFF5CD0E4),
-      background: Color(0xFFF0FAFB),
-      backgroundGradient: [Color(0xFFF0FAFB), Colors.white],
+      background: Color(0xFFC8EDF0),
+      backgroundGradient: [Color(0xFFC8EDF0), Color(0xFFDAF3F5)],
       secondaryText: Color(0xFF0D454E),
       powerGradient: [Color(0xFF146B7A), Color(0xFF1EA1B7)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
@@ -810,8 +820,8 @@ class AppThemes {
       deepBlueLight: Color(0xFF0F2A4A),
       gold: Color(0xFF2B7FFF),
       goldHighlight: Color(0xFF7FB8FF),
-      background: Color(0xFFDCE8F3),
-      backgroundGradient: [Color(0xFFDCE8F3), Color(0xFFEAF1F8)],
+      background: Color(0xFFDAE7F2),
+      backgroundGradient: [Color(0xFFDAE7F2), Color(0xFFEBF2F8)],
       secondaryText: Color(0xFF55677A),
       powerGradient: [Color(0xFF2B7FFF), Color(0xFF0F2A4A)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],

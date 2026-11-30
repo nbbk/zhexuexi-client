@@ -69,6 +69,13 @@ class AppUpdateState {
 
   final AppUpdateStatus status;
 
+  /// 是不是正在查新版（0.1.29）：从 status 推导，不另存字段——
+  /// checkManual 开头把 status 置为 checking、结束时整包换成
+  /// 新状态，推导值不可能与 status 脱节。设置页“检查应用更新”
+  /// 行上用它显示转圈、检查中置空 onTap（与远程配置
+  /// RemoteConfigState.checking 同一套做法）。
+  bool get checking => status == AppUpdateStatus.checking;
+
   /// 有新版时才有值（弹窗用它）。
   final UpdateReleaseInfo? latest;
 
@@ -191,7 +198,14 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
       return _lastResult ?? const AppUpdateCheckResult.failed([]);
     }
     _checking = true;
-    state = state.copyWith(status: AppUpdateStatus.checking);
+    // 检查中就把 fromManualCheck 置上（不只在结果里写）：设置页
+    // 的转圈只给手动检查（见 settings_page.dart），安静检查
+    // （启动时 checkQuiet）不亮转圈、不打扰用户；同时 main.dart
+    // 的新版提示监听读它跳过手动查的弹窗，结果时值已经是对的。
+    state = state.copyWith(
+      status: AppUpdateStatus.checking,
+      fromManualCheck: manual,
+    );
     try {
       final updater = ref.read(appUpdaterProvider);
       final result = await updater.checkLatest();

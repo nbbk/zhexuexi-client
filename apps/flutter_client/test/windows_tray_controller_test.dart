@@ -81,6 +81,11 @@ class _FakeTrayOps implements TrayIconOps {
     calls.add('setContextMenu');
     menu = m;
   }
+
+  @override
+  Future<void> popUpContextMenu() async {
+    calls.add('popUpContextMenu');
+  }
 }
 
 /// 为可读性，fake 与 controller 一起建（共用一份调用日志）。
@@ -151,12 +156,28 @@ void main() {
       expect(b.calls, isNot(contains('destroy')));
     });
 
-    test('左键点托盘图标：窗口重新显示并获得焦点', () async {
+    test('左键点托盘图标：窗口重新显示并获得焦点（不弹菜单）', () async {
       final b = _ControllerBundle();
       b.controller.onTrayIconMouseDown();
       // _showWindow 里 show 之后还有个 await，focus 在下一个
       // microtask 才记下来；等一拍再断言。
       await Future<void>.value();
+      expect(b.calls, containsAllInOrder(['show', 'focus']));
+      expect(b.calls, isNot(contains('popUpContextMenu')));
+    });
+
+    test('右键点托盘图标：只弹菜单，不显示窗口（0.1.29 修 0.1.27 回归）', () async {
+      final b = _ControllerBundle();
+      b.controller.onTrayIconRightMouseDown();
+      await Future<void>.value();
+      expect(b.calls, contains('popUpContextMenu'));
+      expect(b.calls, isNot(contains('show')));
+      expect(b.calls, isNot(contains('focus')));
+    });
+
+    test('showWindow：窗口重新显示并获得焦点（单实例唤醒用，0.1.29）', () async {
+      final b = _ControllerBundle();
+      await b.controller.showWindow();
       expect(b.calls, containsAllInOrder(['show', 'focus']));
     });
 

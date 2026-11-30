@@ -16,7 +16,9 @@ import 'package:window_manager/legacy.dart';
 /// - 点 ×：窗口隐藏、进程不退、代理保持运行；托盘出现应用图标
 ///   （修好的透明圆角 logo.png，不带白角）；
 /// - 点托盘图标（左键）：窗口重新显示出来；
-/// - 右键托盘图标：菜单有“显示窗口”和“完全退出”；“完全退出”
+/// - 右键托盘图标：菜单有“显示窗口”和“完全退出”（0.1.29：右键只弹
+///   菜单、不显示窗口；0.1.27 漏实现 onTrayIconRightMouseDown，右键
+///   点不出菜单，等于没有正常退出的口子——本版补上）；“完全退出”
 ///   真终结进程（不是再藏起来）；
 /// - 完全退出时代理核心按现有退出逻辑处理：今天点 × 退进程后核心
 ///   （Windows 服务 clash_sing_service + sing-box）本来就留在后台
@@ -84,6 +86,10 @@ abstract class TrayIconOps {
   Future<void> setToolTip(String toolTip);
 
   Future<void> setContextMenu(Menu menu);
+
+  /// 手动弹出托盘菜单（0.1.29）：tray_manager 0.9.1 的 legacy API
+  /// 里右键不会自动弹菜单，须应用自己调（官方 example 同款写法）。
+  Future<void> popUpContextMenu();
 }
 
 class _RealWindowOps implements TrayWindowOps {
@@ -123,6 +129,9 @@ class _RealTrayOps implements TrayIconOps {
 
   @override
   Future<void> setContextMenu(Menu menu) => trayManager.setContextMenu(menu);
+
+  @override
+  Future<void> popUpContextMenu() => trayManager.popUpContextMenu();
 }
 
 class WindowsTrayController with WindowListener, TrayListener {
@@ -186,8 +195,18 @@ class WindowsTrayController with WindowListener, TrayListener {
 
   @override
   void onTrayIconMouseDown() {
-    // 左键点托盘图标：窗口重新显示出来。
+    // 左键点托盘图标：窗口重新显示出来（只显示，不弹菜单）。
     unawaited(_showWindow());
+  }
+
+  @override
+  void onTrayIconRightMouseDown() {
+    // 右键点托盘图标：只弹菜单，不显示窗口（0.1.29 修 0.1.27 回归：
+    // tray_manager 0.9.1 的 legacy API 里右键不会自动弹菜单，之前
+    // 控制器没实现这个回调，右键什么都不发生、点不到“完全退出”；
+    // 官方 example 的写法就是这里自己调 popUpContextMenu，
+    // Windows 上支持。控制器只在 Windows 上接，不用再判平台）。
+    unawaited(_trayOps.popUpContextMenu());
   }
 
   @override
@@ -207,4 +226,8 @@ class WindowsTrayController with WindowListener, TrayListener {
     await _windowOps.show();
     await _windowOps.focus();
   }
+
+  /// 把窗口显示出来并聚焦（单实例唤醒第二份进程时用；与左键点
+  /// 托盘图标同一动作）。
+  Future<void> showWindow() => _showWindow();
 }

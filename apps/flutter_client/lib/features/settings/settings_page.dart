@@ -580,6 +580,74 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  /// 主题选择弹窗（0.1.29）：设置页不再页内展开 12 套，点行弹弹窗选。
+  ///
+  /// - 打开时打勾落在当前主题；点某一行立即切换到那个主题（实时
+  ///   生效，弹窗后面就能看到效果），打勾移到那行，弹窗不关闭；
+  /// - 选就是换，没有“确认/取消”；关闭只靠手动：弹窗里的“关闭”
+  ///   按钮、返回键、点外面（showAppDialog 默认可点外面关）；
+  /// - 弹窗不透（走现有 dialogSurface，与更新弹窗同一套）。
+  Future<void> _showThemeDialog(BuildContext context) {
+    return showAppDialog<void>(
+      context: context,
+      builder: (dialogContext) => Consumer(
+        builder: (context, ref, _) {
+          final currentId = ref.watch(appThemeProvider);
+          return AlertDialog(
+            title: const Text('主题'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final theme in AppThemes.all)
+                      ListTile(
+                        leading: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: theme.tokens.powerGradient,
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            border: Border.all(
+                              color: theme.tokens.gold,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                        title: Text(theme.name),
+                        trailing: currentId == theme.id
+                            ? Icon(
+                                Icons.check,
+                                color: appThemeTokensOf(
+                                  context,
+                                ).segmentedSelectedBackground,
+                              )
+                            : null,
+                        onTap: () => ref
+                            .read(appThemeProvider.notifier)
+                            .setTheme(theme.id),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('关闭'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   /// 检查应用更新：查 GitHub 最新 Release（主通道；失败走备通道
   /// 自托管，本轮备通道未启用时如实报原因）。
   /// - 安卓：有新版弹更新弹窗（版本号＋Release 说明，点“立即更新”
@@ -707,46 +775,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
       // 外观主题：可切换的注册表（加风格主题时只在 AppThemes 里
       // 加定义，不用改页面）；切换后全端生效，存在本地偏好里，
-      // 重启后还保持。十个主题全展开放不下，默认折叠，点开再选
-      //（与“高级设置”同一折叠模式）。
-      ExpansionTile(
+      // 重启后还保持。0.1.29：页内不再展开（12 套全展开把设置页
+      // 拉得很长），改成点行弹弹窗选（见 [_showThemeDialog]）。
+      ListTile(
         title: const Text('主题'),
         subtitle: Text(
-          '五套皮肤，各有白天 / 夜晚 · 当前：'
+          '十二套皮肤，各有白天 / 夜晚 · 当前：'
           '${AppThemes.byId(ref.watch(appThemeProvider)).name}',
         ),
-        children: [
-          for (final theme in AppThemes.all)
-            ListTile(
-              leading: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: theme.tokens.powerGradient,
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  border: Border.all(
-                    color: theme.tokens.gold,
-                    width: 2,
-                  ),
-                ),
-              ),
-              title: Text(theme.name),
-              trailing: ref.watch(appThemeProvider) == theme.id
-                  ? Icon(
-                      Icons.check,
-                      color: appThemeTokensOf(
-                        context,
-                      ).segmentedSelectedBackground,
-                    )
-                  : null,
-              onTap: () =>
-                  ref.read(appThemeProvider.notifier).setTheme(theme.id),
-            ),
-        ],
+        onTap: () => _showThemeDialog(context),
       ),
       const ListTile(
         title: Text('语言'),
@@ -988,7 +1025,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ? '检查 Windows 新版本，有新版下载后自动替换重启'
                   : '从 GitHub 检查新版本，可下载安装',
         ),
-        onTap: _checkAppUpdate,
+        // 0.1.29：点后检查中给进度提示（与上面“检查更新”同一套
+        // 做法：行尾转圈＋检查中行不可点），避免用户以为没反应
+        // 而重复点；检查中再点也不开第二轮。
+        // 转圈只给手动检查：启动时的安静检查（checkQuiet）也走
+        // checking 状态，但它是“安静”的——不亮转圈、不弹东西；
+        // 而且冒烟测试泵真 App 时安静检查在沙箱里迟迟不结束，
+        // 转圈一直转会让 pumpAndSettle 永远等不到头。行不可点
+        // 倒是两种检查都一样（堵住检查中重复点弹旧结果的口子）。
+        trailing: updateState.checking && updateState.fromManualCheck
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : null,
+        onTap: updateState.checking ? null : _checkAppUpdate,
       ),
     ],
     );

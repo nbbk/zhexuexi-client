@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
-import '../core/direct_ping.dart';
 import '../core/node_model.dart';
 import '../core/singbox_config.dart';
 import '../core/singbox_core.dart';
@@ -14,6 +13,7 @@ import 'remote_config_notifier.dart';
 import 'node_override_store.dart';
 import 'single_node_store.dart';
 import 'speed_result_store.dart';
+import 'speed_test_core.dart';
 import 'subscription_parser.dart';
 import 'subscription_service.dart';
 import 'subscription_store.dart';
@@ -22,17 +22,6 @@ import 'subscription_store.dart';
 final subscriptionServiceProvider = Provider<SubscriptionService>(
   (ref) => SubscriptionService(),
 );
-
-/// 直连探测（开关关着时测速用，可注入 fake 做测试，见
-/// speed_test_test.dart；生产默认走 [probeDirectLatency] 真 TCP 连接）。
-final directProbeProvider =
-    Provider<
-      Future<DirectProbeResult> Function(
-        String host,
-        int port, {
-        Duration timeout,
-      })
-    >((ref) => probeDirectLatency);
 
 /// 节点列表状态。
 enum NodesStatus {
@@ -65,8 +54,6 @@ class NodesState {
     this.speedTestError,
     this.selectionReason,
     this.speedTestAt,
-    this.speedTestDirect = false,
-    this.speedTestDirectFallback = false,
     this.autoSelectEnabled = false,
     this.addressNotice,
     this.subscriptionSummaries = const [],
@@ -118,18 +105,6 @@ class NodesState {
 
   /// 上次测速完成的时间。
   final DateTime? speedTestAt;
-
-  /// 上次测速的口径：true＝开关关着测的直连延迟（到服务器的 TCP 延迟），
-  /// false＝开关开着测的代理延迟（走代理的真实延迟）。两种口径不同，
-  /// 不能直接比（节点页按这个值写提示文案）。
-  final bool speedTestDirect;
-
-  /// 上次测速是不是“开关开着但探活失败、被迫改用直连探测”
-  ///（2026-11-26 二轮修复）：true 时节点页的口径提示不能写
-  /// “开关关着”，要写明是出站拨测失败后改走直连（结果不代表
-  /// 代理延迟）；失败原因同时写进 [speedTestError] 的横幅里，
-  /// 两处一起说，不静默切换。
-  final bool speedTestDirectFallback;
 
   /// 是否开着自动选择：用户点过“自动选择”后为 true，手动点节点
   /// 后为 false。true 时后台每 5 分钟重测一次（仅已连接时），
@@ -196,8 +171,6 @@ class NodesState {
     Object? speedTestError = _unset,
     Object? selectionReason = _unset,
     Object? speedTestAt = _unset,
-    bool? speedTestDirect,
-    bool? speedTestDirectFallback,
     bool? autoSelectEnabled,
     Object? addressNotice = _unset,
     List<SubscriptionSummary>? subscriptionSummaries,
@@ -228,9 +201,6 @@ class NodesState {
       speedTestAt: speedTestAt == _unset
           ? this.speedTestAt
           : speedTestAt as DateTime?,
-      speedTestDirect: speedTestDirect ?? this.speedTestDirect,
-      speedTestDirectFallback:
-          speedTestDirectFallback ?? this.speedTestDirectFallback,
       autoSelectEnabled: autoSelectEnabled ?? this.autoSelectEnabled,
       addressNotice: addressNotice == _unset
           ? this.addressNotice
@@ -668,7 +638,6 @@ class NodesNotifier extends Notifier<NodesState> {
       if (result == null) continue;
       node.latencyMs = result.latencyMs;
       node.latencyAt = result.measuredAt;
-      node.latencyDirect = result.direct;
     }
   }
 
@@ -918,7 +887,6 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
-      node.latencyDirect = null;
     }
     unawaited(_clearPersistedSpeedResults());
     state = state.copyWith(
@@ -927,8 +895,6 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestTotal: 0,
       speedTestError: null,
       speedTestAt: null,
-      speedTestDirect: false,
-      speedTestDirectFallback: false,
     );
   }
 
@@ -950,46 +916,31 @@ class NodesNotifier extends Notifier<NodesState> {
     state = const NodesState();
   }
 
-  /// 测速口径判定（2026-11-26 二轮修复）：只认“核心在跑且探活通过”
-  /// 才走代理口径——以前只认 `status == started`，首页闩锁成 error
-  /// 时节点页会静默切回直连 TCP 探测，两边失败文案还相同（“超时不可达”
-  /// vs “核心没有响应”分不清），用户无法区分是代理不通还是直连不通。
-  /// 核心在跑但探活失败时改走直连探测，但必须明确提示（[speedTestError]
-  /// 横幅＋[NodesState.speedTestDirectFallback]），不静默切换。
-  /// 返回（是否走直连，写进横幅的提示——不走直连时为 null）。
-  (bool, String?) _speedTestMode() {
-    final core = ref.read(coreServiceProvider);
-    if (core.status != CoreStatus.started) return (true, null);
-    if (!core.probeFailed) return (false, null);
-    final reason = core.lastProbeError ?? '出站拨测失败';
-    return (
-      true,
-      '开关开着但$reason，本次改用直连探测（结果不代表代理延迟，'
-          '请先去首页点「重新拨测」或换节点）',
-    );
+  /// 拿测速用的 Clash API（0.1.29：只走核心的真实端到端拨测）。
+  ///
+  /// 成功返回 (session, null)，调用方测完须调 session.release()；
+  /// 拿不到返回 (null, 原因)，调用方把原因写进横幅、把目标节点
+  /// 标失败，不回落直连探测。主开关状态原样不动（见 [SpeedTestCore]）。
+  Future<(SpeedTestApiSession?, String?)> _ensureSpeedTestApi() async {
+    return ref.read(speedTestCoreProvider).ensureApi();
   }
 
-  /// 一键测速：全部节点逐个测延迟，开关开不开都能测。
+  /// 一键测速：全部节点逐个测延迟，只走核心的真实端到端拨测
+  /// （Clash API delay）。
   ///
-  /// - 开关开着（核心在跑）且探活通过：走 Clash API delay 接口，
-  ///   测的是走代理的真实延迟；
-  /// - 开关关着：走直连探测（对节点地址做 TCP 连通测延迟，见
-  ///   direct_ping.dart），不为测速启动核心；
-  /// - 开关开着但探活失败（控制接口无响应或出站拨测失败）：
-  ///   改走直连探测，但横幅写明原因（见 [_speedTestMode]），
-  ///   不静默切换。
-  /// 两种口径不同，不能直接比（口径记在 [NodesState.speedTestDirect]，
-  /// 节点页按它写提示）。测到的写进节点的 [Node.latencyMs]；测不到的
-  /// 标 [Node.latencyFailed]、原因写 [Node.latencyFailureReason]
-  /// （超时不可达 vs 其他连接失败），不丢节点。
-  /// 正在测速时再点直接返回，不开第二轮。
+  /// 开关关着时先为测速拉起核心（Windows 起测量核心，不动主开关；
+  /// 移动端拉不起来时按失败标原因，见 [SpeedTestCore]），核心在跑
+  /// 但探活失败时也按失败标原因，不回落直连探测。测到的写进节点的
+  /// [Node.latencyMs]；测不到的标 [Node.latencyFailed]、原因写
+  /// [Node.latencyFailureReason]（超时不可达 vs 其他连接失败），
+  /// 不丢节点。正在测速时再点直接返回，不开第二轮。
   Future<bool> testAllSpeeds() async {
     if (state.nodes.isEmpty ||
         state.testingSpeed ||
         state.testingGroupKey != null) {
       return false;
     }
-    final (direct, fallbackNotice) = _speedTestMode();
+    final (session, failureReason) = await _ensureSpeedTestApi();
     _ensureRetestTimer();
     final nodes = state.nodes;
     for (final node in nodes) {
@@ -997,18 +948,34 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
-      node.latencyDirect = null;
+    }
+    if (session == null) {
+      // 核心带不起来：全部节点按失败标原因，不悄悄回落直连探测。
+      for (final node in nodes) {
+        node.latencyFailed = true;
+        node.latencyFailureReason = failureReason;
+      }
+      state = state.copyWith(
+        nodes: List.of(nodes),
+        speedTestedCount: nodes.length,
+        speedTestTotal: nodes.length,
+        speedTestError: failureReason,
+        speedTestAt: DateTime.now(),
+      );
+      return true;
     }
     state = state.copyWith(
       nodes: List.of(nodes),
       testingSpeed: true,
       speedTestedCount: 0,
       speedTestTotal: nodes.length,
-      speedTestError: fallbackNotice,
-      speedTestDirect: direct,
-      speedTestDirectFallback: fallbackNotice != null,
+      speedTestError: null,
     );
-    await _testNodeBatch(nodes, nodes, direct: direct);
+    try {
+      await _testNodeBatch(nodes, nodes, api: session.client);
+    } finally {
+      await session.release();
+    }
     state = state.copyWith(
       testingSpeed: false,
       speedTestAt: DateTime.now(),
@@ -1024,6 +991,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 组头按钮变“测速中…”靠 [testingGroupKey] 认是哪一组）。
   /// 一键测速进行中、已有单节点或别的组在测时直接返回 false；
   /// 后台重测定时器不由组测速启动（只跟一键测速）。
+  /// 核心带不起来时这一组按失败标原因（见 [testAllSpeeds]）。
   Future<bool> testGroupSpeeds(
     String groupKey,
     List<Node> groupNodes,
@@ -1035,14 +1003,27 @@ class NodesNotifier extends Notifier<NodesState> {
         state.testingGroupKey != null) {
       return false;
     }
-    final (direct, fallbackNotice) = _speedTestMode();
+    final (session, failureReason) = await _ensureSpeedTestApi();
     final nodes = state.nodes;
     for (final node in groupNodes) {
       node.latencyMs = null;
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
-      node.latencyDirect = null;
+    }
+    if (session == null) {
+      for (final node in groupNodes) {
+        node.latencyFailed = true;
+        node.latencyFailureReason = failureReason;
+      }
+      state = state.copyWith(
+        nodes: List.of(nodes),
+        speedTestedCount: groupNodes.length,
+        speedTestTotal: groupNodes.length,
+        speedTestError: failureReason,
+        speedTestAt: DateTime.now(),
+      );
+      return true;
     }
     state = state.copyWith(
       nodes: List.of(nodes),
@@ -1050,11 +1031,13 @@ class NodesNotifier extends Notifier<NodesState> {
       testingGroupKey: groupKey,
       speedTestedCount: 0,
       speedTestTotal: groupNodes.length,
-      speedTestError: fallbackNotice,
-      speedTestDirect: direct,
-      speedTestDirectFallback: fallbackNotice != null,
+      speedTestError: null,
     );
-    await _testNodeBatch(groupNodes, nodes, direct: direct);
+    try {
+      await _testNodeBatch(groupNodes, nodes, api: session.client);
+    } finally {
+      await session.release();
+    }
     state = state.copyWith(
       testingSpeed: false,
       testingGroupKey: null,
@@ -1064,35 +1047,33 @@ class NodesNotifier extends Notifier<NodesState> {
   }
 
   /// 批量测一批节点（testAllSpeeds 与 testGroupSpeeds 共用）：
-  /// 走代理口径时先预热一次默认出站，再按 [_speedTestConcurrency]
+  /// 先预热一次默认出站，再按 [_speedTestConcurrency]
   /// 并发逐个测，测完一个进度 +1。调用方负责清延迟标记与
-  /// testingSpeed / speedTestTotal 的首尾状态。
+  /// testingSpeed / speedTestTotal 的首尾状态，以及测速会话
+  /// 的释放。
   Future<void> _testNodeBatch(
     List<Node> targets,
     List<Node> allNodes, {
-    required bool direct,
+    required ClashApiClient api,
   }) async {
     // 预热（2026-11-26 0.1.2 根因 B）：开批前先对当前默认出站
     // （selector `Proxy`）做一次拨测，把冷拨号的首次握手＋落地
     // 解析＋TLS 提前暖起来，后面的单节点测速就不用全走冷链路。
-    // 只在走代理口径时做；预热失败不阻塞测速，只记一行日志。
-    if (!direct) {
-      final api = ref.read(clashApiClientProvider);
-      final warmup = await api.proxyDelayDetailed(
-        'Proxy',
-        timeout: _speedTestTimeout,
-      );
-      debugPrint(
-        '[NodesNotifier] 测速预热 Proxy：delay=${warmup.delay} '
-        'failure=${warmup.failure}',
-      );
-    }
+    // 预热失败不阻塞测速，只记一行日志。
+    final warmup = await api.proxyDelayDetailed(
+      'Proxy',
+      timeout: _speedTestTimeout,
+    );
+    debugPrint(
+      '[NodesNotifier] 测速预热 Proxy：delay=${warmup.delay} '
+      'failure=${warmup.failure}',
+    );
     var tested = 0;
     for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
       final batch = targets.skip(i).take(_speedTestConcurrency).toList();
       await Future.wait(
         batch.map((node) async {
-          await _testOneNode(node, allNodes, direct: direct);
+          await _testOneNode(node, allNodes, api: api);
           tested++;
           state = state.copyWith(
             nodes: List.of(allNodes),
@@ -1107,11 +1088,9 @@ class NodesNotifier extends Notifier<NodesState> {
   ///
   /// 复用 [_testOneNode] 与一键测速同一套逻辑与超时：只改这一行的
   /// 延迟/失败标记，不碰其他行、不重排列表；测速中只这一行的芯片
-  /// 转圈。开关关着时走直连探测，不为测速启动核心；
-  /// 开关开着且探活通过时走 Clash API；开关开着但探活失败时改走
-  /// 直连探测并写横幅提示（见 [_speedTestMode]）。一键测速进行中、
-  /// 或已有单节点在测时直接返回 false（两轮测速不打架）；
-  /// 后台重测定时器不由单测启动。
+  /// 转圈。一键测速进行中、或已有单节点在测时直接返回 false
+  ///（两轮测速不打架）；后台重测定时器不由单测启动。
+  /// 核心带不起来时按失败标原因（见 [testAllSpeeds]）。
   Future<bool> testSingleSpeed(Node node) async {
     if (state.nodes.isEmpty ||
         state.testingSpeed ||
@@ -1119,21 +1098,32 @@ class NodesNotifier extends Notifier<NodesState> {
         state.testingSingleNodeKey != null) {
       return false;
     }
-    final (direct, fallbackNotice) = _speedTestMode();
+    final (session, failureReason) = await _ensureSpeedTestApi();
     final nodes = state.nodes;
     node.latencyMs = null;
     node.latencyFailed = false;
     node.latencyFailureReason = null;
     node.latencyAt = null;
-    node.latencyDirect = null;
+    if (session == null) {
+      node.latencyFailed = true;
+      node.latencyFailureReason = failureReason;
+      state = state.copyWith(
+        nodes: List.of(nodes),
+        speedTestError: failureReason,
+        speedTestAt: DateTime.now(),
+      );
+      return true;
+    }
     state = state.copyWith(
       nodes: List.of(nodes),
       testingSingleNodeKey: node.dedupKey,
-      speedTestDirect: direct,
-      speedTestDirectFallback: fallbackNotice != null,
-      speedTestError: fallbackNotice,
+      speedTestError: null,
     );
-    await _testOneNode(node, nodes, direct: direct);
+    try {
+      await _testOneNode(node, nodes, api: session.client);
+    } finally {
+      await session.release();
+    }
     state = state.copyWith(
       nodes: List.of(nodes),
       testingSingleNodeKey: null,
@@ -1145,44 +1135,22 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 测一个节点的延迟，测到的写进 [Node.latencyMs]，测不到的标
   /// [Node.latencyFailed]、原因写 [Node.latencyFailureReason]。
   ///
-  /// - [direct] 为 true（开关关着，或开关开着但探活失败改走直连）：
-  ///   直连探测节点地址，不看配置里有没有这个出站（grpc 等暂不
-  ///   支持进配置的节点也能测连通性）；
-  /// - [direct] 为 false（开关开着）：调 Clash API delay 接口；
-  ///   配置里根本没有这个出站（未知协议、缺 UUID、grpc 等）时
-  ///   不调接口，直接标失败。失败原因按 Clash API 的回码分
-  ///   （404 没有这个出站、408/504 超时、503 拨号失败、连不上是
-  ///   核心没有响应），不要只标失败不写原因。
+  /// 只走 Clash API delay 接口（0.1.29：不再走直连探测）；
+  /// 配置里根本没有这个出站（未知协议、缺 UUID、grpc 等）时
+  /// 不调接口，直接标失败。失败原因按 Clash API 的回码分
+  /// （404 没有这个出站、408/504 超时、503 拨号失败、连不上是
+  /// 核心没有响应），不要只标失败不写原因。
   Future<void> _testOneNode(
     Node node,
     List<Node> nodes, {
-    required bool direct,
+    required ClashApiClient api,
   }) async {
-    if (direct) {
-      final probe = ref.read(directProbeProvider);
-      final result = await probe(
-        node.address,
-        node.port,
-        timeout: _speedTestTimeout,
-      );
-      if (result.isReachable) {
-        node.latencyMs = result.latencyMs;
-        node.latencyAt = DateTime.now();
-        node.latencyDirect = true;
-        await _persistSpeedResult(node);
-      } else {
-        node.latencyFailed = true;
-        node.latencyFailureReason = result.failure?.label;
-      }
-      return;
-    }
     final tag = SingboxConfigBuilder.tagForNode(nodes, node);
     if (tag == null) {
       node.latencyFailed = true;
       node.latencyFailureReason = '暂不支持测速';
       return;
     }
-    final api = ref.read(clashApiClientProvider);
     // 计时（2026-11-26 0.1.2 根因 A）：REALITY 节点 1 秒内就
     // 503，说明握手根本没建起来（核心版本问题），不是节点慢。
     final stopwatch = Stopwatch()..start();
@@ -1217,7 +1185,6 @@ class NodesNotifier extends Notifier<NodesState> {
     } else {
       node.latencyMs = result.delay;
       node.latencyAt = DateTime.now();
-      node.latencyDirect = false;
       await _persistSpeedResult(node);
     }
   }
@@ -1238,11 +1205,7 @@ class NodesNotifier extends Notifier<NodesState> {
       subscriptionId: node.subscriptionId,
       dedupKey: node.dedupKey,
     );
-    final result = SpeedResult(
-      latencyMs: ms,
-      measuredAt: at,
-      direct: node.latencyDirect ?? false,
-    );
+    final result = SpeedResult(latencyMs: ms, measuredAt: at);
     final run = _persistQueue.then((_) async {
       try {
         await ref.read(speedResultStoreProvider).save(key, result);
@@ -1290,11 +1253,9 @@ class NodesNotifier extends Notifier<NodesState> {
     candidates.sort(_compareByLatency);
     final best = candidates.first;
     final failed = state.nodes.where((n) => n.latencyFailed).length;
-    // 口径写清楚：直连延迟与代理延迟不能直接比，别让用户拿关着测的
-    // 数去跟开着测的数比高低。
-    final mode = state.speedTestDirect ? '直连延迟' : '代理延迟';
+    // 0.1.29：测速只有代理延迟一种口径，不再写口径。
     final reason = '已选 ${best.name}：延迟最低 ${best.latencyMs}ms'
-        '（$mode，共测 ${state.nodes.length} 个，$failed 个失败）';
+        '（代理延迟，共测 ${state.nodes.length} 个，$failed 个失败）';
     return selectNode(best, reason: reason, auto: true);
   }
 

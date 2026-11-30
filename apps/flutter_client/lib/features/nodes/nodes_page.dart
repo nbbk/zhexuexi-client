@@ -25,11 +25,11 @@ import 'subscriptions_page.dart';
 /// 搜索框与两个按钮常驻；下方按状态显示：未绑定→粘贴订阅链接入口，
 /// 加载中→转圈，失败→原因＋重试，成功→按订阅分组的节点行
 /// （每个订阅一组，不同订阅的节点不再混在一起；组头显示订阅名）。
-/// 切片 4：一键测速与自动选择已接线（开关开着走 Clash API 测代理延迟，
-/// 关着走直连探测测到服务器的延迟，不为测速启动核心，见
-/// [NodesNotifier.testAllSpeeds]；两种口径不同，不能直接比）；
-/// 测速失败的节点标灰、不自动选；点一行选中该节点（只变选中态，
-/// 位置保持不动、不重排）。
+/// 切片 4：一键测速与自动选择已接线（0.1.29：只走核心的真实端到端
+/// 拨测（Clash API delay），开关关着时先为测速拉起核心、不动主开关，
+/// 核心实在带不起来时按失败标原因，不再走直连探测，见
+/// [NodesNotifier.testAllSpeeds]）；测速失败的节点标灰、不自动选；
+/// 点一行选中该节点（只变选中态，位置保持不动、不重排）。
 ///
 /// 分组折叠（2026-11-26）：每组默认折叠，点组头展开/收起；
 /// 折叠状态只记在页面 State 里（[_expandedGroups]），不持久化。
@@ -119,8 +119,6 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           error: s.errorMessage,
           updated: s.lastUpdated,
           testedAt: s.speedTestAt,
-          direct: s.speedTestDirect,
-          fallback: s.speedTestDirectFallback,
         ),
       ),
     );
@@ -154,8 +152,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  // 一键测速：开关关着也能测（直连探测，不启动核心），
-                  // 开着测的是走代理的真实延迟；测速中禁用防重复点。
+                  // 一键测速：只走核心的真实端到端拨测（代理延迟）；
+                  // 开关关着时先为测速拉起核心、不动主开关，测速中
+                  // 禁用防重复点。
                   onPressed: !hasNodes || structure.testing
                       ? null
                       : () async {
@@ -207,9 +206,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             ],
           ),
         ),
-        // 测速口径提示：开关开着与关着测的不是同一个数，写清楚别让
-        // 用户直接比高低；测完后写明上次测的是哪种口径、几点测的、
-        // 失败的各是什么原因（超时不可达 vs 其他连接失败）。
+        // 测速口径提示：测速只有代理延迟一种口径（0.1.29：走核心的
+        // 真实端到端拨测，不再走直连探测）；没测过时讲清这一点，
+        // 测完后写明上次几点测的、失败的各是什么原因。
         if (hasNodes)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -219,12 +218,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               0,
             ),
             child: Text(
-              _speedHint(
-                nodes,
-                structure.testedAt,
-                structure.direct,
-                fallback: structure.fallback,
-              ),
+              _speedHint(nodes, structure.testedAt),
               style: TextStyle(
                 fontSize: 12,
                 color: appThemeTokensOf(context).secondaryText,
@@ -370,27 +364,16 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     if (!ok) _showSnack('「$title」刷新失败，原因见列表');
   }
 
-  /// 测速口径提示文案：没测过时讲清两种口径的区别；测过后写明上次
-  /// 测的是哪种口径、几点测的，失败的按原因分开数（超时不可达 vs
-  /// 其他连接失败），别让用户以为两个口径的数能直接比。
-  /// [fallback] 为 true 时是开关开着但探活失败后改走的直连探测，
-  /// 不能写“开关关着”，要写明是被迫改口径（原因在上方的横幅里）。
-  String _speedHint(
-    List<Node> nodes,
-    DateTime? testedAt,
-    bool direct, {
-    bool fallback = false,
-  }) {
-    const modes = '开关开着测的是走代理的真实延迟，关着测的是到服务器的'
-        '直连延迟；两种延迟口径不同，不能直接比。';
+  /// 测速口径提示文案（0.1.29）：测速只有代理延迟一种口径——走核心的
+  /// 真实端到端拨测；开关关着时测速先拉起核心（Windows 起测量核心，
+  /// 不动主开关；移动端拉不起来时标失败），拨不通的节点显示失败。
+  /// 没测过时讲清口径；测过后写明上次几点测的，失败的按原因分开数。
+  String _speedHint(List<Node> nodes, DateTime? testedAt) {
+    const modes = '测速走核心的真实端到端拨测（代理延迟）；开关关着时测速'
+        '先拉起核心、测完恢复原样，拨不通的节点显示失败。';
     if (testedAt == null) return modes;
-    final mode = fallback
-        ? '直连延迟（开关开着但出站拨测失败，改用直连探测）'
-        : direct
-            ? '直连延迟（开关关着，到服务器的延迟）'
-            : '代理延迟（开关开着，走代理的真实延迟）';
-    var text = '上次测速 ${_formatTime(testedAt)} · $mode，'
-        '与另一种口径不能直接比。';
+    var text = '上次测速 ${_formatTime(testedAt)} · 代理延迟'
+        '（走核心的真实端到端拨测）。';
     final failed = nodes.where((n) => n.latencyFailed).toList();
     if (failed.isNotEmpty) {
       final byReason = <String, int>{};
@@ -1098,11 +1081,9 @@ class _NodeRow extends ConsumerWidget {
           failed: current.latencyFailed,
           failureReason: current.latencyFailureReason,
           latencyAt: current.latencyAt,
-          latencyDirect: current.latencyDirect,
           selected: s.selectedNodeName == current.name,
           testingThis: s.testingSingleNodeKey == current.dedupKey,
           testingAll: s.testingSpeed,
-          direct: s.speedTestDirect,
         );
       }),
     );
@@ -1110,10 +1091,8 @@ class _NodeRow extends ConsumerWidget {
     final failed = live?.failed ?? node.latencyFailed;
     final failureReason = live?.failureReason ?? node.latencyFailureReason;
     final latencyAt = live?.latencyAt ?? node.latencyAt;
-    // 0.1.25：过期（超过 30 分钟）的结果灰显；口径优先用本节点上次
-    // 测到的那一次（恢复的值），没有时才用最近一轮的口径。
+    // 0.1.25：过期（超过 30 分钟）的结果灰显。
     final stale = latencyMs != null && !SpeedResultStore.isFresh(latencyAt);
-    final direct = live?.latencyDirect ?? live?.direct ?? false;
     final isSelected = live?.selected ?? false;
     final testingThis = live?.testingThis ?? false;
     final testingAll = live?.testingAll ?? false;
@@ -1207,7 +1186,6 @@ class _NodeRow extends ConsumerWidget {
                   failureReason: failureReason,
                   testingThis: testingThis,
                   testingAll: testingAll,
-                  direct: direct,
                   stale: stale,
                   latencyAt: latencyAt,
                 ),
@@ -1265,9 +1243,9 @@ String _staleAgoText(DateTime? at) {
 ///   长按看是多久前测的；
 /// - 失败：只显示一个红色圆点，不再写“测速失败”四个字；
 /// - 没测过：灰字“未测速”；
-/// - 长按看 tooltip：测到的写明是哪种口径（直连延迟还是代理延迟，
-///   两者不能直接比），失败的写明原因（超时不可达 vs 其他连接失败）；
-/// - 开关关着点了一样能测（直连探测，不启动核心）。
+/// - 长按看 tooltip：测到的写明是代理延迟（走核心的真实端到端拨测），
+///   失败的写明原因（超时不可达 vs 其他连接失败）；
+/// - 开关关着点了一样能测（0.1.29：先为测速拉起核心、不动主开关）。
 /// 只更新这一行的延迟，不重排列表。按压有 InkWell 反馈。
 /// 易变数据由 [_NodeRow] 传进来，不自己读整页状态。
 class _LatencyChip extends ConsumerWidget {
@@ -1278,7 +1256,6 @@ class _LatencyChip extends ConsumerWidget {
     required this.failureReason,
     required this.testingThis,
     required this.testingAll,
-    required this.direct,
     required this.stale,
     this.latencyAt,
   });
@@ -1288,13 +1265,10 @@ class _LatencyChip extends ConsumerWidget {
   final bool failed;
 
   /// 失败原因（“超时不可达”“连接失败”等，见 [Node.latencyFailureReason]）；
-  /// 未失败、或走代理测速失败（不分原因）时为 null。
+  /// 未失败时为 null。
   final String? failureReason;
   final bool testingThis;
   final bool testingAll;
-
-  /// 这次延迟是哪种口径：true＝直连延迟，false＝代理延迟。
-  final bool direct;
 
   /// 是否过期（超过 30 分钟）：过期只灰显，不当新鲜延迟用。
   final bool stale;
@@ -1349,9 +1323,7 @@ class _LatencyChip extends ConsumerWidget {
         : latencyMs != null
         ? stale
               ? '${_staleAgoText(latencyAt)}测的延迟（已过期），点一下重测'
-              : direct
-              ? '直连延迟：开关关着测的，到服务器的延迟'
-              : '代理延迟：开关开着测的，走代理的真实延迟'
+              : '代理延迟：走核心的真实端到端拨测'
         : failed
         ? failureReason != null
               ? '测速失败：$failureReason，点一下重测'

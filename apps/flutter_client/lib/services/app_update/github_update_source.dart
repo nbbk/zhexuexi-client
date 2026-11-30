@@ -17,13 +17,19 @@ import 'update_source.dart';
 ///   为 null，下载后须让用户决定是否继续，不悄悄跳过校验。
 ///
 /// Windows 分支（0.1.22 只给下载链接，0.1.26 起应用内下载）：同一
-/// 接口，取 `zhexuexi-<版本号>.zip` 资产的下载地址，并拉同名
-/// `.sha256` 资产（`zhexuexi-<版本号>.zip.sha256`，发版时须挂到
+/// 接口，取 `zhexuexi-windows-<版本号>.zip` 资产的下载地址，并拉同名
+/// `.sha256` 资产（`zhexuexi-windows-<版本号>.zip.sha256`，发版时须挂到
 /// Release 上，见 docs/release-checklist.md §2）做下载校验；
 /// 没挂时 sha256 为 null，下载后走“无校验值”确认（与安卓同一口径）。
 /// 0.1.27 起改名（原来叫 `windows-<版本号>.zip`；0.1.27 的 Release
 /// 同时挂旧名一份，只为让 0.1.26 能升上来，仅此一版），找包时
-/// `windows-*.zip` 仍作旧版兼容兜底。版本号比对与代理回落与安卓同一套。
+/// `windows-*.zip` 仍作旧版兼容兜底。0.1.29 再改名：`zhexuexi-windows-`
+/// 全拼（`zhexuexi-<版本号>.zip` 是 0.1.27–0.1.28 的过渡名；0.1.28 的
+/// Release 资产事后已改名成 `zhexuexi-windows-0.1.28.zip`，内容没变）。
+/// 找包顺序：精确 `zhexuexi-windows-<版本号>.zip` → 兜底
+/// `zhexuexi-windows-*.zip` → 兜底 `zhexuexi-*.zip`（已改名的 0.1.28
+/// 与旧名包）→ 旧版兼容兜底 `windows-*.zip`。版本号比对与代理回落与
+/// 安卓同一套。
 ///
 /// 注意（发版前置条件）：CI 现在只把 APK 上传为 Actions 产物，
 /// 不建 GitHub Release；`releases/latest` 在有人把 APK 挂到 Release
@@ -197,15 +203,18 @@ class GitHubUpdateSource implements UpdateSource {
     );
   }
 
-  /// Windows 分支（0.1.26；0.1.27 改名）：从 `/releases/latest` 的 JSON
+  /// Windows 分支（0.1.26；0.1.27 改名；0.1.29 再改名
+  /// `zhexuexi-windows-<版本号>.zip`）：从 `/releases/latest` 的 JSON
   /// 解析出版本信息（纯函数，可单测，不碰网络）。不找 APK，只找
-  /// Windows zip 资产：`zhexuexi-<版本号>.zip` 精确匹配优先，兜底
-  /// 匹配 `zhexuexi-*.zip`，再兜底 `windows-*.zip`（旧版兼容，0.1.27
-  /// 的 Release 仍挂一份旧名 zip、仅此一版）；都没有时返回 null
-  /// （查版报“没有找到 Windows 安装包”，不给 Release 页地址当下载
-  /// 链接——那不是 zip，下不了）。同时找 `<zip 名>.sha256` 资产
-  /// （发版时挂的 zip 校验值），找到时填 [UpdateReleaseInfo.sha256Url]
-  /// （文本由查版时再拉）；没找到时为 null（下载后走“无校验值”确认）。
+  /// Windows zip 资产：`zhexuexi-windows-<版本号>.zip` 精确匹配优先，
+  /// 兜底匹配 `zhexuexi-windows-*.zip`，再兜底 `zhexuexi-*.zip`
+  /// （已改名的 0.1.28 与旧名包），最后兜底 `windows-*.zip`
+  /// （旧版兼容，0.1.27 的 Release 仍挂一份旧名 zip、仅此一版）；
+  /// 都没有时返回 null（查版报“没有找到 Windows 安装包”，不给
+  /// Release 页地址当下载链接——那不是 zip，下不了）。同时找
+  /// `<zip 名>.sha256` 资产（发版时挂的 zip 校验值），找到时填
+  /// [UpdateReleaseInfo.sha256Url]（文本由查版时再拉）；没找到时为
+  /// null（下载后走“无校验值”确认）。
   /// 返回的 [UpdateReleaseInfo] 一律 `openExternally: false`：
   /// 0.1.26 起 Windows 走应用内下载（下载 zip → 解压 → 替换重启），
   /// 不再只给下载链接。
@@ -218,12 +227,12 @@ class GitHubUpdateSource implements UpdateSource {
     final assets = json['assets'];
     if (assets is! List) return null;
     String? zipName;
-    // 0.1.27 起 Windows 压缩包改名 zhexuexi-<版本号>.zip（解压出的
-    // 文件夹直接就是 zhexuexi-<版本号>，不用手动改名）；0.1.27 的
-    // Release 同时挂 windows-<版本号>.zip 一份（只为让 0.1.26 能升
-    // 上来，仅此一版），0.1.28 起只发 zhexuexi-*.zip。找包顺序：
-    // 精确 zhexuexi-<版本号>.zip → 兜底 zhexuexi-*.zip → 旧版兼容
-    // 兜底 windows-*.zip。
+    // 0.1.29 起 Windows 压缩包改名 zhexuexi-windows-<版本号>.zip
+    // （windows 全拼；0.1.27–0.1.28 的 zhexuexi-<版本号>.zip 是过渡名，
+    // 0.1.28 的 Release 资产事后已改名，内容没变）。找包顺序：
+    // 精确 zhexuexi-windows-<版本号>.zip → 兜底 zhexuexi-windows-*.zip
+    // → 兜底 zhexuexi-*.zip（已改名的 0.1.28 与旧名包）
+    // → 旧版兼容兜底 windows-*.zip。
     String? findZip(bool Function(String name) matches) {
       for (final asset in assets) {
         if (asset is! Map<String, dynamic>) continue;
@@ -239,7 +248,12 @@ class GitHubUpdateSource implements UpdateSource {
     }
 
     final zipUrl =
-        findZip((name) => name == 'zhexuexi-$version.zip') ??
+        findZip((name) => name == 'zhexuexi-windows-$version.zip') ??
+        findZip(
+          (name) =>
+              name.startsWith('zhexuexi-windows-') &&
+              name.endsWith('.zip'),
+        ) ??
         findZip(
           (name) => name.startsWith('zhexuexi-') && name.endsWith('.zip'),
         ) ??

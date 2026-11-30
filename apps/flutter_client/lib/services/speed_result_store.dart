@@ -3,18 +3,14 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 一条测速结果（落盘用）。
+/// 一条测速结果（落盘用；0.1.29：只有代理延迟一种口径，
+/// [SpeedResult.direct] 已删）。
 class SpeedResult {
-  const SpeedResult({
-    required this.latencyMs,
-    required this.measuredAt,
-    required this.direct,
-  });
+  const SpeedResult({required this.latencyMs, required this.measuredAt});
 
   factory SpeedResult.fromJson(Map<String, dynamic> json) => SpeedResult(
         latencyMs: json['ms'] as int,
         measuredAt: DateTime.fromMillisecondsSinceEpoch(json['at'] as int),
-        direct: json['direct'] as bool? ?? false,
       );
 
   /// 延迟（毫秒）。
@@ -23,13 +19,9 @@ class SpeedResult {
   /// 测到的时间。
   final DateTime measuredAt;
 
-  /// 哪种口径：true＝直连延迟，false＝代理延迟。
-  final bool direct;
-
   Map<String, dynamic> toJson() => {
         'ms': latencyMs,
         'at': measuredAt.millisecondsSinceEpoch,
-        'direct': direct,
       };
 }
 
@@ -74,7 +66,9 @@ class SpeedResultStore {
   Future<SharedPreferences> get _prefsInstance async =>
       _prefsOverride ?? await SharedPreferences.getInstance();
 
-  /// 读全部结果（坏 JSON/坏条目直接跳过，不炸；超过 7 天的顺手清掉）。
+  /// 读全部结果（坏 JSON/坏条目直接跳过，不炸；超过 7 天的顺手清掉；
+  /// 0.1.29：旧直连结果（`direct: true`，直连探测的假数）丢掉，
+  /// 不再参与自动选择与恢复显示，顺手重写落盘）。
   Future<Map<String, SpeedResult>> loadAll({DateTime? now}) async {
     final prefs = await _prefsInstance;
     final raw = prefs.getString(resultsKey);
@@ -91,6 +85,11 @@ class SpeedResultStore {
     for (final entry in decoded.entries) {
       final value = entry.value;
       if (value is! Map<String, dynamic>) {
+        pruned = true;
+        continue;
+      }
+      // 旧直连结果是直连探测的数，不能当代理延迟用，直接丢掉。
+      if (value['direct'] == true) {
         pruned = true;
         continue;
       }

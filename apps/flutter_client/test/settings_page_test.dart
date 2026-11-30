@@ -196,7 +196,7 @@ void main() {
     expect(find.text('订阅自动更新'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.28'), findsOneWidget);
+    expect(find.text('0.1.29'), findsOneWidget);
     // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
     expect(find.text('TUN 模式'), findsNothing);
     expect(find.text('导出诊断包'), findsNothing);
@@ -399,7 +399,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.28'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.29'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -432,7 +432,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.28'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.29'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -470,7 +470,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.28'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.29'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 
@@ -502,16 +502,17 @@ void main() {
     expect(state.speedTestAt, isNull);
   });
 
-  testWidgets('主题切换：列表一行一个，切换后持久化', (tester) async {
+  testWidgets('主题切换：点行弹弹窗，点哪个实时切换到哪个、不自动关，切换后持久化', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pumpSettings(tester);
     expect(find.text('主题'), findsOneWidget);
-    // 0.1.14：主题区默认折叠，点开才列出主题行。
+    // 0.1.29：主题区不再页内展开，默认看不到主题行。
     expect(find.text('曜石黑金 · 夜晚'), findsNothing);
     await tapAsync(tester, find.text('主题'));
+    // 弹窗打开：十二套都在，打勾落在当前主题（默认夜晚）。
     expect(find.text('白天'), findsOneWidget);
     expect(find.text('夜晚'), findsOneWidget);
-    // 十个主题都在列表里（五套皮肤 × 白天/夜晚）。
+    // 十二个主题都在弹窗里（十一套 × 白天/夜晚＋玻璃拟物）。
     expect(find.text('曜石黑金 · 夜晚'), findsOneWidget);
     expect(find.text('青瓷月白 · 白天'), findsOneWidget);
     expect(find.text('落樱粉 · 白天'), findsOneWidget);
@@ -525,26 +526,32 @@ void main() {
     expect(themeRowCheck('夜晚'), findsOneWidget);
     expect(themeRowCheck('曜石黑金 · 夜晚'), findsNothing);
 
+    // 点一行立即切换、弹窗不关（0.1.29 最终定：实时切换、不自动关）。
     await tapAsync(tester, find.text('曜石黑金 · 夜晚'));
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('app_theme_id'), 'obsidian-night');
     expect(themeRowCheck('曜石黑金 · 夜晚'), findsOneWidget);
     expect(themeRowCheck('夜晚'), findsNothing);
+    expect(find.text('曜石黑金 · 夜晚'), findsOneWidget);
     await tapAsync(tester, find.text('白天'));
     expect(prefs.getString('app_theme_id'), 'day');
     expect(themeRowCheck('白天'), findsOneWidget);
+    // 点“关闭”才关弹窗。
+    await tapAsync(tester, find.text('关闭'));
+    expect(find.text('曜石黑金 · 夜晚'), findsNothing);
   });
 
-  testWidgets('主题区：默认折叠，点开列出、再点收起', (tester) async {
+  testWidgets('主题区：默认不弹，点行弹弹窗、点外面关掉', (tester) async {
     await pumpSettings(tester);
     expect(find.text('曜石黑金 · 夜晚'), findsNothing);
     await tapAsync(tester, find.text('主题'));
     expect(find.text('曜石黑金 · 夜晚'), findsOneWidget);
     expect(find.text('星野紫 · 夜晚'), findsOneWidget);
-    await tapAsync(tester, find.text('主题'));
-    // ExpansionTile 收起后子行仍挂在树上（只是压成 0 高、裁掉），
-    // find.text 还找得到；断言用户点不到它，才是真的收起来了。
-    expect(find.text('曜石黑金 · 夜晚').hitTestable(), findsNothing);
+    // 点外面（遮罩）关弹窗，不换主题。
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('曜石黑金 · 夜晚'), findsNothing);
+    expect(find.text('星野紫 · 夜晚'), findsNothing);
   });
 
   testWidgets('检查应用更新：已是最新时报当前版本，不弹更新弹窗', (tester) async {
@@ -601,6 +608,56 @@ void main() {
     // 核心开着先走本机代理、不通回落直连）。
     expect(find.textContaining('先走本机代理'), findsOneWidget);
     expect(find.textContaining('检查走手机直连'), findsNothing);
+  });
+
+  testWidgets('检查应用更新：点后检查中行尾转圈、行不可点；查完弹结果、转圈消失',
+      (tester) async {
+    // 0.1.29：点后要有检查中提示，让人知道点到了、有动作。
+    // 延迟桩把检查挂住，测试在检查中途观察转圈与重复点。
+    final delayed = _DelayedUpdateSource();
+    await pumpSettings(
+      tester,
+      extraOverrides: [
+        appUpdaterProvider.overrideWithValue(
+          AppUpdater(
+            sources: [delayed],
+            currentVersionReader: () async => '0.1.0',
+          ),
+        ),
+      ],
+    );
+    // 还没点：没有转圈。
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    // 点一次：检查挂起，转圈出现，只查了一轮。
+    // 不用 tapAsync：转圈是无限动画，pumpAndSettle 永远等不到
+    // 会超时；只刷一帧就够看到转圈（与 tapAsync 同款 runAsync
+    // 延时，让异步处理跑到挂起的检查上）。
+    await tester.runAsync(() async {
+      await tester.tap(find.text('检查应用更新'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(delayed.calls, 1);
+    // 检查中再点：不开第二轮，也不弹错弹窗（0.1.29 前 checkManual
+    // 的 early return 会返回上次结果，没查过时是空失败，设置页会
+    // 按它弹一个空的“检查失败”；行上置空后这条路走不到）。
+    await tester.tap(find.text('检查应用更新'), warnIfMissed: false);
+    await tester.pump();
+    expect(delayed.calls, 1);
+    expect(find.textContaining('已是最新版本'), findsNothing);
+    expect(find.textContaining('检查失败'), findsNothing);
+    // 放行检查（与本机同版 → 已是最新）：弹结果、转圈消失。
+    delayed.complete(
+      const UpdateReleaseInfo(
+        version: '0.1.0',
+        downloadUrl: 'https://example.com/app.apk',
+        sourceName: 'GitHub',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.textContaining('已是最新版本（v0.1.0）'), findsOneWidget);
   });
 
   testWidgets('检查更新：失败时逐条列原因，并注明代理轮的用法', (tester) async {
@@ -660,5 +717,26 @@ class _StubUpdateSource implements UpdateSource {
   Future<UpdateReleaseInfo> checkLatest() async {
     if (error != null) throw error!;
     return info!;
+  }
+}
+
+/// 应用内更新的延迟桩（0.1.29）：checkLatest 挂在 Completer 上，
+/// 测试手动放行，用来观察“检查应用更新”点后的检查中状态。
+/// calls 记查了几轮，检查中重复点不应让它涨。
+class _DelayedUpdateSource implements UpdateSource {
+  final _completer = Completer<UpdateReleaseInfo>();
+  int calls = 0;
+
+  @override
+  String get name => 'GitHub';
+
+  @override
+  Future<UpdateReleaseInfo> checkLatest() {
+    calls++;
+    return _completer.future;
+  }
+
+  void complete(UpdateReleaseInfo info) {
+    if (!_completer.isCompleted) _completer.complete(info);
   }
 }

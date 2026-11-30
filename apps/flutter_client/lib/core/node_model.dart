@@ -188,8 +188,7 @@ class Node {
 
   /// 测速延迟（毫秒）；null 表示未测速。
   ///
-  /// 开关开着时是 Clash API 测的走代理的延迟，关着时是直连探测到服务器
-  /// 的延迟（见 direct_ping.dart）：两种口径不同，不能直接比。
+  /// 只有代理延迟一种口径（0.1.29：走核心的真实端到端拨测）。
   int? latencyMs;
 
   /// 测速失败（核心里没有该出站、超时、目标不可达等）；
@@ -205,10 +204,6 @@ class Node {
   /// 上次测到延迟的时间（测速成功时写；重启后从落盘结果恢复）。
   /// null 表示没测过（或只有失败记录）。
   DateTime? latencyAt;
-
-  /// 上次测到的延迟是哪种口径：true＝直连延迟，false＝代理延迟。
-  /// 恢复显示时 tooltip 按它写。
-  bool? latencyDirect;
 
   @override
   String toString() =>

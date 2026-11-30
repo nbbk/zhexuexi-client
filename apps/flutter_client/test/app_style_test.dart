@@ -75,7 +75,8 @@ void main() {
       expect(t.deepBlueLight, const Color(0xFF0B3D84));
       expect(t.gold, const Color(0xFFEEC362));
       expect(t.goldHighlight, const Color(0xFFF4D89A));
-      expect(t.background, const Color(0xFFFAF7F0));
+      // 0.1.29：白天背景调柔和、调暗（#FAF7F0 → #F3ECDB），色相不变。
+      expect(t.background, const Color(0xFFF3ECDB));
       expect(t.secondaryText, const Color(0xFF5C6B7A));
       expect(t.powerGradient, [
         const Color(0xFF082E63),
@@ -107,10 +108,10 @@ void main() {
           const Color(0xFF0B3D84),
         ],
       );
-      // 白天渐变回归象牙白。
+      // 白天渐变回归象牙白（0.1.29：两端调柔和、调暗，末端不再是纯白）。
       expect(
         AppThemes.day.tokens.backgroundGradient,
-        [const Color(0xFFFAF7F0), Colors.white],
+        [const Color(0xFFF3ECDB), const Color(0xFFF9F5EC)],
       );
     });
 
@@ -122,15 +123,15 @@ void main() {
       final day = AppThemes.day.themeData;
       expect(
         day.cardTheme.color,
-        const Color(0xFFFAF7F0).withValues(alpha: 0.6),
+        const Color(0xFFF3ECDB).withValues(alpha: 0.6),
       );
-      expect(day.dialogTheme.backgroundColor, const Color(0xFFFAF7F0));
+      expect(day.dialogTheme.backgroundColor, const Color(0xFFF3ECDB));
     });
 
     test('主题定义能编出 ThemeData：底色、扩展 token 都在', () {
       final data = AppThemes.day.themeData;
       expect(data.brightness, Brightness.light);
-      expect(data.scaffoldBackgroundColor, const Color(0xFFFAF7F0));
+      expect(data.scaffoldBackgroundColor, const Color(0xFFF3ECDB));
       expect(data.extension<AppThemeTokens>(), isNotNull);
       expect(AppThemes.night.themeData.brightness, Brightness.dark);
       // 顶栏刷成墨蓝（不要 M3 默认浅灰蓝 surface），标题与图标走白色。
@@ -155,7 +156,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF0B0B10));
       expect(t.deepBlueLight, const Color(0xFF1C1C26));
       expect(t.gold, const Color(0xFFD4AF37));
-      expect(t.background, const Color(0xFFF5F3EE));
+      expect(t.background, const Color(0xFFEFECE4));
       expect(t.powerGradient, [
         const Color(0xFF0B0B10),
         const Color(0xFF2A2A35),
@@ -167,7 +168,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF1F5C4D));
       expect(t.deepBlueLight, const Color(0xFF3E8A76));
       expect(t.gold, const Color(0xFFC9A86A));
-      expect(t.background, const Color(0xFFF7F6F1));
+      expect(t.background, const Color(0xFFE7E4D5));
       expect(t.secondaryText, const Color(0xFF4E6A61));
       expect(AppThemes.celadonNight.tokens.background, const Color(0xFF07231C));
       expect(AppThemes.celadonNight.tokens.segmentedSelectedForeground,
@@ -177,7 +178,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF9E3D5E));
       expect(t.deepBlueLight, const Color(0xFFC96A8C));
       expect(t.gold, const Color(0xFFF0B8C8));
-      expect(t.background, const Color(0xFFFFF8F9));
+      expect(t.background, const Color(0xFFFFE4E8));
       expect(t.secondaryText, const Color(0xFF7E5F6B));
       expect(AppThemes.sakuraNight.tokens.background, const Color(0xFF240F1B));
       expect(AppThemes.sakuraNight.tokens.segmentedSelectedForeground,
@@ -187,7 +188,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF4C2A85));
       expect(t.deepBlueLight, const Color(0xFF7B5EA7));
       expect(t.gold, const Color(0xFFEEC362));
-      expect(t.background, const Color(0xFFF7F5FB));
+      expect(t.background, const Color(0xFFEEEAF7));
       expect(AppThemes.violetNight.tokens.background, const Color(0xFF160B31));
       expect(AppThemes.violetNight.brightness, Brightness.dark);
       // 墨蓝两档原样不动。
@@ -198,7 +199,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF256A9E));
       expect(t.deepBlueLight, const Color(0xFF3A90D1));
       expect(t.gold, const Color(0xFF8EC8EA));
-      expect(t.background, const Color(0xFFF2F8FD));
+      expect(t.background, const Color(0xFFD5E9F9));
       expect(t.secondaryText, const Color(0xFF1B4E75));
       expect(AppThemes.seasaltNight.tokens.background, const Color(0xFF0B2233));
       expect(AppThemes.seasaltNight.tokens.gold, const Color(0xFF8FC3E8));
@@ -209,7 +210,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF1E7A4E));
       expect(t.deepBlueLight, const Color(0xFF259760));
       expect(t.gold, const Color(0xFF8FD8B4));
-      expect(t.background, const Color(0xFFF2FAF5));
+      expect(t.background, const Color(0xFFE1F4E8));
       expect(t.secondaryText, const Color(0xFF145134));
       expect(AppThemes.limeNight.tokens.background, const Color(0xFF0B241A));
       expect(AppThemes.limeNight.tokens.gold, const Color(0xFF7ED3B4));
@@ -220,7 +221,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFFB44A30));
       expect(t.deepBlueLight, const Color(0xFFD37159));
       expect(t.gold, const Color(0xFFF6B89A));
-      expect(t.background, const Color(0xFFFDF6F2));
+      expect(t.background, const Color(0xFFFBEDE5));
       expect(t.secondaryText, const Color(0xFF8C3925));
       expect(AppThemes.peachNight.tokens.background, const Color(0xFF2A140E));
       expect(AppThemes.peachNight.tokens.segmentedSelectedForeground,
@@ -230,7 +231,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF4A5A6A));
       expect(t.deepBlueLight, const Color(0xFF677E94));
       expect(t.gold, const Color(0xFFC8D6E8));
-      expect(t.background, const Color(0xFFF5F7FA));
+      expect(t.background, const Color(0xFFD3DCE9));
       expect(t.secondaryText, const Color(0xFF35404C));
       expect(AppThemes.moonlightNight.tokens.background, const Color(0xFF0D1420));
       expect(AppThemes.moonlightNight.tokens.segmentedSelectedForeground,
@@ -240,7 +241,7 @@ void main() {
       expect(t.deepBlue, const Color(0xFF146B7A));
       expect(t.deepBlueLight, const Color(0xFF1EA1B7));
       expect(t.gold, const Color(0xFF7ED8E0));
-      expect(t.background, const Color(0xFFF0FAFB));
+      expect(t.background, const Color(0xFFC8EDF0));
       expect(t.secondaryText, const Color(0xFF0D454E));
       expect(AppThemes.cometNight.tokens.background, const Color(0xFF07191D));
       expect(AppThemes.cometNight.tokens.segmentedSelectedForeground,
@@ -482,14 +483,14 @@ void main() {
   group('玻璃拟物主题（0.1.18 新增，0.1.19 改 token：偏蓝＋通透）', () {
     test('token 是共享 token 文件里的值', () {
       final t = AppThemes.glassDay.tokens;
-      expect(t.background, const Color(0xFFDCE8F3));
+      expect(t.background, const Color(0xFFDAE7F2));
       expect(t.gold, const Color(0xFF2B7FFF));
       expect(t.deepBlue, const Color(0xFF33475B));
       expect(t.deepBlueLight, const Color(0xFF0F2A4A));
       expect(t.secondaryText, const Color(0xFF55677A));
       expect(t.backgroundGradient, [
-        const Color(0xFFDCE8F3),
-        const Color(0xFFEAF1F8),
+        const Color(0xFFDAE7F2),
+        const Color(0xFFEBF2F8),
       ]);
       expect(t.surfaceGlass, const Color(0x99E6EEF8));
       // 0.1.20：弹窗表面必须不透明（实色近白横带），卡片仍半透明。
@@ -508,7 +509,7 @@ void main() {
       final day = AppThemes.day.themeData;
       expect(
         day.dialogTheme.backgroundColor,
-        const Color(0xFFFAF7F0),
+        const Color(0xFFF3ECDB),
       );
     });
 
@@ -561,7 +562,7 @@ void main() {
       expect(radii(dayContainers), isNot(contains(22)));
       expect(
         fills(dayContainers),
-        contains(const Color(0xFFFAF7F0).withValues(alpha: 0.65)),
+        contains(const Color(0xFFF3ECDB).withValues(alpha: 0.65)),
       );
       expect(borderWidths(dayContainers), contains(1));
       expect(borderWidths(dayContainers), isNot(contains(2)));

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1.28+29
+version: 0.1.29+30
 
 environment:
   sdk: ^3.14.0
@@ -72,6 +72,15 @@ dependencies:
   # ^1.11.0，pubspec.lock 里已是 1.11.1，不用升。
   window_manager: ^0.7.1
   tray_manager: ^0.9.1
+  # Windows 单实例（0.1.29）：点 × 藏托盘后，再点启动不再多开；
+  # 第二份进程在初始化核心/窗口之前就退出，并唤醒已有实例的窗口。
+  # 1.2.0 要 win32 ^6，与 flutter_sing_box 的 win32 ^6 一致，
+  # 不冲突（2026-11-30 pub get 已验证）；实现见
+  # services/windows_single_instance.dart。
+  # 0.1.29 测速测量核心（services/speed_test_core.dart）拼路径用：
+  # 锁文件里已是 1.9.1（传递依赖），这里只把它扶正为直接依赖。
+  path: ^1.9.1
+  windows_single_instance: ^1.2.0
 
 # 本地补丁版 flutter_sing_box（见 packages/flutter_sing_box/PATCH_NOTES.md）：
 # 上游 3.1.0 的 Android 插件在 init/startVpn 时硬要求 Activity，

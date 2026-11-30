@@ -10,6 +10,7 @@
 #include <flutter_secure_storage_windows/flutter_secure_storage_windows_plugin.h>
 #include <mmkv_win32/mmkv_win32_plugin.h>
 #include <flutter_sing_box/flutter_sing_box_plugin_c_api.h>
+#include <windows_single_instance/windows_single_instance_plugin.h>
 
 void RegisterPlugins(flutter::PluginRegistry* registry) {
   ConnectivityPlusWindowsPluginRegisterWithRegistrar(
@@ -20,4 +21,6 @@ void RegisterPlugins(flutter::PluginRegistry* registry) {
       registry->GetRegistrarForPlugin("MmkvWin32Plugin"));
   FlutterSingBoxPluginCApiRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("FlutterSingBoxPluginCApi"));
+  WindowsSingleInstancePluginRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("WindowsSingleInstancePlugin"));
 }
