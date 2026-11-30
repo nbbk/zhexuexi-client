@@ -224,3 +224,12 @@
 - 升版：`pubspec.yaml` `0.1.26+27` → `0.1.27+28`（arm64 versionCode 2028；armeabi 1028、x86_64 4028 按惯例同步进一位）、`lib/brand/remote_config.dart` `appVersion` → `0.1.27`、`test/settings_page_test.dart` 4 处版本号同步改。
 - 测试：`flutter test` **746/746 全过**（0.1.26 的 734＋本版新增 12 项：AppShell 背景统一 1、zip 改名 2、托盘状态机＋接线 8、登录页晚到不重填 1；日志 `~/workspace/031-invest/flutter-test-046.log`），`flutter analyze lib test` 零问题。关键覆盖：AppShell 四个 tab 共用一层背景（窄屏四个 tab＋宽屏，渐变完全相同且等于夜晚 token；页内不再有 GlassBackground）；zip 改名（精确 zhexuexi 名优先、兜底 zhexuexi-*、旧名 windows-* 仍兜底、新旧名同时在时优先新名）；托盘（状态机＋接线 8 项，fake 窗口/托盘操作）；登录页（点入口后框为空、占位提示可见、远程配置晚到不重填）。
 - 未核实：真机（Windows 竖屏默认尺寸 480×920 在 100% 下首页是否完整显示、自由拉伸是否还在；安卓四页背景是否一致；0.1.26 的 Windows 应用内更新能否升到 0.1.27（双份 zip 过渡）；图标白角在桌面快捷方式/任务栏上是否没了；托盘藏起/左键恢复/右键菜单/完全退出；登录页点“使用其他面板”后框是否为空）。
+
+### v0.1.28 设置页局域网代理加帮助弹窗（2026-11-30）
+
+- 设置页局域网代理那节标题旁加一个感叹号帮助按钮（圆圈感叹号，用应用里已有的帮助样式），点开弹窗显示使用教程，帮助不会用的人快速上手。只动设置页这一节，不动首页统计格、不动局域网代理本身的逻辑、不动其他功能。
+- 弹窗内容（可滚动，带“知道了”关闭按钮，走应用现有 AlertDialog 样式）：先显示当前值——局域网地址用实时值（与首页统计格同一来源 `lanIpProvider`，每次打开都取当前值，绝不写死；IP 为 null 时显示“还没拿到局域网地址，请确认已连 Wi-Fi”，步骤里用“本机局域网地址”占位）、用户名用当前值；密码不直接印在弹窗里，写“密码见下方局域网代理设置里的密码栏，可以改”。然后四台设备的设置步骤（iPhone：设置→无线局域网→当前 Wi-Fi ⓘ→配置代理→手动→服务器＋端口→打开“鉴定”填账号密码；安卓：设置→WLAN→长按当前网络→修改网络→高级选项→代理→手动→主机名＋端口，注明有的系统没有鉴权输入框；Windows：设置→网络和 Internet→代理→手动设置代理→地址＋端口；macOS：系统设置→Wi-Fi→详情→代理→手动配置代理→网页代理与安全网页代理都填地址:端口，勾选要求密码）。最后两条注意：地址是本机当前局域网地址，换 Wi-Fi 或重连后变了要按首页显示的新地址改；刚开局域网代理要重启一次核心才生效（主开关关一下再开），主开关必须开着（已连接）才有流量。
+- 实现：`lib/widgets/app_icon.dart` 新增 `AppIcons.help = LucideIcons.circle_exclamation_point`（Lucide 1.79.0 里没有 `circle_alert`/`circle_help`，圆圈感叹号叫 `circle_exclamation_point`）；`lib/features/settings/settings_page.dart` 局域网代理 `SwitchListTile` 标题改成 Row（文字＋IconButton，tooltip `局域网代理使用教程`，20px、32×32 紧凑约束），新增 `_showLanHelpDialog()`；`test/settings_page_test.dart` 新增 widget 测试“局域网代理帮助：点感叹号弹窗显示教程，含当前地址与四台设备”（`pumpSettings` 加 `lanIpProvider` override `'192.168.1.5'`，断言弹窗标题、当前地址 `192.168.1.5:2080`、用户名、四个设备小节、步骤含当前地址，点“知道了”关闭）。
+- 升版：`pubspec.yaml` `0.1.27+28` → `0.1.28+29`（arm64 versionCode 2029；armeabi 1029、x86_64 4029 按惯例同步进一位）、`lib/brand/remote_config.dart` `appVersion` → `0.1.28`、`test/settings_page_test.dart` 4 处版本号同步改。
+- 测试：`flutter test` **747/747 全过**（0.1.27 的 746＋本版新增 1 项：局域网代理帮助弹窗），`flutter analyze lib test` 零问题。关键覆盖：点感叹号→弹窗出现（含实时地址与用户名、四台设备小节、步骤含当前地址）、点“知道了”关闭。
+- 未核实：真机（弹窗里的实时地址是否与首页统计格一致、四台设备的步骤是否照着能走通）。

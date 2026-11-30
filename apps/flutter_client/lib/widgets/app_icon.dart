@@ -121,4 +121,8 @@ class AppIcons {
 
   /// 隐藏密码（Icons.visibility_off）。
   static const IconData eyeOff = LucideIcons.eye_closed;
+
+  /// 帮助 / 说明（Icons.help_outline）：圆圈感叹号（0.1.28 局域网
+  /// 代理教程按钮用；Lucide 1.79 里叫 circle_exclamation_point）。
+  static const IconData help = LucideIcons.circle_exclamation_point;
 }

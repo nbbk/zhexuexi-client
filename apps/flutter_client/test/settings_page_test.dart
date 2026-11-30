@@ -20,6 +20,7 @@ import 'package:zhexuexi_client/features/settings/settings_page.dart';
 import 'package:zhexuexi_client/services/app_update/app_update_provider.dart';
 import 'package:zhexuexi_client/services/app_update/app_updater.dart';
 import 'package:zhexuexi_client/services/app_update/update_source.dart';
+import 'package:zhexuexi_client/services/lan_address.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/services/remote_config_notifier.dart';
 import 'package:zhexuexi_client/services/remote_config_service.dart';
@@ -195,7 +196,7 @@ void main() {
     expect(find.text('订阅自动更新'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.27'), findsOneWidget);
+    expect(find.text('0.1.28'), findsOneWidget);
     // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
     expect(find.text('TUN 模式'), findsNothing);
     expect(find.text('导出诊断包'), findsNothing);
@@ -327,6 +328,33 @@ void main() {
     expect(mixed.containsKey('users'), isFalse);
   });
 
+  testWidgets('局域网代理帮助：点感叹号弹窗显示教程，含当前地址与四台设备', (
+    tester,
+  ) async {
+    await pumpSettings(tester, extraOverrides: [
+      lanIpProvider.overrideWith((ref) async => '192.168.1.5'),
+    ]);
+    await expandAdvanced(tester);
+    await tester.tap(find.byTooltip('局域网代理使用教程'));
+    await tester.pumpAndSettle();
+    expect(find.text('局域网代理怎么用'), findsOneWidget);
+    // 当前值：地址是 override 的实时值，用户名是默认值。
+    expect(find.text('当前地址：192.168.1.5:2080'), findsOneWidget);
+    expect(find.text('用户名：zhexuexi'), findsOneWidget);
+    expect(find.text('密码：见下方局域网代理设置里的密码栏，可以改。'), findsOneWidget);
+    // 四台设备小节都在，步骤里带当前地址。
+    expect(find.text('iPhone'), findsOneWidget);
+    expect(find.text('安卓'), findsOneWidget);
+    expect(find.text('Windows'), findsOneWidget);
+    expect(find.text('macOS'), findsOneWidget);
+    expect(find.textContaining('服务器填 192.168.1.5'), findsOneWidget);
+    expect(find.textContaining('主机名填 192.168.1.5'), findsOneWidget);
+    // 点“知道了”关掉弹窗。
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    expect(find.text('局域网代理怎么用'), findsNothing);
+  });
+
   testWidgets('导出诊断包：弹窗显示报告，不含节点地址', (tester) async {
     final node = _node('日本-直连');
     await pumpSettings(tester, nodes: [node], selected: '日本-直连');
@@ -371,7 +399,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.27'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.28'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -404,7 +432,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.27'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.28'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -442,7 +470,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.27'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.28'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 

@@ -271,6 +271,89 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  /// 局域网代理使用教程（0.1.28）：标题旁感叹号按钮点开的帮助弹窗。
+  /// 地址与用户名每次打开都取当前值（与首页统计格同一来源
+  /// lanIpProvider，绝不写死）；密码不印在弹窗里，指到下方的密码栏。
+  Future<void> _showLanHelpDialog() async {
+    final lan = ref.read(lanProxyProvider);
+    final lanIp = ref.read(lanIpProvider).valueOrNull;
+    // 地址没拿到时步骤里用“本机局域网地址”占位，仍能照着走。
+    final host = lanIp ?? '本机局域网地址';
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('局域网代理怎么用'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                lanIp == null
+                    ? '当前地址：还没拿到局域网地址，请确认已连 Wi-Fi'
+                    : '当前地址：$lanIp:${lan.port}',
+              ),
+              Text('用户名：${lan.username}'),
+              const Text('密码：见下方局域网代理设置里的密码栏，可以改。'),
+              const SizedBox(height: 12),
+              const Text(
+                'iPhone',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Text(
+                '设置 → 无线局域网 → 点当前 Wi-Fi 后的 ⓘ → 配置代理 → 手动 → '
+                '服务器填 $host，端口填 ${lan.port} → 打开“鉴定”，填用户名和密码。',
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '安卓',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Text(
+                '设置 → WLAN → 长按当前网络 → 修改网络 → 高级选项 → 代理 → 手动 → '
+                '主机名填 $host，端口填 ${lan.port}；有的系统没有鉴权输入框。',
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Windows',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Text(
+                '设置 → 网络和 Internet → 代理 → 手动设置代理 → 开 → '
+                '地址填 $host，端口填 ${lan.port}。',
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'macOS',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              Text(
+                '系统设置 → Wi-Fi → 详情 → 代理 → 手动配置代理 → '
+                '网页代理(HTTP)与安全网页代理(HTTPS)都填“$host:${lan.port}”，'
+                '勾选“代理服务器要求密码”，填用户名和密码。',
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                '注意：地址是本机当前局域网地址，换 Wi-Fi 或重连后变了，'
+                '要按首页显示的新地址改。',
+              ),
+              const Text(
+                '主开关必须开着（已连接）才有流量；刚开局域网代理要重启一次核心'
+                '才生效（主开关关一下再开）。',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showLanPortDialog() async {
     final lan = ref.read(lanProxyProvider);
     await _showLanEditDialog(
@@ -766,7 +849,26 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           // 与首页统计格里的格子是同一份状态（lanProxyProvider），
           // 两处互相实时同步。
           SwitchListTile(
-            title: const Text('局域网代理'),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('局域网代理'),
+                IconButton(
+                  icon: const AppIcon(
+                    icon: AppIcons.help,
+                    size: AppIconSize.sm,
+                  ),
+                  tooltip: '局域网代理使用教程',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _showLanHelpDialog,
+                ),
+              ],
+            ),
             subtitle: Text(
               !lan.enabled
                   ? '同一 Wi-Fi 下的其他设备可用手机做代理'
