@@ -571,7 +571,7 @@ void main() {
   });
 
   group('呼吸电源开关', () {
-    testWidgets('关态：点一下回调、不写死电源图标、显示信号弧线条画', (tester) async {
+    testWidgets('关态：点一下回调、不写死电源图标、显示 Logo 图', (tester) async {
       var taps = 0;
       await tester.pumpWidget(
         MaterialApp(
@@ -589,15 +589,30 @@ void main() {
       // 没有传统电源图标。
       expect(find.byIcon(Icons.power), findsNothing);
       expect(find.byIcon(Icons.power_settings_new), findsNothing);
-      // 占位是信号弧＋哲人侧脸线条画（PowerButtonIcon 里的 CustomPaint，
-      // 不是 Icon；Scaffold/Material 自己也有 CustomPaint，
-      // 所以在 PowerButtonIcon 子树里找）。
+      // 中心是真实 Logo 图（0.1.30 起，不再是手绘信号弧 CustomPaint）。
       // 按钮内部亮/暗两层图标叠加，所以 PowerButtonIcon 有 2 个。
       final iconFinder = find.byType(PowerButtonIcon);
       expect(iconFinder, findsNWidgets(2));
       expect(
-        find.descendant(of: iconFinder, matching: find.byType(CustomPaint)),
+        find.descendant(
+          of: iconFinder,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Image &&
+                w.image is AssetImage &&
+                (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+          ),
+        ),
         findsNWidgets(2),
+      );
+      expect(
+        find.descendant(
+          of: iconFinder,
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is SignalPhilosopherPainter,
+          ),
+        ),
+        findsNothing,
       );
       await tester.tap(find.byType(BreathingPowerButton));
       await tester.pumpAndSettle();
@@ -651,7 +666,7 @@ void main() {
       expect(decoration.border, isNotNull);
     });
 
-    testWidgets('PowerButtonIcon：传图标就用图标，不传画信号弧', (tester) async {
+    testWidgets('PowerButtonIcon：传图标就用图标，不传用 Logo 图', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -669,14 +684,31 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.bolt_outlined), findsOneWidget);
-      // 不传图标的那一个画信号弧（CustomPaint 在它子树里）。
-      final placeholder = find.byWidgetPredicate(
+      // 不传图标的那一个显示真实 Logo 图（不是手绘 CustomPaint）。
+      final logoIcon = find.byWidgetPredicate(
         (w) => w is PowerButtonIcon && w.icon == null,
       );
-      expect(placeholder, findsOneWidget);
+      expect(logoIcon, findsOneWidget);
       expect(
-        find.descendant(of: placeholder, matching: find.byType(CustomPaint)),
+        find.descendant(
+          of: logoIcon,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Image &&
+                w.image is AssetImage &&
+                (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+          ),
+        ),
         findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: logoIcon,
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is SignalPhilosopherPainter,
+          ),
+        ),
+        findsNothing,
       );
     });
   });

@@ -285,6 +285,15 @@ class _CachedSubscriptionResult {
 
 /// 节点列表的状态管理（切片 1：拉取＋解析＋列表；切片 4：测速与自动选择）。
 class NodesNotifier extends Notifier<NodesState> {
+  NodesNotifier({this.fetchGate = const Duration(seconds: 60)});
+
+  /// 单条订阅拉取的总闸：拉取＋404 时的远程配置重试全程最长等这么久，
+  /// 超时按“网络不通，稍后重试”记错，刷新一定能结束（0.1.30：
+  /// 我的页“刷新中…”曾无限卡住——订阅 Dio 没设 connectTimeout，
+  /// 建连被黑洞时 fetchNodes 永不返回）。
+  /// 默认 60 秒；测试可注入短超时，不用真等 60 秒。
+  final Duration fetchGate;
+
   /// 一轮测速的并发数：2 路并行打 Clash API（2026-11-26 0.1.2
   /// 根因 B：4 路并发下冷拨号互相抢带宽，一次丢包就越线）。
   static const int _speedTestConcurrency = 2;
@@ -423,7 +432,25 @@ class NodesNotifier extends Notifier<NodesState> {
 
   /// 拉一条订阅进缓存（失败也记进缓存，不抛到调用方）。
   /// 拉到的节点打上订阅来源（[Node.subscriptionId]/[subscriptionName]）。
+  ///
+  /// 总闸：整条链（拉取＋404 时的远程配置重试）最长等 [fetchGate]，
+  /// 超时按“网络不通，稍后重试”记错——刷新按钮的 finally 一定能跑到。
   Future<void> _fetchIntoCache(SubscriptionEntry entry) async {
+    try {
+      await _fetchIntoCacheInner(entry).timeout(fetchGate);
+    } on TimeoutException {
+      _cachedResults[entry.id] = _CachedSubscriptionResult(
+        nodes: const [],
+        failedCount: 0,
+        userinfo: null,
+        format: null,
+        errorMessage: '网络不通，稍后重试',
+        lastUpdated: null,
+      );
+    }
+  }
+
+  Future<void> _fetchIntoCacheInner(SubscriptionEntry entry) async {
     final service = ref.read(subscriptionServiceProvider);
     try {
       final result = await service.fetchNodes(subscriptionUrl: entry.url);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,12 +20,20 @@ import 'subscription_parser.dart';
 /// - 拉取失败回退链：singbox → base64 → clash；但 404/410/429/400 是
 ///   令牌或地址问题，不回退，直接报给用户。
 class SubscriptionService {
-  SubscriptionService({Dio? dio, FlutterSecureStorage? storage})
-      : _dio = dio ?? Dio(),
-        _storage = storage ?? const FlutterSecureStorage();
+  SubscriptionService({
+    Dio? dio,
+    FlutterSecureStorage? storage,
+    this.fetchNodesTimeout = const Duration(seconds: 60),
+  }) : _dio = dio ?? Dio(),
+       _storage = storage ?? const FlutterSecureStorage();
 
   final Dio _dio;
   final FlutterSecureStorage _storage;
+
+  /// 单条订阅拉取的总闸：三格式回退全程（含解析）最长等这么久，
+  /// 超时按网络问题报（“网络不通，稍后重试”），绝不能无限等。
+  /// 默认 60 秒；测试可注入短超时，不用真等 60 秒。
+  final Duration fetchNodesTimeout;
 
   static const String _tokenKey = 'subscription_token';
 
@@ -143,6 +153,11 @@ class SubscriptionService {
         responseType: ResponseType.plain,
         headers: {'User-Agent': userAgent},
         // 订阅拉取超时 15 秒，失败由调用方提示“网络不通，稍后重试”。
+        // 0.1.30 补 connectTimeout：以前只设了 send/receive，
+        // TCP 建连被黑洞时不限时、一直等不到返回（Dio 5 不设
+        // connectTimeout 就是不限时）；remote_config 等处 0.1.3
+        // 早就补过，只剩订阅拉取缺这一项。
+        connectTimeout: const Duration(seconds: 15),
         sendTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
       ),
@@ -161,7 +176,23 @@ class SubscriptionService {
   /// 顺序：singbox → base64 → clash。某一格式返回 200 但正文解析失败时
   /// 试下一格式；404/410/429/400 直接抛，不回退。
   /// 返回节点、解析失败数、userinfo 头与最终生效的格式。
+  ///
+  /// 总闸：整条回退链最长等 [fetchNodesTimeout]（默认 60 秒），超时按
+  /// 网络问题报，不让调用方（刷新按钮）无限等下去。
   Future<NodeListResult> fetchNodes({required String subscriptionUrl}) async {
+    try {
+      return await _fetchNodesWithFallback(
+        subscriptionUrl,
+      ).timeout(fetchNodesTimeout);
+    } on TimeoutException {
+      throw const SubscriptionException(
+        kind: SubscriptionErrorKind.network,
+        message: '网络不通，稍后重试',
+      );
+    }
+  }
+
+  Future<NodeListResult> _fetchNodesWithFallback(String subscriptionUrl) async {
     SubscriptionException? lastError;
     for (final format in const [
       SubscriptionFormat.singbox,
@@ -207,6 +238,8 @@ class SubscriptionService {
         options: Options(
           responseType: ResponseType.plain,
           headers: {'User-Agent': userAgent},
+          // 0.1.30：补 connectTimeout（与 fetch() 同理，见上）。
+          connectTimeout: const Duration(seconds: 15),
           sendTimeout: const Duration(seconds: 15),
           receiveTimeout: const Duration(seconds: 15),
         ),

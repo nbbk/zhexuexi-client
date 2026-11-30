@@ -343,7 +343,7 @@ void main() {
       expect(a.shouldRepaint(off), isTrue);
     });
 
-    testWidgets('PowerButtonIcon：关态也画哲人图标、颜色淡（不画电源符号）', (tester) async {
+    testWidgets('PowerButtonIcon：关态显示 Logo 图、去色变暗（不画电源符号）', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -355,22 +355,35 @@ void main() {
           ),
         ),
       );
+      // 0.1.30 起关态也是真实 Logo 图（去色＋变暗），不再是手绘。
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Image &&
+              w.image is AssetImage &&
+              (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+        ),
+        findsOneWidget,
+      );
       expect(
         find.byWidgetPredicate(
           (w) => w is CustomPaint && w.painter is SignalPhilosopherPainter,
         ),
+        findsNothing,
+      );
+      // 关态：去色（ColorFiltered 灰度）＋变暗（Opacity 0.45）。
+      final icon = find.byType(PowerButtonIcon);
+      expect(
+        find.descendant(of: icon, matching: find.byType(ColorFiltered)),
         findsOneWidget,
       );
-      // 减弱动态时静态全亮（animated: false 时三道弧全亮）。
-      final painter = tester.widget<CustomPaint>(
-        find.byWidgetPredicate(
-          (w) => w is CustomPaint && w.painter is SignalPhilosopherPainter,
-        ),
-      ).painter as SignalPhilosopherPainter;
-      expect(painter.isOn, isFalse);
+      final opacity = tester.widget<Opacity>(
+        find.descendant(of: icon, matching: find.byType(Opacity)),
+      );
+      expect(opacity.opacity, 0.45);
     });
 
-    testWidgets('PowerButtonIcon：开态画哲人图标（CustomPaint）', (tester) async {
+    testWidgets('PowerButtonIcon：开态显示 Logo 图（全彩）', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -382,12 +395,31 @@ void main() {
           ),
         ),
       );
-      // 按 painter 类型找：Scaffold 里另有一个 CustomPaint，不能只数个数。
+      // 0.1.30 起开态是真实 Logo 图（全彩），不再是手绘 CustomPaint。
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Image &&
+              w.image is AssetImage &&
+              (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+        ),
+        findsOneWidget,
+      );
       expect(
         find.byWidgetPredicate(
           (w) => w is CustomPaint && w.painter is SignalPhilosopherPainter,
         ),
-        findsOneWidget,
+        findsNothing,
+      );
+      // 开态不去色、不变暗。
+      final icon = find.byType(PowerButtonIcon);
+      expect(
+        find.descendant(of: icon, matching: find.byType(ColorFiltered)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: icon, matching: find.byType(Opacity)),
+        findsNothing,
       );
     });
   });

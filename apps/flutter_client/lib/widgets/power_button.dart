@@ -8,11 +8,11 @@ import '../core/app_tokens.dart';
 
 /// 大开关的中心图标（可替换组件，图标由参数传入）。
 ///
-/// 不要传统电源符号（⏻）：默认放 Logo v1 的信号弧＋哲人侧脸线条版
-///（[SignalPhilosopherPainter]）；定稿图标以后由 [icon] 传入替换
-/// 即可，按钮实现不用改。
-/// 开/关只换颜色与弧光：开是淡金高光＋信号弧由内向外逐圈亮起，
-/// 关只剩淡轮廓。
+/// 不要传统电源符号（⏻）：默认放真实 Logo（[PowerButtonLogo]，
+/// assets/logo/logo.png，哲人脸＋月桂＋三道信号弧都在图里），
+/// 不再用手绘近似版；定稿图标以后由 [icon] 传入替换即可，
+/// 按钮实现不用改。
+/// 开/关只换 Logo 的呈现：开是全彩高亮，关是去色变暗只剩淡轮廓。
 class PowerButtonIcon extends StatelessWidget {
   const PowerButtonIcon({
     super.key,
@@ -23,18 +23,19 @@ class PowerButtonIcon extends StatelessWidget {
     this.animation,
   });
 
-  /// 定稿图标（以后传）；null 时显示信号弧＋哲人侧脸线条版。
+  /// 定稿图标（以后传）；null 时显示真实 Logo。
   final IconData? icon;
 
+  /// 传 [icon] 时的图标颜色；Logo 本身是全彩图，不用这个颜色。
   final Color color;
 
   final double size;
 
-  /// 是否已连接：开时弧光逐圈亮起，关时只剩淡轮廓。
+  /// 是否已连接：开时 Logo 全彩、关时去色变暗只剩淡轮廓。
   final bool isOn;
 
-  /// 呼吸动画（按钮的呼吸控制器）：传了就按它的进度逐圈点亮信号弧，
-  /// 不传时弧光全亮（静态，如减弱动态时）。
+  /// 呼吸动画（按钮的呼吸控制器）：Logo 是静态图，传了只做整体
+  /// 透明度轻微起伏，不拆弧逐圈点亮；不传时静态全亮。
   final Animation<double>? animation;
 
   @override
@@ -42,27 +43,61 @@ class PowerButtonIcon extends StatelessWidget {
     if (icon != null) {
       return Icon(icon, size: size, color: color);
     }
-    final painter = SignalPhilosopherPainter(
-      color,
-      isOn: isOn,
-      progress: animation?.value ?? 0,
-      animated: animation != null,
+    return _PowerButtonLogo(size: size, isOn: isOn, animation: animation);
+  }
+}
+
+/// 开关中心图标：真实 Logo（0.1.30 起，不再用手绘近似版）。
+///
+/// - 开：全彩高亮；
+/// - 关：去色＋变暗，只剩淡轮廓（与旧版关态“淡轮廓”同一语义）；
+/// - 开且有呼吸控制器时，整体透明度随呼吸轻微起伏（0.92–1.0），
+///   不把 Logo 的弧拆开逐圈点亮——静态图拆不开。
+/// Logo 自带深蓝底，裁成圆形放进圆形按钮里。
+class _PowerButtonLogo extends StatelessWidget {
+  const _PowerButtonLogo({
+    required this.size,
+    required this.isOn,
+    this.animation,
+  });
+
+  static const String asset = 'assets/logo/logo.png';
+
+  /// 去色矩阵（Rec.709 亮度）：关态把 Logo 的金/蓝都压成灰。
+  static const _grayscale = ColorFilter.matrix(<double>[
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0, 0, 0, 1, 0,
+  ]);
+
+  final double size;
+
+  final bool isOn;
+
+  final Animation<double>? animation;
+
+  @override
+  Widget build(BuildContext context) {
+    final logo = ClipOval(
+      child: Image.asset(asset, width: size, height: size, fit: BoxFit.cover),
     );
-    final anim = animation;
-    if (anim == null) {
-      return CustomPaint(size: Size(size, size), painter: painter);
+    if (!isOn) {
+      return Opacity(
+        opacity: 0.45,
+        child: ColorFiltered(colorFilter: _grayscale, child: logo),
+      );
     }
+    final anim = animation;
+    if (anim == null) return logo;
     return AnimatedBuilder(
       animation: anim,
-      builder: (context, child) => CustomPaint(
-        size: Size(size, size),
-        painter: SignalPhilosopherPainter(
-          color,
-          isOn: isOn,
-          progress: anim.value,
-          animated: true,
-        ),
+      builder: (context, child) => Opacity(
+        opacity:
+            0.92 + 0.08 * (0.5 - 0.5 * math.cos(anim.value * 2 * math.pi)),
+        child: child,
       ),
+      child: logo,
     );
   }
 }
@@ -77,6 +112,9 @@ class PowerButtonIcon extends StatelessWidget {
 /// - 脸右侧三道信号弧向外扩散；
 /// - 开时信号弧由内向外逐圈亮起（[progress] 是 0–1 的呼吸周期，
 ///   每道弧错开 1/3 周期）；关时只剩淡轮廓。
+///
+/// 0.1.30 起不再是开关默认图标（开关改用真实 Logo 图，
+/// 见 [_PowerButtonLogo]），类本身保留：golden 回归测试仍直接画它。
 class SignalPhilosopherPainter extends CustomPainter {
   SignalPhilosopherPainter(
     this.color, {
@@ -251,9 +289,9 @@ class SignalPhilosopherPainter extends CustomPainter {
 /// 渐变呼吸电源开关（全端共用）：圆形、开/关两种状态一眼分清。
 ///
 /// - 开：深蓝渐变＋呼吸动效（光晕一圈一圈扩散、按钮轻微缩放循环）
-///   ＋金色信号弧图标（光晕也走金色/深蓝，不要紫色），
-///   信号弧由内向外逐圈亮起；
-/// - 关：灰色＋无动效＋无光晕＋暗色图标，只剩淡轮廓；
+///   ＋真实 Logo 图标（光晕也走金色/深蓝，不要紫色），
+///   Logo 整体随呼吸轻微起伏；
+/// - 关：灰色＋无动效＋无光晕＋Logo 去色变暗，只剩淡轮廓；
 /// - 开与关的切换本身 250ms 平滑过渡（渐变/光晕淡入淡出，
 ///   不是瞬间跳变）。
 ///
@@ -415,9 +453,9 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
                   ),
                 ],
               ),
-              // 中心图标：开亮色、关暗色，两层 250ms 交叉淡入淡出。
-              // 开的那层接呼吸控制器，信号弧逐圈亮起；减弱动态时
-              // 不接控制器，弧光静态全亮。
+              // 中心图标：开是全彩 Logo、关是去色变暗的 Logo，两层
+              // 250ms 交叉淡入淡出。开的那层接呼吸控制器，Logo 整体
+              // 透明度轻微起伏；减弱动态时不接控制器，Logo 静态全亮。
               child: Stack(
                 alignment: Alignment.center,
                 children: [

@@ -620,8 +620,7 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         const SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
         // 大开关：深蓝渐变＋呼吸动效（开）/灰色静态（关），
-        // 中心图标是可替换组件（图标方向等 UI 调研回来再定，
-        // 现默认放金色信号弧占位，不写死电源符号）。
+        // 中心图标是真实 Logo 图（0.1.30 起，不再用手绘近似版）。
         Center(
           child: BreathingPowerButton(
             // 宽窗口下按宽度 1/3 会涨到 400+（0.1.18 真机：巨型灰圈），
