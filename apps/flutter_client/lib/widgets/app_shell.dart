@@ -6,6 +6,7 @@ import '../features/me/me_page.dart';
 import '../features/nodes/nodes_page.dart';
 import '../features/settings/settings_page.dart';
 import 'app_icon.dart';
+import 'glass_card.dart';
 
 /// 多端导航壳：四个 tab（首页 / 节点 / 我的 / 设置），只导航容器分端，
 /// 页面内容同一套组件。
@@ -13,6 +14,10 @@ import 'app_icon.dart';
 /// - 窄屏（宽度 < [AppTokens.navBreakpoint]，手机）：底部导航栏；
 /// - 宽屏（宽度 ≥ 断点，桌面窗口 / 平板）：左侧导航栏
 ///  （[NavigationRail]，顶上放品牌 Logo）。
+///
+/// 背景（0.1.27）：四个 tab 的背景只在壳里画一次（[GlassBackground]
+/// 包住 [IndexedStack]），四个页各自不再包背景——背景不可能再不一致；
+/// 渐变本身的颜色不动，以现在的节点/设置页为准。
 ///
 /// 用宽度断点、不用平台分支：桌面窗口拉窄了也能用底部栏，
 /// 测试里改视口宽度就能覆盖两档。
@@ -49,7 +54,13 @@ class _AppShellState extends State<AppShell> {
       const MePage(),
       const SettingsPage(),
     ];
-    final body = IndexedStack(index: _tabIndex, children: pages);
+    // 0.1.27：背景只在壳里画一次——宽屏与窄屏两套 Scaffold 共用
+    // 同一个 body，包在这里两套都覆盖；四个页各自的 GlassBackground
+    // 已全部去掉。宽屏时 body 本来就在 ConstrainedBox（640）里，
+    // 背景画的位置与原来（各页自己包）完全一致，不改视觉。
+    final body = GlassBackground(
+      child: IndexedStack(index: _tabIndex, children: pages),
+    );
     if (wide) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.appName)),

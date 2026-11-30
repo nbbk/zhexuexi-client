@@ -94,13 +94,16 @@ Future<_StubAuthNotifier> _pumpLoginPage(
   WidgetTester tester, {
   _StubAuthNotifier? stub,
   String? remotePanelDomain,
+  _StubRemoteConfigNotifier? remoteStub,
 }) async {
   final authStub = stub ?? _StubAuthNotifier();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         authProvider.overrideWith(() => authStub),
-        if (remotePanelDomain != null)
+        if (remoteStub != null)
+          remoteConfigProvider.overrideWith(() => remoteStub),
+        if (remoteStub == null && remotePanelDomain != null)
           remoteConfigProvider.overrideWith(
             () => _StubRemoteConfigNotifier(remotePanelDomain),
           ),
@@ -187,7 +190,8 @@ void main() {
     expect(find.text('账号'), findsOneWidget);
     expect(find.text('密码'), findsOneWidget);
     expect(find.text('使用其他面板'), findsOneWidget);
-    // 点入口：域名框出现，里面预填当前值。
+    // 点入口：域名框出现，里面是空的（0.1.27：点“使用其他面板”就是要
+    // 登另一个面板，自动填入的当前面板域名清掉、框空着露出占位提示）。
     await tester.tap(find.text('使用其他面板'));
     await tester.pumpAndSettle();
     expect(find.text('面板域名'), findsOneWidget);
@@ -195,7 +199,30 @@ void main() {
     final domainField = tester.widget<TextField>(
       find.byType(TextField).at(0),
     );
-    expect(domainField.controller?.text, 'ccpanel.jiankong.cf');
+    expect(domainField.controller?.text, '');
+    expect(domainField.decoration?.hintText, '如 panel.example.com');
+  });
+
+  testWidgets('点“使用其他面板”后远程配置晚到不重填', (tester) async {
+    final remoteStub = _StubRemoteConfigNotifier('ccpanel.jiankong.cf');
+    await _pumpLoginPage(tester, remoteStub: remoteStub);
+    expect(find.text('面板域名'), findsNothing);
+    await tester.tap(find.text('使用其他面板'));
+    await tester.pumpAndSettle();
+    final domainField = tester.widget<TextField>(
+      find.byType(TextField).at(0),
+    );
+    expect(domainField.controller?.text, '');
+    // 远程配置晚到（换一个域名）：已接管的框不再重填。
+    remoteStub.state = RemoteConfigState(
+      config: RemoteConfig.fromJson({
+        'panel': {'panel_domain': 'other.example.com'},
+      }),
+      source: RemoteConfigSource.fresh,
+    );
+    await tester.pumpAndSettle();
+    expect(domainField.controller?.text, '');
+    expect(find.text('面板域名'), findsOneWidget);
   });
 
   testWidgets('密码可见切换：点眼睛图标切换明文/密文', (tester) async {

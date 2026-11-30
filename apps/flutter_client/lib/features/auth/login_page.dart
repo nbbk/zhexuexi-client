@@ -13,7 +13,9 @@ import '../../services/remote_config_service.dart';
 ///
 /// - 远程配置拉到时只留账号、密码两个框：域名栏不渲染、不在屏幕上
 ///   暴露域名；页面右下角放一个小的“使用其他面板”文字入口，点开后
-///   才出现域名输入框（里面预填当前值，可改，自建面板的人用）；
+///   才出现域名输入框（点开时把自动填入的当前面板域名清掉、框空着
+///   露出占位提示：点这个入口就是要登另一个面板，填当前域名没有
+///   意义；自建面板的人用）；
 /// - 远程配置拉不到时，域名输入框直接显示出来让用户手填（原来兜底不变）；
 /// - 远程配置晚到（打开登录页时还没拉到）时，拉到后把值填进域名框——
 ///   只要用户还没自己改过域名框；框当时可见且用户没动过，就跟着藏起来；
@@ -75,7 +77,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final domain = await ref.read(authProvider.notifier).defaultPanelDomain();
     if (!mounted) return;
     setState(() {
-      if (domain.isNotEmpty) _fillDomain(domain);
+      // 用户点“使用其他面板”清掉框后才到的初次加载也不重填
+      // （_userEditedDomain 为真即用户已接管，见入口 onPressed）。
+      if (domain.isNotEmpty && !_userEditedDomain) _fillDomain(domain);
       _domainLoaded = true;
     });
   }
@@ -223,8 +227,20 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(
-                onPressed: () =>
-                    setState(() => _domainRevealedManually = true),
+                onPressed: () => setState(() {
+                  _domainRevealedManually = true;
+                  if (!_userEditedDomain) {
+                    // 点这个入口就是要登另一个面板：自动填入的当前面板
+                    // 域名在这里没有意义，清掉、框空着才露出占位提示；
+                    // 同时标为用户已接管，远程配置晚到也不会又填回去
+                    // （ref.listen 会跳过 _userEditedDomain 为真的情况）。
+                    _settingProgrammatically = true;
+                    _domainController.clear();
+                    _settingProgrammatically = false;
+                    _autoFilledDomain = '';
+                    _userEditedDomain = true;
+                  }
+                }),
                 child: const Text('使用其他面板'),
               ),
             ),

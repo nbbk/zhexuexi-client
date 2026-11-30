@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import 'services/app_update/app_updater.dart';
 import 'services/remote_config_notifier.dart';
 import 'services/subscription_auto_refresh.dart';
 import 'services/theme_notifier.dart';
+import 'services/windows_tray_controller.dart';
 import 'widgets/app_shell.dart';
 
 /// 哲学系客户端入口（阶段 0：只搭架子 + 最小验证，未接真实面板/节点）。
@@ -36,6 +38,18 @@ import 'widgets/app_shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await MMKV.initialize();
+  // Windows 托盘（0.1.27）：只在 Windows 上接；点 × 藏托盘不断代理，
+  // 托盘菜单“完全退出”才真退进程；其它平台不调用插件。
+  // 须在 runApp 之前接好，不然用户一开窗点 × 就直接退了。
+  // 托盘接不上不阻断启动：init 内部托盘就绪后才开拦截关闭，万一
+  // 哪步失败，× 仍按旧行为直接退出。
+  if (Platform.isWindows) {
+    try {
+      await WindowsTrayController.instance.init();
+    } catch (_) {
+      // 托盘不可用时不阻断启动；没有托盘就回到旧行为（点 × 直接退出）。
+    }
+  }
   runApp(const ProviderScope(child: ZhexuexiApp()));
 }
 

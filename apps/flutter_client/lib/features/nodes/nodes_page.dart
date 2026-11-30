@@ -130,203 +130,203 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     // 横幅与角标的配色只读主题 token，不写死 Material 原色。
     final tokens = appThemeTokensOf(context);
     final colorScheme = Theme.of(context).colorScheme;
-    return GlassBackground(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(AppTokens.spacingMd),
-            child: TextField(
-              controller: _searchController,
-              decoration: const InputDecoration(
-                prefixIcon: AppIcon(icon: AppIcons.search),
-                hintText: '搜索节点',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (value) => setState(() => _query = value.trim()),
+    // 0.1.27：背景收到导航壳（AppShell）统一画一次，这里不再自己包
+    // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          child: TextField(
+            controller: _searchController,
+            decoration: const InputDecoration(
+              prefixIcon: AppIcon(icon: AppIcons.search),
+              hintText: '搜索节点',
+              border: OutlineInputBorder(),
             ),
+            onChanged: (value) => setState(() => _query = value.trim()),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingMd,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    // 一键测速：开关关着也能测（直连探测，不启动核心），
-                    // 开着测的是走代理的真实延迟；测速中禁用防重复点。
-                    onPressed: !hasNodes || structure.testing
-                        ? null
-                        : () async {
-                            final ok = await ref
-                                .read(nodesProvider.notifier)
-                                .testAllSpeeds();
-                            if (!ok && mounted) {
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spacingMd,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  // 一键测速：开关关着也能测（直连探测，不启动核心），
+                  // 开着测的是走代理的真实延迟；测速中禁用防重复点。
+                  onPressed: !hasNodes || structure.testing
+                      ? null
+                      : () async {
+                          final ok = await ref
+                              .read(nodesProvider.notifier)
+                              .testAllSpeeds();
+                          if (!ok && mounted) {
+                            final error = ref
+                                .read(nodesProvider)
+                                .speedTestError;
+                            if (error != null) _showSnack(error);
+                          }
+                        },
+                  icon: const AppIcon(icon: AppIcons.gauge),
+                  label: Text(
+                    structure.testing
+                        ? '测速中 ${structure.tested}/${structure.total}'
+                        : '一键测速',
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppTokens.spacingSm),
+              Expanded(
+                child: OutlinedButton.icon(
+                  // 自动选择：延迟最低的可用节点；没测过先测一轮再选。
+                  onPressed: !hasNodes || structure.testing
+                      ? null
+                      : () async {
+                          final ok = await ref
+                              .read(nodesProvider.notifier)
+                              .autoSelect();
+                          if (mounted) {
+                            final reason = ref
+                                .read(nodesProvider)
+                                .selectionReason;
+                            if (reason != null) _showSnack(reason);
+                            if (!ok) {
                               final error = ref
                                   .read(nodesProvider)
                                   .speedTestError;
                               if (error != null) _showSnack(error);
                             }
-                          },
-                    icon: const AppIcon(icon: AppIcons.gauge),
-                    label: Text(
-                      structure.testing
-                          ? '测速中 ${structure.tested}/${structure.total}'
-                          : '一键测速',
-                    ),
+                          }
+                        },
+                  icon: const AppIcon(icon: AppIcons.sparkles),
+                  label: const Text('自动选择'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // 测速口径提示：开关开着与关着测的不是同一个数，写清楚别让
+        // 用户直接比高低；测完后写明上次测的是哪种口径、几点测的、
+        // 失败的各是什么原因（超时不可达 vs 其他连接失败）。
+        if (hasNodes)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.spacingMd,
+              AppTokens.spacingXs,
+              AppTokens.spacingMd,
+              0,
+            ),
+            child: Text(
+              _speedHint(
+                nodes,
+                structure.testedAt,
+                structure.direct,
+                fallback: structure.fallback,
+              ),
+              style: TextStyle(
+                fontSize: 12,
+                color: appThemeTokensOf(context).secondaryText,
+              ),
+            ),
+          ),
+        // 订阅地址刚被远程配置换过（切片 7）：顶部显示一句，点叉关掉。
+        if (structure.notice != null)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(
+              AppTokens.spacingMd,
+              AppTokens.spacingXs,
+              AppTokens.spacingMd,
+              0,
+            ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTokens.spacingSm,
+              vertical: AppTokens.spacingXs,
+            ),
+            decoration: BoxDecoration(
+              // 提示横幅：香槟金浅底＋金色细线边框，文字走 onSurface。
+              color: tokens.gold.withValues(alpha: 0.10),
+              border: Border.all(
+                color: tokens.gold.withValues(alpha: 0.45),
+              ),
+              borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    structure.notice!,
+                    style: TextStyle(color: colorScheme.onSurface),
                   ),
                 ),
-                const SizedBox(width: AppTokens.spacingSm),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    // 自动选择：延迟最低的可用节点；没测过先测一轮再选。
-                    onPressed: !hasNodes || structure.testing
-                        ? null
-                        : () async {
-                            final ok = await ref
-                                .read(nodesProvider.notifier)
-                                .autoSelect();
-                            if (mounted) {
-                              final reason = ref
-                                  .read(nodesProvider)
-                                  .selectionReason;
-                              if (reason != null) _showSnack(reason);
-                              if (!ok) {
-                                final error = ref
-                                    .read(nodesProvider)
-                                    .speedTestError;
-                                if (error != null) _showSnack(error);
-                              }
-                            }
-                          },
-                    icon: const AppIcon(icon: AppIcons.sparkles),
-                    label: const Text('自动选择'),
-                  ),
+                IconButton(
+                  icon: const AppIcon(icon: AppIcons.x),
+                  tooltip: '关闭提示',
+                  onPressed: () =>
+                      ref.read(nodesProvider.notifier).dismissAddressNotice(),
                 ),
               ],
             ),
           ),
-          // 测速口径提示：开关开着与关着测的不是同一个数，写清楚别让
-          // 用户直接比高低；测完后写明上次测的是哪种口径、几点测的、
-          // 失败的各是什么原因（超时不可达 vs 其他连接失败）。
-          if (hasNodes)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spacingMd,
-                AppTokens.spacingXs,
-                AppTokens.spacingMd,
-                0,
-              ),
-              child: Text(
-                _speedHint(
-                  nodes,
-                  structure.testedAt,
-                  structure.direct,
-                  fallback: structure.fallback,
-                ),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: appThemeTokensOf(context).secondaryText,
-                ),
-              ),
+        // 测速失败的原因与自动选择的解释常驻显示，
+        // 不只闪一下 SnackBar：用户回来看得到“为什么”。
+        if (structure.speedError != null)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(
+              AppTokens.spacingMd,
+              AppTokens.spacingXs,
+              AppTokens.spacingMd,
+              0,
             ),
-          // 订阅地址刚被远程配置换过（切片 7）：顶部显示一句，点叉关掉。
-          if (structure.notice != null)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(
-                AppTokens.spacingMd,
-                AppTokens.spacingXs,
-                AppTokens.spacingMd,
-                0,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.spacingSm,
-                vertical: AppTokens.spacingXs,
-              ),
-              decoration: BoxDecoration(
-                // 提示横幅：香槟金浅底＋金色细线边框，文字走 onSurface。
-                color: tokens.gold.withValues(alpha: 0.10),
-                border: Border.all(
-                  color: tokens.gold.withValues(alpha: 0.45),
-                ),
-                borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      structure.notice!,
-                      style: TextStyle(color: colorScheme.onSurface),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const AppIcon(icon: AppIcons.x),
-                    tooltip: '关闭提示',
-                    onPressed: () =>
-                        ref.read(nodesProvider.notifier).dismissAddressNotice(),
-                  ),
-                ],
-              ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTokens.spacingSm,
+              vertical: AppTokens.spacingXs,
             ),
-          // 测速失败的原因与自动选择的解释常驻显示，
-          // 不只闪一下 SnackBar：用户回来看得到“为什么”。
-          if (structure.speedError != null)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(
-                AppTokens.spacingMd,
-                AppTokens.spacingXs,
-                AppTokens.spacingMd,
-                0,
+            decoration: BoxDecoration(
+              // 报错横幅：错误色浅底＋错误色细线边框，文字走错误色
+              //（与首页/我的页/登录页的 colorScheme.error 同一口径）。
+              color: colorScheme.error.withValues(alpha: 0.08),
+              border: Border.all(
+                color: colorScheme.error.withValues(alpha: 0.35),
               ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.spacingSm,
-                vertical: AppTokens.spacingXs,
-              ),
-              decoration: BoxDecoration(
-                // 报错横幅：错误色浅底＋错误色细线边框，文字走错误色
-                //（与首页/我的页/登录页的 colorScheme.error 同一口径）。
-                color: colorScheme.error.withValues(alpha: 0.08),
-                border: Border.all(
-                  color: colorScheme.error.withValues(alpha: 0.35),
-                ),
-                borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
-              ),
-              child: Text(
-                structure.speedError!,
-                style: TextStyle(color: colorScheme.error),
-              ),
+              borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
             ),
-          if (structure.reason != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spacingMd,
-                AppTokens.spacingXs,
-                AppTokens.spacingMd,
-                0,
-              ),
-              child: Text(
-                structure.reason!,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: appThemeTokensOf(context).secondaryText,
-                ),
-              ),
-            ),
-          const SizedBox(height: AppTokens.spacingXs),
-          Expanded(
-            child: _buildBody(
-              structure.status,
-              structure.error,
-              nodes,
-              structure.failed,
-              structure.updated,
-              structure.keys,
+            child: Text(
+              structure.speedError!,
+              style: TextStyle(color: colorScheme.error),
             ),
           ),
-        ],
-      ),
+        if (structure.reason != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.spacingMd,
+              AppTokens.spacingXs,
+              AppTokens.spacingMd,
+              0,
+            ),
+            child: Text(
+              structure.reason!,
+              style: TextStyle(
+                fontSize: 12,
+                color: appThemeTokensOf(context).secondaryText,
+              ),
+            ),
+          ),
+        const SizedBox(height: AppTokens.spacingXs),
+        Expanded(
+          child: _buildBody(
+            structure.status,
+            structure.error,
+            nodes,
+            structure.failed,
+            structure.updated,
+            structure.keys,
+          ),
+        ),
+      ],
     );
   }
 

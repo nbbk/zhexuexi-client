@@ -109,10 +109,13 @@ Map<String, dynamic> _releaseJson({
   return {'tag_name': tag, 'body': body, 'assets': assets};
 }
 
-/// Windows 分支用的 Release JSON：带 windows zip 资产（可关掉、
+/// Windows 分支用的 Release JSON：带 zhexuexi zip 资产（可关掉、
 /// 可改名测兜底），APK 默认也带上（Windows 解析不该理它）。
 /// [withZipSha256] 为真时再加 `<zip 名>.sha256` 资产（发版时挂的
 /// zip 校验值，0.1.26 起 Windows 查版会拉它）。
+/// [legacyZip] 为真时只放旧名 `windows-1.2.3.zip`（0.1.27 过渡，
+/// 0.1.26 靠它升级）；[withLegacyZip] 为真时新旧名都放（0.1.27
+/// 双份资产，测新名优先）。
 Map<String, dynamic> _releaseJsonWindows({
   String tag = 'v1.2.3',
   String body = '新版说明',
@@ -120,6 +123,8 @@ Map<String, dynamic> _releaseJsonWindows({
   bool exactZipName = true,
   bool withApk = true,
   bool withZipSha256 = true,
+  bool legacyZip = false,
+  bool withLegacyZip = false,
 }) {
   final assets = <Map<String, dynamic>>[];
   if (withApk) {
@@ -131,11 +136,13 @@ Map<String, dynamic> _releaseJsonWindows({
   }
   String? zipName;
   if (withZip) {
-    zipName = exactZipName ? 'windows-1.2.3.zip' : 'windows-1.2.3-rc.zip';
+    zipName = exactZipName
+        ? (legacyZip ? 'windows-1.2.3.zip' : 'zhexuexi-1.2.3.zip')
+        : (legacyZip ? 'windows-1.2.3-rc.zip' : 'zhexuexi-1.2.3-rc.zip');
     assets.add({
       'name': zipName,
       'browser_download_url':
-          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip',
+          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/$zipName',
     });
   }
   if (withZipSha256 && zipName != null) {
@@ -143,6 +150,18 @@ Map<String, dynamic> _releaseJsonWindows({
       'name': '$zipName.sha256',
       'browser_download_url':
           'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/$zipName.sha256',
+    });
+  }
+  if (withLegacyZip) {
+    assets.add({
+      'name': 'windows-1.2.3.zip',
+      'browser_download_url':
+          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip',
+    });
+    assets.add({
+      'name': 'windows-1.2.3.zip.sha256',
+      'browser_download_url':
+          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip.sha256',
     });
   }
   return {'tag_name': tag, 'body': body, 'assets': assets};
@@ -1264,29 +1283,49 @@ void main() {
     });
   });
 
-  group('GitHub Release JSON 解析（Windows，0.1.22；0.1.26 改应用内下载）', () {
-    test('精确匹配 windows-<版本>.zip，openExternally 为假、带 zip 的 .sha256 地址', () {
+  group('GitHub Release JSON 解析（Windows，0.1.22；0.1.26 改应用内下载；0.1.27 改名 zhexuexi-*.zip）', () {
+    test('精确匹配 zhexuexi-<版本>.zip，openExternally 为假、带 zip 的 .sha256 地址', () {
       final info = GitHubUpdateSource.parseReleaseJsonWindows(
         _releaseJsonWindows(),
       );
       expect(info, isNotNull);
       expect(info!.version, '1.2.3');
-      expect(info.downloadUrl, contains('windows-1.2.3.zip'));
+      expect(info.downloadUrl, contains('zhexuexi-1.2.3.zip'));
       expect(info.openExternally, isFalse);
       expect(info.sha256, isNull); // 文本还没拉，校验值先是 null
-      expect(info.sha256Url, contains('windows-1.2.3.zip.sha256'));
+      expect(info.sha256Url, contains('zhexuexi-1.2.3.zip.sha256'));
       expect(info.releaseNotes, '新版说明');
       expect(info.sourceName, 'GitHub');
     });
 
-    test('没有精确名时兜底 windows-*.zip；APK 资产不影响 Windows 解析', () {
+    test('没有精确名时兜底 zhexuexi-*.zip；APK 资产不影响 Windows 解析', () {
       final info = GitHubUpdateSource.parseReleaseJsonWindows(
         _releaseJsonWindows(exactZipName: false),
       );
       expect(info, isNotNull);
+      expect(info!.downloadUrl, contains('zhexuexi-1.2.3-rc.zip'));
+      expect(info.openExternally, isFalse);
+      expect(info.sha256Url, contains('zhexuexi-1.2.3-rc.zip.sha256'));
+    });
+
+    test('只有旧名 windows-*.zip 时仍兜底（0.1.27 过渡，0.1.26 靠它升级）', () {
+      final info = GitHubUpdateSource.parseReleaseJsonWindows(
+        _releaseJsonWindows(legacyZip: true),
+      );
+      expect(info, isNotNull);
       expect(info!.downloadUrl, contains('windows-1.2.3.zip'));
       expect(info.openExternally, isFalse);
-      expect(info.sha256Url, contains('windows-1.2.3-rc.zip.sha256'));
+      expect(info.sha256Url, contains('windows-1.2.3.zip.sha256'));
+    });
+
+    test('新旧名同时在时优先 zhexuexi-<版本>.zip（0.1.27 双份资产）', () {
+      final info = GitHubUpdateSource.parseReleaseJsonWindows(
+        _releaseJsonWindows(withLegacyZip: true),
+      );
+      expect(info, isNotNull);
+      expect(info!.downloadUrl, contains('zhexuexi-1.2.3.zip'));
+      expect(info.downloadUrl, isNot(contains('windows-1.2.3.zip')));
+      expect(info.sha256Url, contains('zhexuexi-1.2.3.zip.sha256'));
     });
 
     test('没有 zip 资产时返回 null（不给 Release 页地址当下载链接）', () {
@@ -1340,7 +1379,7 @@ void main() {
       );
       final info = await source.checkLatest();
       expect(info.version, '1.2.3');
-      expect(info.downloadUrl, contains('windows-1.2.3.zip'));
+      expect(info.downloadUrl, contains('zhexuexi-1.2.3.zip'));
       expect(info.openExternally, isFalse);
       expect(info.sha256, _apkSha256);
     });

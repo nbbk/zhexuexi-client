@@ -1,7 +1,8 @@
 // 0.1.2：第 5 条夜晚模式背景统一的回归测试。
 //
-// 四页（首页、我的、设置、登录）夜晚都要包 GlassBackground、
-// 渐变三色一致；我的页 7 张 GlassCard、无原生 Card；
+// 首页、我的、设置三页的背景由导航壳（AppShell）统一画一次
+// （0.1.27：四页各自的 GlassBackground 收到壳里，背景只此一处，
+// 不可能再不一致）；登录页不在 tab 里，仍自己包 GlassBackground。
 // 卡片夜晚填色白 12%（0.1.14 毛玻璃做强）；白天回落象牙白渐变。
 import 'dart:async';
 import 'dart:io';
@@ -29,6 +30,8 @@ import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/services/remote_config_notifier.dart';
 import 'package:zhexuexi_client/services/subscription_auto_refresh.dart';
 import 'package:zhexuexi_client/services/subscription_service.dart';
+import 'package:zhexuexi_client/widgets/app_icon.dart';
+import 'package:zhexuexi_client/widgets/app_shell.dart';
 import 'package:zhexuexi_client/widgets/glass_card.dart';
 
 class _FakePlugin extends FlutterSingBox {
@@ -271,7 +274,7 @@ void main() {
     announcementsProvider.overrideWith((ref) async => []),
   ];
 
-  testWidgets('夜晚：首页包 GlassBackground，渐变三色是夜晚 token', (
+  testWidgets('夜晚：首页不再自己包 GlassBackground（背景在 AppShell 里统一画）', (
     tester,
   ) async {
     await pumpNight(
@@ -279,14 +282,10 @@ void main() {
       HomePage(onGoToMe: () {}),
       overrides: coreOverrides(),
     );
-    expect(find.byType(GlassBackground), findsOneWidget);
-    expect(
-      _backgroundGradient(tester),
-      AppThemes.night.tokens.backgroundGradient,
-    );
+    expect(find.byType(GlassBackground), findsNothing);
   });
 
-  testWidgets('夜晚：我的页 7 张 GlassCard、无原生 Card、渐变一致', (
+  testWidgets('夜晚：我的页 7 张 GlassCard、无原生 Card；背景在 AppShell 里，不再自己包', (
     tester,
   ) async {
     await pumpNight(
@@ -307,28 +306,20 @@ void main() {
         authProvider.overrideWith(() => _StubAuthNotifier()),
       ],
     );
-    expect(find.byType(GlassBackground), findsOneWidget);
-    expect(
-      _backgroundGradient(tester),
-      AppThemes.night.tokens.backgroundGradient,
-    );
+    expect(find.byType(GlassBackground), findsNothing);
     expect(find.byType(GlassCard), findsNWidgets(7));
     expect(find.byType(Card), findsNothing);
     expect(_hasNightCardFill(tester), isTrue);
   });
 
-  testWidgets('夜晚：设置页包 GlassBackground，渐变一致', (tester) async {
+  testWidgets('夜晚：设置页不再自己包 GlassBackground（背景在 AppShell 里统一画）', (tester) async {
     await pumpNight(
       tester,
       const SettingsPage(),
       viewSize: const Size(800, 3000),
       overrides: coreOverrides(),
     );
-    expect(find.byType(GlassBackground), findsOneWidget);
-    expect(
-      _backgroundGradient(tester),
-      AppThemes.night.tokens.backgroundGradient,
-    );
+    expect(find.byType(GlassBackground), findsNothing);
   });
 
   testWidgets('夜晚：登录页包 GlassBackground，渐变一致', (tester) async {
@@ -346,7 +337,7 @@ void main() {
     );
   });
 
-  testWidgets('白天：我的页回归象牙白渐变，不再是夜晚三色', (tester) async {
+  testWidgets('白天：我的页回归象牙白，不再是夜晚三色；背景在 AppShell 里，不再自己包', (tester) async {
     await pumpNight(
       tester,
       const MePage(),
@@ -366,11 +357,79 @@ void main() {
         authProvider.overrideWith(() => _StubAuthNotifier()),
       ],
     );
+    expect(find.byType(GlassBackground), findsNothing);
+    expect(_hasNightCardFill(tester), isFalse);
+  });
+
+  // AppShell 完整覆盖：核心（coreOverrides）＋我的页要的桩
+  // （auth / 订阅自动刷新 / 订阅服务 / 公告服务）。
+  List<Override> shellOverrides() => [
+    ...coreOverrides(),
+    announcementServiceProvider.overrideWithValue(
+      _FakeAnnouncementService('面板今晚维护'),
+    ),
+    subscriptionAutoRefreshProvider.overrideWithValue(_FakeAutoRefresh()),
+    subscriptionServiceProvider.overrideWithValue(
+      _FakeSubscriptionService(),
+    ),
+    authProvider.overrideWith(() => _StubAuthNotifier()),
+  ];
+
+  testWidgets('0.1.27：AppShell 四个 tab 共用一层背景，渐变完全相同', (tester) async {
+    // 窄屏（宽度 < 700，底部导航栏）：依次切四个 tab。
+    await pumpNight(
+      tester,
+      const AppShell(appName: '哲学系'),
+      viewSize: const Size(480, 1600),
+      overrides: shellOverrides(),
+    );
+    final gradients = <List<Color>>[];
+    for (final icon in [
+      AppIcons.home,
+      AppIcons.globe,
+      AppIcons.user,
+      AppIcons.settings,
+    ]) {
+      if (icon != AppIcons.home) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomNavigationBar),
+            matching: find.byIcon(icon),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+      // 全程只一层背景（四个页各自的不再画）。
+      expect(find.byType(GlassBackground), findsOneWidget);
+      gradients.add(_backgroundGradient(tester));
+    }
+    // 四个 tab 下的背景渐变完全相同，且就是夜晚 token。
+    for (final gradient in gradients) {
+      expect(gradient, AppThemes.night.tokens.backgroundGradient);
+    }
+    // 宽屏（宽度 ≥ 700，左侧导航栏）：同样只一层、同样渐变。
+    await pumpNight(
+      tester,
+      const AppShell(appName: '哲学系'),
+      viewSize: const Size(800, 1600),
+      overrides: shellOverrides(),
+    );
     expect(find.byType(GlassBackground), findsOneWidget);
     expect(
       _backgroundGradient(tester),
-      AppThemes.day.tokens.backgroundGradient,
+      AppThemes.night.tokens.backgroundGradient,
     );
-    expect(_hasNightCardFill(tester), isFalse);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationRail),
+        matching: find.byIcon(AppIcons.settings),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(GlassBackground), findsOneWidget);
+    expect(
+      _backgroundGradient(tester),
+      AppThemes.night.tokens.backgroundGradient,
+    );
   });
 }

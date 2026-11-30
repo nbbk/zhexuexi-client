@@ -34,7 +34,6 @@ import '../../services/remote_config_service.dart';
 import '../../services/routing_mode_notifier.dart';
 import '../../services/settings_notifier.dart';
 import '../../services/theme_notifier.dart';
-import '../../widgets/glass_card.dart';
 
 /// 设置页：常用在上、高级默认折叠在下，底部是“关于”（切片 6）。
 ///
@@ -583,313 +582,313 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final lanIp = ref.watch(lanIpProvider).valueOrNull;
     final updateState = ref.watch(appUpdateProvider);
 
-    // 夜晚模式（0.1.2）：包一层 GlassBackground，与首页/节点页同款
-    // 渐变底（#070F1C→#082E63→#0B3D84），不再露 Scaffold 纯色底。
-    return GlassBackground(
-      child: ListView(
-      padding: const EdgeInsets.all(AppTokens.spacingMd),
-      children: [
-        const Text('常用设置', style: TextStyle(fontSize: 16)),
-        const SizedBox(height: AppTokens.spacingXs),
-        // 分流模式：与首页同一套 provider，改一处两处都变。
-        // 选中态：白天深蓝底白字、夜晚香槟金底墨蓝字（品牌主色）。
-        SegmentedButton<String>(
-          style: SegmentedButton.styleFrom(
-            selectedBackgroundColor: appThemeTokensOf(context)
-                .segmentedSelectedBackground,
-            selectedForegroundColor: appThemeTokensOf(context)
-                .segmentedSelectedForeground,
-          ),
-          segments: const [
-            ButtonSegment(value: 'rule', label: Text('规则模式')),
-            ButtonSegment(value: 'global', label: Text('全局模式')),
-            ButtonSegment(value: 'direct', label: Text('直连模式')),
-          ],
-          selected: {modeState.mode.storageValue},
-          onSelectionChanged: _onModeChanged,
+    // 夜晚模式（0.1.2）：渐变底（#070F1C→#082E63→#0B3D84）由导航壳
+    // （AppShell）的 GlassBackground 统一画，不再露 Scaffold 纯色底。
+    // 0.1.27：背景收到导航壳统一画一次，这里不再自己包
+    // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
+    return ListView(
+    padding: const EdgeInsets.all(AppTokens.spacingMd),
+    children: [
+      const Text('常用设置', style: TextStyle(fontSize: 16)),
+      const SizedBox(height: AppTokens.spacingXs),
+      // 分流模式：与首页同一套 provider，改一处两处都变。
+      // 选中态：白天深蓝底白字、夜晚香槟金底墨蓝字（品牌主色）。
+      SegmentedButton<String>(
+        style: SegmentedButton.styleFrom(
+          selectedBackgroundColor: appThemeTokensOf(context)
+              .segmentedSelectedBackground,
+          selectedForegroundColor: appThemeTokensOf(context)
+              .segmentedSelectedForeground,
         ),
+        segments: const [
+          ButtonSegment(value: 'rule', label: Text('规则模式')),
+          ButtonSegment(value: 'global', label: Text('全局模式')),
+          ButtonSegment(value: 'direct', label: Text('直连模式')),
+        ],
+        selected: {modeState.mode.storageValue},
+        onSelectionChanged: _onModeChanged,
+      ),
+      SwitchListTile(
+        title: const Text('订阅自动更新'),
+        subtitle: const Text('每天自动拉一次订阅，仅 Wi-Fi 下'),
+        value: settings.autoUpdate,
+        onChanged: (value) =>
+            ref.read(settingsProvider.notifier).setAutoUpdate(value),
+      ),
+      SwitchListTile(
+        title: const Text('通知'),
+        subtitle: const Text('新版本提醒'),
+        value: settings.notifications,
+        onChanged: (value) =>
+            ref.read(settingsProvider.notifier).setNotifications(value),
+      ),
+      // 外观主题：可切换的注册表（加风格主题时只在 AppThemes 里
+      // 加定义，不用改页面）；切换后全端生效，存在本地偏好里，
+      // 重启后还保持。十个主题全展开放不下，默认折叠，点开再选
+      //（与“高级设置”同一折叠模式）。
+      ExpansionTile(
+        title: const Text('主题'),
+        subtitle: Text(
+          '五套皮肤，各有白天 / 夜晚 · 当前：'
+          '${AppThemes.byId(ref.watch(appThemeProvider)).name}',
+        ),
+        children: [
+          for (final theme in AppThemes.all)
+            ListTile(
+              leading: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: theme.tokens.powerGradient,
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  border: Border.all(
+                    color: theme.tokens.gold,
+                    width: 2,
+                  ),
+                ),
+              ),
+              title: Text(theme.name),
+              trailing: ref.watch(appThemeProvider) == theme.id
+                  ? Icon(
+                      Icons.check,
+                      color: appThemeTokensOf(
+                        context,
+                      ).segmentedSelectedBackground,
+                    )
+                  : null,
+              onTap: () =>
+                  ref.read(appThemeProvider.notifier).setTheme(theme.id),
+            ),
+        ],
+      ),
+      const ListTile(
+        title: Text('语言'),
+        subtitle: Text('暂只支持简体中文'),
+        trailing: Text('简体中文'),
+        enabled: false,
+      ),
+      if (Platform.isWindows)
         SwitchListTile(
-          title: const Text('订阅自动更新'),
-          subtitle: const Text('每天自动拉一次订阅，仅 Wi-Fi 下'),
-          value: settings.autoUpdate,
+          title: const Text('开机自启'),
+          subtitle: const Text('偏好已保存，系统级接线随平台适配做'),
+          value: settings.autoStart,
           onChanged: (value) =>
-              ref.read(settingsProvider.notifier).setAutoUpdate(value),
+              ref.read(settingsProvider.notifier).setAutoStart(value),
         ),
+      if (Platform.isAndroid)
         SwitchListTile(
-          title: const Text('通知'),
-          subtitle: const Text('新版本提醒'),
-          value: settings.notifications,
+          title: const Text('后台保活'),
+          subtitle: const Text('偏好已保存，系统级接线随平台适配做'),
+          value: settings.keepAlive,
           onChanged: (value) =>
-              ref.read(settingsProvider.notifier).setNotifications(value),
+              ref.read(settingsProvider.notifier).setKeepAlive(value),
         ),
-        // 外观主题：可切换的注册表（加风格主题时只在 AppThemes 里
-        // 加定义，不用改页面）；切换后全端生效，存在本地偏好里，
-        // 重启后还保持。十个主题全展开放不下，默认折叠，点开再选
-        //（与“高级设置”同一折叠模式）。
-        ExpansionTile(
-          title: const Text('主题'),
-          subtitle: Text(
-            '五套皮肤，各有白天 / 夜晚 · 当前：'
-            '${AppThemes.byId(ref.watch(appThemeProvider)).name}',
-          ),
-          children: [
-            for (final theme in AppThemes.all)
-              ListTile(
-                leading: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: theme.tokens.powerGradient,
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    border: Border.all(
-                      color: theme.tokens.gold,
-                      width: 2,
-                    ),
-                  ),
-                ),
-                title: Text(theme.name),
-                trailing: ref.watch(appThemeProvider) == theme.id
-                    ? Icon(
-                        Icons.check,
-                        color: appThemeTokensOf(
-                          context,
-                        ).segmentedSelectedBackground,
-                      )
-                    : null,
-                onTap: () =>
-                    ref.read(appThemeProvider.notifier).setTheme(theme.id),
-              ),
-          ],
-        ),
-        const ListTile(
-          title: Text('语言'),
-          subtitle: Text('暂只支持简体中文'),
-          trailing: Text('简体中文'),
-          enabled: false,
-        ),
-        if (Platform.isWindows)
+      const SizedBox(height: AppTokens.spacingMd),
+      ExpansionTile(
+        title: const Text('高级设置'),
+        children: [
           SwitchListTile(
-            title: const Text('开机自启'),
-            subtitle: const Text('偏好已保存，系统级接线随平台适配做'),
-            value: settings.autoStart,
-            onChanged: (value) =>
-                ref.read(settingsProvider.notifier).setAutoStart(value),
+            title: const Text('TUN 模式'),
+            subtitle: const Text('系统级 TUN 接管流量，不开就没有代理；切换后重载配置'),
+            value: settings.tun,
+            onChanged: _onTunChanged,
           ),
-        if (Platform.isAndroid)
-          SwitchListTile(
-            title: const Text('后台保活'),
-            subtitle: const Text('偏好已保存，系统级接线随平台适配做'),
-            value: settings.keepAlive,
-            onChanged: (value) =>
-                ref.read(settingsProvider.notifier).setKeepAlive(value),
+          ExpansionTile(
+            title: const Text('DNS 配置'),
+            subtitle: const Text('防泄漏已开启，不可关闭'),
+            children: [
+              for (final entry in SingboxConfigBuilder.dnsSummary)
+                ListTile(
+                  title: Text(entry.label),
+                  subtitle: Text(entry.value),
+                ),
+              const ListTile(
+                title: Text('防泄漏不可关闭'),
+                subtitle: Text('DNS 查询只走 DoH / DoT，不回落明文 UDP 53。'),
+              ),
+            ],
           ),
-        const SizedBox(height: AppTokens.spacingMd),
-        ExpansionTile(
-          title: const Text('高级设置'),
-          children: [
-            SwitchListTile(
-              title: const Text('TUN 模式'),
-              subtitle: const Text('系统级 TUN 接管流量，不开就没有代理；切换后重载配置'),
-              value: settings.tun,
-              onChanged: _onTunChanged,
+          ListTile(
+            title: const Text('自定义规则'),
+            subtitle: Text(
+              rules.isEmpty
+                  ? '暂无自定义规则，默认按内置规则分流'
+                  : '${rules.length} 条规则（优先于内置规则）',
             ),
-            ExpansionTile(
-              title: const Text('DNS 配置'),
-              subtitle: const Text('防泄漏已开启，不可关闭'),
-              children: [
-                for (final entry in SingboxConfigBuilder.dnsSummary)
-                  ListTile(
-                    title: Text(entry.label),
-                    subtitle: Text(entry.value),
-                  ),
-                const ListTile(
-                  title: Text('防泄漏不可关闭'),
-                  subtitle: Text('DNS 查询只走 DoH / DoT，不回落明文 UDP 53。'),
-                ),
-              ],
-            ),
+          ),
+          for (final rule in rules)
             ListTile(
-              title: const Text('自定义规则'),
-              subtitle: Text(
-                rules.isEmpty
-                    ? '暂无自定义规则，默认按内置规则分流'
-                    : '${rules.length} 条规则（优先于内置规则）',
-              ),
-            ),
-            for (final rule in rules)
-              ListTile(
-                title: Text(rule.domain),
-                subtitle: Text(rule.action.label),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Switch(
-                      value: rule.enabled,
-                      onChanged: (value) => ref
-                          .read(customRulesProvider.notifier)
-                          .setEnabled(rule.id, value),
-                    ),
-                    IconButton(
-                      icon: const AppIcon(icon: AppIcons.trash),
-                      tooltip: '删除规则',
-                      onPressed: () => ref
-                          .read(customRulesProvider.notifier)
-                          .removeRule(rule.id),
-                    ),
-                  ],
-                ),
-              ),
-            ListTile(
-              title: const Text('添加规则'),
-              leading: const AppIcon(icon: AppIcons.plus),
-              onTap: () => _showAddRuleDialog(),
-            ),
-            if (Platform.isAndroid)
-              ListTile(
-                title: const Text('分应用代理'),
-                subtitle: Text(
-                  ref.watch(perAppProxyProvider).enabled
-                      ? '仅 ${ref.watch(perAppProxyProvider).selected.length} 个应用走代理'
-                      : '全部应用走代理',
-                ),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const PerAppProxyPage(),
-                  ),
-                ),
-              ),
-            // 局域网代理（0.1.14）：开关＋端口＋鉴权＋风险提示。
-            // 与首页统计格里的格子是同一份状态（lanProxyProvider），
-            // 两处互相实时同步。
-            SwitchListTile(
-              title: const Text('局域网代理'),
-              subtitle: Text(
-                !lan.enabled
-                    ? '同一 Wi-Fi 下的其他设备可用手机做代理'
-                    : lanIp == null
-                        ? '已开启'
-                        : '已开启 · $lanIp:${lan.port}',
-              ),
-              value: lan.enabled,
-              onChanged: lan.switching ? null : _onLanProxyChanged,
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                '家里 Wi-Fi 可用，公共 Wi-Fi 有风险：同一 Wi-Fi 下任何人都能连这个代理、走你的流量；建议保持鉴权开启。',
-              ),
-            ),
-            ListTile(
-              title: const Text('端口'),
-              subtitle: const Text('混合代理（HTTP+SOCKS5）监听端口'),
-              trailing: Text('${lan.port}'),
-              onTap: _showLanPortDialog,
-            ),
-            SwitchListTile(
-              title: const Text('用户名密码鉴权'),
-              subtitle: const Text('开启后连接代理须输用户名和密码'),
-              value: lan.authEnabled,
-              onChanged: _onLanAuthChanged,
-            ),
-            ListTile(
-              title: const Text('用户名'),
-              trailing: Text(lan.username),
-              onTap: _showLanUsernameDialog,
-            ),
-            ListTile(
-              title: const Text('密码'),
-              subtitle: const Text('连接代理时用，点一下查看或修改'),
+              title: Text(rule.domain),
+              subtitle: Text(rule.action.label),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(_showLanPassword ? lan.password : '••••••••'),
+                  Switch(
+                    value: rule.enabled,
+                    onChanged: (value) => ref
+                        .read(customRulesProvider.notifier)
+                        .setEnabled(rule.id, value),
+                  ),
                   IconButton(
-                    icon: AppIcon(
-                      icon: _showLanPassword
-                          ? AppIcons.eyeOff
-                          : AppIcons.eye,
-                    ),
-                    tooltip: _showLanPassword ? '隐藏密码' : '显示密码',
-                    onPressed: () => setState(
-                      () => _showLanPassword = !_showLanPassword,
-                    ),
+                    icon: const AppIcon(icon: AppIcons.trash),
+                    tooltip: '删除规则',
+                    onPressed: () => ref
+                        .read(customRulesProvider.notifier)
+                        .removeRule(rule.id),
                   ),
                 ],
               ),
-              onTap: _showLanPasswordDialog,
             ),
-            ListTile(
-              title: const Text('导出诊断包'),
-              subtitle: const Text('版本号、状态、节点名、DNS 配置与最近错误；不含订阅链接、令牌与节点地址'),
-              leading: const AppIcon(icon: AppIcons.bug),
-              onTap: _exportDiagnostics,
-            ),
-            ListTile(
-              title: const Text('连接检测'),
-              subtitle: const Text('只查本机核心与 Clash API，不发外网请求'),
-              leading: const AppIcon(icon: AppIcons.network),
-              onTap: _checkConnectivity,
-            ),
-            ListTile(
-              title: const Text('清除缓存'),
-              subtitle: const Text('清除已测的节点延迟结果'),
-              leading: const AppIcon(icon: AppIcons.trash),
-              onTap: _clearCache,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.spacingMd),
-        const Text('关于', style: TextStyle(fontSize: 16)),
-        const SizedBox(height: AppTokens.spacingXs),
-        ListTile(title: const Text('客户端版本'), trailing: Text(_appVersion)),
-        ListTile(
-          title: const Text('sing-box 核心版本'),
-          trailing: Text(_coreVersion),
-        ),
-        const ListTile(title: Text('面板版本要求'), trailing: Text('≥ 1.3.29')),
-        ListTile(
-          title: const Text('远程配置版本'),
-          trailing: Text(
-            'v${remoteState.config.configVersion}'
-            '${remoteState.offline ? '（上次的配置）' : ''}',
+          ListTile(
+            title: const Text('添加规则'),
+            leading: const AppIcon(icon: AppIcons.plus),
+            onTap: () => _showAddRuleDialog(),
           ),
-        ),
-        ListTile(
-          title: const Text('检查更新'),
-          subtitle: const Text('拉一次远程配置，品牌与订阅地址跟着换'),
-          // 0.1.4 C 路 P0-3：拉取最坏要几十秒，检查中给进度提示
-          // （RemoteConfigState.checking），避免用户以为没反应而
-          // 重复点；检查中再点也不开第二轮（notifier 等同一轮）。
-          trailing: remoteState.checking
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : null,
-          onTap: remoteState.checking ? null : _checkUpdate,
-        ),
-        ListTile(
-          title: const Text('检查应用更新'),
-          subtitle: Text(
-            updateState.pendingReady && updateState.pendingVersion != null
-                // Windows 上已下载的是 zip：副标题按 Windows 口径写
-                //（0.1.26；安卓那行还是“点击安装”）。
-                ? Platform.isWindows
-                    ? '已下载 v${updateState.pendingVersion}，点击更新并重启'
-                    : '已下载 v${updateState.pendingVersion}，点击安装'
-                : Platform.isWindows
-                    ? '检查 Windows 新版本，有新版下载后自动替换重启'
-                    : '从 GitHub 检查新版本，可下载安装',
+          if (Platform.isAndroid)
+            ListTile(
+              title: const Text('分应用代理'),
+              subtitle: Text(
+                ref.watch(perAppProxyProvider).enabled
+                    ? '仅 ${ref.watch(perAppProxyProvider).selected.length} 个应用走代理'
+                    : '全部应用走代理',
+              ),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const PerAppProxyPage(),
+                ),
+              ),
+            ),
+          // 局域网代理（0.1.14）：开关＋端口＋鉴权＋风险提示。
+          // 与首页统计格里的格子是同一份状态（lanProxyProvider），
+          // 两处互相实时同步。
+          SwitchListTile(
+            title: const Text('局域网代理'),
+            subtitle: Text(
+              !lan.enabled
+                  ? '同一 Wi-Fi 下的其他设备可用手机做代理'
+                  : lanIp == null
+                      ? '已开启'
+                      : '已开启 · $lanIp:${lan.port}',
+            ),
+            value: lan.enabled,
+            onChanged: lan.switching ? null : _onLanProxyChanged,
           ),
-          onTap: _checkAppUpdate,
-        ),
-      ],
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              '家里 Wi-Fi 可用，公共 Wi-Fi 有风险：同一 Wi-Fi 下任何人都能连这个代理、走你的流量；建议保持鉴权开启。',
+            ),
+          ),
+          ListTile(
+            title: const Text('端口'),
+            subtitle: const Text('混合代理（HTTP+SOCKS5）监听端口'),
+            trailing: Text('${lan.port}'),
+            onTap: _showLanPortDialog,
+          ),
+          SwitchListTile(
+            title: const Text('用户名密码鉴权'),
+            subtitle: const Text('开启后连接代理须输用户名和密码'),
+            value: lan.authEnabled,
+            onChanged: _onLanAuthChanged,
+          ),
+          ListTile(
+            title: const Text('用户名'),
+            trailing: Text(lan.username),
+            onTap: _showLanUsernameDialog,
+          ),
+          ListTile(
+            title: const Text('密码'),
+            subtitle: const Text('连接代理时用，点一下查看或修改'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_showLanPassword ? lan.password : '••••••••'),
+                IconButton(
+                  icon: AppIcon(
+                    icon: _showLanPassword
+                        ? AppIcons.eyeOff
+                        : AppIcons.eye,
+                  ),
+                  tooltip: _showLanPassword ? '隐藏密码' : '显示密码',
+                  onPressed: () => setState(
+                    () => _showLanPassword = !_showLanPassword,
+                  ),
+                ),
+              ],
+            ),
+            onTap: _showLanPasswordDialog,
+          ),
+          ListTile(
+            title: const Text('导出诊断包'),
+            subtitle: const Text('版本号、状态、节点名、DNS 配置与最近错误；不含订阅链接、令牌与节点地址'),
+            leading: const AppIcon(icon: AppIcons.bug),
+            onTap: _exportDiagnostics,
+          ),
+          ListTile(
+            title: const Text('连接检测'),
+            subtitle: const Text('只查本机核心与 Clash API，不发外网请求'),
+            leading: const AppIcon(icon: AppIcons.network),
+            onTap: _checkConnectivity,
+          ),
+          ListTile(
+            title: const Text('清除缓存'),
+            subtitle: const Text('清除已测的节点延迟结果'),
+            leading: const AppIcon(icon: AppIcons.trash),
+            onTap: _clearCache,
+          ),
+        ],
       ),
+      const SizedBox(height: AppTokens.spacingMd),
+      const Text('关于', style: TextStyle(fontSize: 16)),
+      const SizedBox(height: AppTokens.spacingXs),
+      ListTile(title: const Text('客户端版本'), trailing: Text(_appVersion)),
+      ListTile(
+        title: const Text('sing-box 核心版本'),
+        trailing: Text(_coreVersion),
+      ),
+      const ListTile(title: Text('面板版本要求'), trailing: Text('≥ 1.3.29')),
+      ListTile(
+        title: const Text('远程配置版本'),
+        trailing: Text(
+          'v${remoteState.config.configVersion}'
+          '${remoteState.offline ? '（上次的配置）' : ''}',
+        ),
+      ),
+      ListTile(
+        title: const Text('检查更新'),
+        subtitle: const Text('拉一次远程配置，品牌与订阅地址跟着换'),
+        // 0.1.4 C 路 P0-3：拉取最坏要几十秒，检查中给进度提示
+        // （RemoteConfigState.checking），避免用户以为没反应而
+        // 重复点；检查中再点也不开第二轮（notifier 等同一轮）。
+        trailing: remoteState.checking
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : null,
+        onTap: remoteState.checking ? null : _checkUpdate,
+      ),
+      ListTile(
+        title: const Text('检查应用更新'),
+        subtitle: Text(
+          updateState.pendingReady && updateState.pendingVersion != null
+              // Windows 上已下载的是 zip：副标题按 Windows 口径写
+              //（0.1.26；安卓那行还是“点击安装”）。
+              ? Platform.isWindows
+                  ? '已下载 v${updateState.pendingVersion}，点击更新并重启'
+                  : '已下载 v${updateState.pendingVersion}，点击安装'
+              : Platform.isWindows
+                  ? '检查 Windows 新版本，有新版下载后自动替换重启'
+                  : '从 GitHub 检查新版本，可下载安装',
+        ),
+        onTap: _checkAppUpdate,
+      ),
+    ],
     );
   }
 
