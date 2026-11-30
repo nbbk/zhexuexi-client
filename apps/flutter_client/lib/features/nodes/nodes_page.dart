@@ -119,6 +119,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           error: s.errorMessage,
           updated: s.lastUpdated,
           testedAt: s.speedTestAt,
+          speedKind: s.speedTestKind,
         ),
       ),
     );
@@ -152,9 +153,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  // 一键测速：只走核心的真实端到端拨测（代理延迟）；
-                  // 开关关着时先为测速拉起核心、不动主开关，测速中
-                  // 禁用防重复点。
+                  // 一键测速：开关开着走核心的真实端到端拨测（代理延迟）；
+                  // 开关关着时 Windows 起测量核心、移动端走直连拨测
+                  // （直连延迟，仅供参考），不动主开关；测速中禁用防重复点。
                   onPressed: !hasNodes || structure.testing
                       ? null
                       : () async {
@@ -206,9 +207,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             ],
           ),
         ),
-        // 测速口径提示：测速只有代理延迟一种口径（0.1.29：走核心的
-        // 真实端到端拨测，不再走直连探测）；没测过时讲清这一点，
-        // 测完后写明上次几点测的、失败的各是什么原因。
+        // 测速口径提示：两种口径（0.1.31：开关开着走核心的真实端到端
+        // 拨测＝代理延迟，开关关着时移动端走直连拨测＝直连延迟）；
+        // 没测过时讲清这一点，测完后写明上次几点测的、是什么口径，
+        // 失败的各是什么原因。
         if (hasNodes)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -218,7 +220,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               0,
             ),
             child: Text(
-              _speedHint(nodes, structure.testedAt),
+              _speedHint(nodes, structure.testedAt, structure.speedKind),
               style: TextStyle(
                 fontSize: 12,
                 color: appThemeTokensOf(context).secondaryText,
@@ -364,16 +366,27 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     if (!ok) _showSnack('「$title」刷新失败，原因见列表');
   }
 
-  /// 测速口径提示文案（0.1.29）：测速只有代理延迟一种口径——走核心的
-  /// 真实端到端拨测；开关关着时测速先拉起核心（Windows 起测量核心，
-  /// 不动主开关；移动端拉不起来时标失败），拨不通的节点显示失败。
-  /// 没测过时讲清口径；测过后写明上次几点测的，失败的按原因分开数。
-  String _speedHint(List<Node> nodes, DateTime? testedAt) {
-    const modes = '测速走核心的真实端到端拨测（代理延迟）；开关关着时测速'
-        '先拉起核心、测完恢复原样，拨不通的节点显示失败。';
+  /// 测速口径提示文案（0.1.31）：两种口径——开关开着（或 Windows
+  /// 测量核心）走核心的真实端到端拨测（代理延迟）；开关关着时
+  /// 移动端走直连拨测（直连延迟，仅供参考）。
+  /// 没测过时讲清这一点；测过后写明上次几点测的、是什么口径，
+  /// 失败的按原因分开数。直连那句要讲清“开开关后再测为代理延迟”，
+  /// 别让用户把直连数当成代理延迟用。
+  String _speedHint(
+    List<Node> nodes,
+    DateTime? testedAt,
+    LatencyKind? speedKind,
+  ) {
+    const modes = '测速走核心的真实端到端拨测（代理延迟）；开关关着时 '
+        'Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），'
+        '拨不通的节点显示失败。';
     if (testedAt == null) return modes;
-    var text = '上次测速 ${_formatTime(testedAt)} · 代理延迟'
-        '（走核心的真实端到端拨测）。';
+    final kind = speedKind ?? LatencyKind.proxy;
+    var text = kind == LatencyKind.direct
+        ? '上次测速 ${_formatTime(testedAt)} · 直连延迟'
+            '（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。'
+        : '上次测速 ${_formatTime(testedAt)} · 代理延迟'
+            '（走核心的真实端到端拨测）。';
     final failed = nodes.where((n) => n.latencyFailed).toList();
     if (failed.isNotEmpty) {
       final byReason = <String, int>{};
@@ -1078,6 +1091,7 @@ class _NodeRow extends ConsumerWidget {
         if (current == null) return null;
         return (
           latencyMs: current.latencyMs,
+          latencyKind: current.latencyKind,
           failed: current.latencyFailed,
           failureReason: current.latencyFailureReason,
           latencyAt: current.latencyAt,
@@ -1088,6 +1102,7 @@ class _NodeRow extends ConsumerWidget {
       }),
     );
     final latencyMs = live?.latencyMs ?? node.latencyMs;
+    final latencyKind = live?.latencyKind ?? node.latencyKind;
     final failed = live?.failed ?? node.latencyFailed;
     final failureReason = live?.failureReason ?? node.latencyFailureReason;
     final latencyAt = live?.latencyAt ?? node.latencyAt;
@@ -1182,6 +1197,7 @@ class _NodeRow extends ConsumerWidget {
                 _LatencyChip(
                   node: node,
                   latencyMs: latencyMs,
+                  latencyKind: latencyKind,
                   failed: failed,
                   failureReason: failureReason,
                   testingThis: testingThis,
@@ -1252,6 +1268,7 @@ class _LatencyChip extends ConsumerWidget {
   const _LatencyChip({
     required this.node,
     required this.latencyMs,
+    required this.latencyKind,
     required this.failed,
     required this.failureReason,
     required this.testingThis,
@@ -1262,6 +1279,10 @@ class _LatencyChip extends ConsumerWidget {
 
   final Node node;
   final int? latencyMs;
+
+  /// 这次延迟的口径（代理延迟 / 直连延迟）：tooltip 按它写，
+  /// 别把直连数说成代理延迟。
+  final LatencyKind latencyKind;
   final bool failed;
 
   /// 失败原因（“超时不可达”“连接失败”等，见 [Node.latencyFailureReason]）；
@@ -1323,7 +1344,10 @@ class _LatencyChip extends ConsumerWidget {
         : latencyMs != null
         ? stale
               ? '${_staleAgoText(latencyAt)}测的延迟（已过期），点一下重测'
-              : '代理延迟：走核心的真实端到端拨测'
+              : latencyKind == LatencyKind.direct
+                  ? '直连延迟：开关未开时直连 TCP 握手量的，仅供参考；'
+                      '开开关后再测为代理延迟'
+                  : '代理延迟：走核心的真实端到端拨测'
         : failed
         ? failureReason != null
               ? '测速失败：$failureReason，点一下重测'

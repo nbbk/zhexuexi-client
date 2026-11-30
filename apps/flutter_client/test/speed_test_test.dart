@@ -21,6 +21,7 @@ import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
+import 'package:zhexuexi_client/services/direct_latency_probe.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/services/speed_result_store.dart';
 import 'package:zhexuexi_client/services/speed_test_core.dart';
@@ -81,7 +82,7 @@ class _StubCoreService extends CoreService {
   int stopCalls = 0;
 
   @override
-  Future<void> start() async {
+  Future<void> start({bool isRetry = false}) async {
     startCalls++;
   }
 
@@ -197,6 +198,21 @@ class _FakeMeasurementOps implements MeasurementCoreOps {
   }
 }
 
+/// 直连探测桩（0.1.31）：按地址给数，不真拨号。
+/// 203.0.113.1→120、.2→64、.3→190、.4→null（探不通）、
+/// .5（grpc 节点）→95：直连不看配置有没有出站，只拨地址端口，
+/// 所以 grpc 节点也能测到。数与代理延迟表（300/86/210）不同，
+/// 断言能分清走的是哪条路。
+class _FakeDirectProbe extends DirectLatencyProbe {
+  _FakeDirectProbe(this.byAddress);
+
+  final Map<String, int?> byAddress;
+
+  @override
+  Future<int?> probe(Node node, {required Duration timeout}) async =>
+      byAddress[node.address];
+}
+
 /// 测量核心的源配置（桩核心的 currentConfigJson）：带 TUN 入站与
 /// 9090 控制器——测量配置须把 TUN 去掉、控制器换到空闲端口。
 const _measurementSourceConfig = '''
@@ -275,8 +291,9 @@ void main() {
   late _StubCoreService core;
   late _StubSubscriptionService subscription;
   late _FakeMeasurementOps measurementOps;
+  late _FakeDirectProbe directProbe;
   // 0.1.29：平台开关——默认 Windows（测量核心能起），非 Windows
-  // 的用例把它置 false（测速按失败标原因）。
+  // 的用例把它置 false（0.1.31：改走直连拨测兜底，不再按失败标原因）。
   late bool isWindowsValue;
   late ProviderContainer container;
   late String baseUrl;
@@ -312,6 +329,8 @@ void main() {
           speedResultStoreProvider.overrideWithValue(
             SpeedResultStore(prefs: testPrefs),
           ),
+          // 0.1.31：直连探测走桩（按地址给数，不真拨号）。
+          directLatencyProbeProvider.overrideWithValue(directProbe),
         ],
       );
 
@@ -414,6 +433,13 @@ void main() {
     core = _StubCoreService()
       ..currentConfigJsonValue = _measurementSourceConfig;
     measurementOps = _FakeMeasurementOps()..apiBaseUrl = baseUrl;
+    directProbe = _FakeDirectProbe({
+      '203.0.113.1': 120,
+      '203.0.113.2': 64,
+      '203.0.113.3': 190,
+      '203.0.113.4': null,
+      '203.0.113.5': 95,
+    });
     isWindowsValue = true;
     subscription = _StubSubscriptionService()..nodes = _fiveNodes();
     container = buildContainer();
@@ -510,7 +536,7 @@ void main() {
     expect(byName['grpc-直连']!.latencyFailureReason, '暂不支持测速');
   });
 
-  test('一键测速：核心未启动（非 Windows）时按失败标原因，不调 API', () async {
+  test('一键测速：核心未启动（非 Windows）时走直连拨测兜底，出数不报核心未启动', () async {
     isWindowsValue = false;
     core.statusValue = CoreStatus.stopped;
     final notifier = await loadNodes();
@@ -521,22 +547,30 @@ void main() {
     expect(state.speedTestedCount, 5);
     expect(state.speedTestTotal, 5);
     expect(state.speedTestAt, isNotNull);
-    // 移动端没有无副作用拉起的路：全部节点按失败标原因，
-    // 不悄悄回落直连探测（delay 接口一次没调）。
-    expect(state.speedTestError, '核心未启动，打开代理开关后再测速');
-    expect(measurementOps.starts, 0);
+    // 兜底：不是失败——横幅错误为空，口径记 direct。
+    expect(state.speedTestError, isNull);
+    expect(state.speedTestKind, LatencyKind.direct);
+    // 没调 Clash API、没起测量核心、没动主开关。
     expect(delayHits, 0);
+    expect(measurementOps.starts, 0);
     expect(core.startCalls, 0);
     expect(core.stopCalls, 0);
     final byName = {for (final n in state.nodes) n.name: n};
-    for (final node in byName.values) {
-      expect(node.latencyMs, isNull);
-      expect(node.latencyFailed, isTrue);
-      expect(
-        node.latencyFailureReason,
-        '核心未启动，打开代理开关后再测速',
-      );
-    }
+    // 直连的数（与代理延迟表 300/86/210 不同，证明走的是直连探测器）：
+    // 香港 120、智利 64、日本 190；口径都是 direct。
+    expect(byName['香港-中转']!.latencyMs, 120);
+    expect(byName['香港-中转']!.latencyKind, LatencyKind.direct);
+    expect(byName['智利-直连']!.latencyMs, 64);
+    expect(byName['智利-直连']!.latencyKind, LatencyKind.direct);
+    expect(byName['日本-直连']!.latencyMs, 190);
+    expect(byName['日本-直连']!.latencyKind, LatencyKind.direct);
+    // grpc 节点：直连不看配置有没有出站，只拨地址端口，也能测到。
+    expect(byName['grpc-直连']!.latencyMs, 95);
+    expect(byName['grpc-直连']!.latencyKind, LatencyKind.direct);
+    // 坏节点：探不通，标失败、原因连接失败。
+    expect(byName['坏节点-直连']!.latencyMs, isNull);
+    expect(byName['坏节点-直连']!.latencyFailed, isTrue);
+    expect(byName['坏节点-直连']!.latencyFailureReason, '连接失败');
   });
 
   test('一键测速：测量核心起不来时按失败标原因', () async {
@@ -1038,6 +1072,33 @@ void main() {
       expect(state.speedTestAt, isNotNull);
     });
 
+    test('核心未启动（非 Windows）：单个测速走直连兜底，不调主开关', () async {
+      isWindowsValue = false;
+      core.statusValue = CoreStatus.stopped;
+      final notifier = await loadNodes();
+      final nodes = container.read(nodesProvider).nodes;
+      final target = nodes.firstWhere((n) => n.name == '智利-直连');
+      expect(await notifier.testSingleSpeed(target), isTrue);
+      final state = container.read(nodesProvider);
+      expect(delayHits, 0);
+      expect(measurementOps.starts, 0);
+      expect(core.startCalls, 0);
+      expect(core.stopCalls, 0);
+      expect(target.latencyMs, 64);
+      expect(target.latencyKind, LatencyKind.direct);
+      expect(target.latencyFailed, isFalse);
+      expect(state.speedTestKind, LatencyKind.direct);
+      expect(state.speedTestError, isNull);
+      // 其他行没测过：延迟还是 null、没标失败。
+      for (final n in state.nodes) {
+        if (n.name == '智利-直连') continue;
+        expect(n.latencyMs, isNull);
+        expect(n.latencyFailed, isFalse);
+      }
+      expect(state.testingSingleNodeKey, isNull);
+      expect(state.speedTestAt, isNotNull);
+    });
+
     test('一键测速进行中：单个测试直接返回 false，不打架', () async {
       core.statusValue = CoreStatus.started;
       final notifier = await loadNodes();
@@ -1106,6 +1167,27 @@ void main() {
       expect(restoredByName['日本-直连']!.latencyMs, 210);
       expect(restoredByName['智利-直连']!.latencyAt, isNotNull);
       expect(restoredByName['坏节点-直连']!.latencyMs, isNull);
+    });
+
+    test('直连测到的延迟不落盘：重启/刷新后不恢复（0.1.31）', () async {
+      isWindowsValue = false;
+      core.statusValue = CoreStatus.stopped;
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      // 内存里有直连的数，落盘里一条没有。
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['智利-直连']!.latencyMs, 64);
+      expect(byName['智利-直连']!.latencyKind, LatencyKind.direct);
+      expect(await store().loadAll(), isEmpty);
+      // 重启＋刷新：直连数不恢复（只活在内存里），也不污染代理延迟。
+      container.dispose();
+      container = buildContainer();
+      await container.read(nodesProvider.notifier).refresh();
+      final restored = container.read(nodesProvider).nodes;
+      expect(restored.length, 5);
+      expect(restored.every((n) => n.latencyMs == null), isTrue);
     });
 
     test('过期：40 分钟前的结果恢复回来但算过期，自动选择重测', () async {

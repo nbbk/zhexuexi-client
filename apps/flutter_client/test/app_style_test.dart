@@ -600,10 +600,26 @@ void main() {
             (w) =>
                 w is Image &&
                 w.image is AssetImage &&
-                (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+                (w.image as AssetImage).assetName ==
+                    'assets/logo/logo_no_arcs.png',
           ),
         ),
         findsNWidgets(2),
+      );
+      // 0.1.31：三道弧单独成层（每层图标 3 张，两层共 6 张）。
+      expect(
+        find.descendant(
+          of: iconFinder,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Image &&
+                w.image is AssetImage &&
+                (w.image as AssetImage).assetName.startsWith(
+                  'assets/logo/logo_arc_',
+                ),
+          ),
+        ),
+        findsNWidgets(6),
       );
       expect(
         find.descendant(
@@ -696,10 +712,26 @@ void main() {
             (w) =>
                 w is Image &&
                 w.image is AssetImage &&
-                (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+                (w.image as AssetImage).assetName ==
+                    'assets/logo/logo_no_arcs.png',
           ),
         ),
         findsOneWidget,
+      );
+      // 0.1.31：三道弧单独成层（3 张）。
+      expect(
+        find.descendant(
+          of: logoIcon,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Image &&
+                w.image is AssetImage &&
+                (w.image as AssetImage).assetName.startsWith(
+                  'assets/logo/logo_arc_',
+                ),
+          ),
+        ),
+        findsNWidgets(3),
       );
       expect(
         find.descendant(

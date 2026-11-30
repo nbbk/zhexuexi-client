@@ -356,14 +356,27 @@ void main() {
         ),
       );
       // 0.1.30 起关态也是真实 Logo 图（去色＋变暗），不再是手绘。
+      // 0.1.31：底图去弧、三道弧单独成层。
       expect(
         find.byWidgetPredicate(
           (w) =>
               w is Image &&
               w.image is AssetImage &&
-              (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+              (w.image as AssetImage).assetName ==
+                  'assets/logo/logo_no_arcs.png',
         ),
         findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Image &&
+              w.image is AssetImage &&
+              (w.image as AssetImage).assetName.startsWith(
+                'assets/logo/logo_arc_',
+              ),
+        ),
+        findsNWidgets(3),
       );
       expect(
         find.byWidgetPredicate(
@@ -372,13 +385,29 @@ void main() {
         findsNothing,
       );
       // 关态：去色（ColorFiltered 灰度）＋变暗（Opacity 0.45）。
+      // 0.1.31：三道弧层关态各包一个 Opacity 0.25（淡轮廓），
+      // 加外层 0.45 共 4 个 Opacity——取外层那个断言 0.45。
       final icon = find.byType(PowerButtonIcon);
       expect(
         find.descendant(of: icon, matching: find.byType(ColorFiltered)),
         findsOneWidget,
       );
+      expect(
+        find.descendant(
+          of: icon,
+          matching: find.byWidgetPredicate(
+            (w) => w is Opacity && w.opacity == 0.25,
+          ),
+        ),
+        findsNWidgets(3),
+      );
       final opacity = tester.widget<Opacity>(
-        find.descendant(of: icon, matching: find.byType(Opacity)),
+        find.descendant(
+          of: icon,
+          matching: find.byWidgetPredicate(
+            (w) => w is Opacity && w.opacity == 0.45,
+          ),
+        ),
       );
       expect(opacity.opacity, 0.45);
     });
@@ -396,14 +425,27 @@ void main() {
         ),
       );
       // 0.1.30 起开态是真实 Logo 图（全彩），不再是手绘 CustomPaint。
+      // 0.1.31：底图去弧、三道弧单独成层。
       expect(
         find.byWidgetPredicate(
           (w) =>
               w is Image &&
               w.image is AssetImage &&
-              (w.image as AssetImage).assetName == 'assets/logo/logo.png',
+              (w.image as AssetImage).assetName ==
+                  'assets/logo/logo_no_arcs.png',
         ),
         findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Image &&
+              w.image is AssetImage &&
+              (w.image as AssetImage).assetName.startsWith(
+                'assets/logo/logo_arc_',
+              ),
+        ),
+        findsNWidgets(3),
       );
       expect(
         find.byWidgetPredicate(

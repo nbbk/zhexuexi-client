@@ -324,6 +324,19 @@ class AppUpdater {
   /// 读待安装记录（不校验文件；给设置页刷新行状态用）。
   Future<PendingUpdate?> pendingRecord() => _pendingStore.read();
 
+  /// 读上次 Windows 自更新的失败标记（没有时 null；非 Windows
+  /// 返回 null）。main.dart 启动时调：标记的版本比本机新时弹原因，
+  /// 已追上时静默清掉（见 main.dart `_showLastUpdateFailure`）。
+  Future<UpdateFailure?> readUpdateFailure() async {
+    final windowsSelfUpdater = _windowsSelfUpdater;
+    if (windowsSelfUpdater == null) return null;
+    return WindowsSelfUpdater.readUpdateFailure();
+  }
+
+  /// 清掉一条失败标记（已显示过，不再重复弹）。
+  Future<void> clearUpdateFailure(UpdateFailure failure) =>
+      WindowsSelfUpdater.clearUpdateFailure(failure);
+
   /// 校验通过的待安装包（可直接调安装，不用重下）：
   /// - 没有记录 → null；
   /// - 版本已追上（已装上，或装了更新的版）→ 删包清记录，返回 null；

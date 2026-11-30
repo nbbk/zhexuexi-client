@@ -12,6 +12,7 @@ import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
+import 'package:zhexuexi_client/core/windows_port_owner.dart';
 
 /// 插件 fake：只记调用、不碰平台通道，状态由测试手动推。
 class _FakePlugin extends FlutterSingBox {
@@ -65,6 +66,30 @@ class _FakePlugin extends FlutterSingBox {
   Future<void> close() async {
     await _stateController.close();
     await _logController.close();
+  }
+}
+
+/// 端口归属 fake（0.1.31）：[owner] 是当前占着端口的进程；
+/// killPid 成功时清掉它（模拟端口被释放），失败时留着。
+class _FakePortOwner extends WindowsPortOwner {
+  _FakePortOwner({this.owner, this.killSucceeds = true})
+    : super(
+        runner: (_, _) async => ProcessResult(0, 0, '', ''),
+        isWindows: true,
+      );
+
+  PortOwner? owner;
+  bool killSucceeds;
+  int killCalls = 0;
+
+  @override
+  Future<PortOwner?> findOwner(int port) async => owner;
+
+  @override
+  Future<bool> killPid(int pid) async {
+    killCalls++;
+    if (killSucceeds) owner = null;
+    return killSucceeds;
   }
 }
 
@@ -185,6 +210,7 @@ void main() {
     Duration probeRetryDelay = Duration.zero,
     Future<bool> Function()? realTrafficProbe,
     Duration sampleInterval = const Duration(seconds: 20),
+    WindowsPortOwner? portOwner,
   }) => CoreService(
     plugin: plugin,
     validator: validator,
@@ -197,6 +223,7 @@ void main() {
     probeRetryDelay: probeRetryDelay,
     realTrafficProbe: realTrafficProbe ?? () async => true,
     sampleInterval: sampleInterval,
+    portOwner: portOwner,
   );
 
   group('applyNodes', () {
@@ -895,6 +922,117 @@ void main() {
       final row = service.samplingTimeline.first;
       expect(row, contains('TUN 无连接'));
       expect(row, contains('direct：1条'));
+      service.dispose();
+    });
+  });
+
+  group('bind 失败诊断与回收（0.1.31）', () {
+    // 用户 0.1.30 真机原报错：2080 被旧 sing-box 占着。
+    const bindError =
+        'start failed: sing-box exited: exit status 1; recent output: '
+        'FATAL[0000] start service: start inbound: start inbound/mixed[mixed-in]: '
+        'listen tcp 127.0.0.1:2080: bind: Only one usage of each socket address '
+        '(protocol/network address/port) is normally permitted.';
+
+    /// 等条件成立（最长 [timeout]），不等就失败——诊断是异步跑的
+    ///（查端口＋等 1 秒＋重试），不能只 pump 两拍。
+    Future<void> waitFor(
+      bool Function() condition, {
+      Duration timeout = const Duration(seconds: 6),
+    }) async {
+      final deadline = DateTime.now().add(timeout);
+      while (!condition()) {
+        if (DateTime.now().isAfter(deadline)) {
+          fail('条件在 ${timeout.inSeconds} 秒内没成立');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<CoreService> startedService({
+      WindowsPortOwner? portOwner,
+    }) async {
+      final service = makeService(portOwner: portOwner);
+      await service.init();
+      final applied = await service.applyNodes([_node('甲-直连')]);
+      expect(applied.ok, isTrue);
+      await service.start();
+      await _pumpEvents();
+      expect(service.status, CoreStatus.started);
+      return service;
+    }
+
+    test('占着 2080 的是自家旧 sing-box：回收后自动再起一次', () async {
+      final owner = _FakePortOwner(
+        owner: const PortOwner(pid: 999, imageName: 'sing-box.exe'),
+      );
+      final service = await startedService(portOwner: owner);
+      final startCallsBefore = plugin.startCalls;
+      plugin.emit(const ProxyStopped(errMessage: bindError));
+      // 不断言中间的 error 状态：诊断是 unawaited 异步跑的，它调
+      // stopVpn 那一下会把状态先翻成 stopped，中间态竞态、不断言。
+      // 也不能直接等 started：emit 是异步送达，刚 emit 完状态还是
+      // 上一轮的 started，会假阳性。先等 stopCalls==1（诊断已开始
+      // 的稳定信号），再等回收完回到 started。
+      await waitFor(() => plugin.stopCalls == 1);
+      await waitFor(() => service.status == CoreStatus.started);
+      // 诊断跑完：stopVpn 停过一次、按 PID 杀过一次、又起了一次。
+      expect(plugin.stopCalls, 1);
+      expect(owner.killCalls, 1);
+      expect(plugin.startCalls, startCallsBefore + 1);
+      expect(service.lastError, isNull);
+      service.dispose();
+    });
+
+    test('占着 2080 的是别的程序：报进程名、不回收、不重试', () async {
+      final owner = _FakePortOwner(
+        owner: const PortOwner(pid: 111, imageName: 'nginx.exe'),
+      );
+      final service = await startedService(portOwner: owner);
+      final startCallsBefore = plugin.startCalls;
+      plugin.emit(const ProxyStopped(errMessage: bindError));
+      await waitFor(
+        () =>
+            service.lastError != null &&
+            service.lastError!.contains('nginx.exe'),
+      );
+      expect(service.lastError, contains('PID 111'));
+      expect(service.lastError, contains('请先关掉它'));
+      expect(plugin.stopCalls, 0);
+      expect(owner.killCalls, 0);
+      expect(plugin.startCalls, startCallsBefore);
+      service.dispose();
+    });
+
+    test('回收失败（杀不掉）：报手动处理办法、不无限重试', () async {
+      final owner = _FakePortOwner(
+        owner: const PortOwner(pid: 999, imageName: 'sing-box.exe'),
+        killSucceeds: false,
+      );
+      final service = await startedService(portOwner: owner);
+      final startCallsBefore = plugin.startCalls;
+      plugin.emit(const ProxyStopped(errMessage: bindError));
+      await waitFor(
+        () =>
+            service.lastError != null &&
+            service.lastError!.contains('taskkill'),
+      );
+      expect(service.lastError, contains('PID 999'));
+      expect(plugin.startCalls, startCallsBefore);
+      service.dispose();
+    });
+
+    test('不是 bind 报错：不诊断、原样保留', () async {
+      final owner = _FakePortOwner(
+        owner: const PortOwner(pid: 999, imageName: 'sing-box.exe'),
+      );
+      final service = await startedService(portOwner: owner);
+      plugin.emit(const ProxyStopped(errMessage: '核心崩溃'));
+      await _pumpEvents();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(service.lastError, '核心崩溃');
+      expect(plugin.startCalls, 1);
+      expect(owner.killCalls, 0);
       service.dispose();
     });
   });

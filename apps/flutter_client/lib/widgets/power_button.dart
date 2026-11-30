@@ -9,9 +9,9 @@ import '../core/app_tokens.dart';
 /// 大开关的中心图标（可替换组件，图标由参数传入）。
 ///
 /// 不要传统电源符号（⏻）：默认放真实 Logo（[PowerButtonLogo]，
-/// assets/logo/logo.png，哲人脸＋月桂＋三道信号弧都在图里），
-/// 不再用手绘近似版；定稿图标以后由 [icon] 传入替换即可，
-/// 按钮实现不用改。
+/// 去弧底图＋三道弧分层，哲人脸＋月桂＋三道信号弧都在，
+/// 弧跟呼吸走、逐圈亮起），不再用手绘近似版；定稿图标以后由 [icon]
+/// 传入替换即可，按钮实现不用改。
 /// 开/关只换 Logo 的呈现：开是全彩高亮，关是去色变暗只剩淡轮廓。
 class PowerButtonIcon extends StatelessWidget {
   const PowerButtonIcon({
@@ -34,9 +34,21 @@ class PowerButtonIcon extends StatelessWidget {
   /// 是否已连接：开时 Logo 全彩、关时去色变暗只剩淡轮廓。
   final bool isOn;
 
-  /// 呼吸动画（按钮的呼吸控制器）：Logo 是静态图，传了只做整体
-  /// 透明度轻微起伏，不拆弧逐圈点亮；不传时静态全亮。
+  /// 呼吸动画（按钮的呼吸控制器）：开时 Logo 整体透明度轻微起伏，
+  /// 三道弧各跟呼吸走、错开 1/3 周期逐圈亮起（见 [arcAlpha]）；
+  /// 不传时弧全亮、静态。
   final Animation<double>? animation;
+
+  /// 某道弧在呼吸进度 [progress]（0–1）下的透明度。
+  ///
+  /// 与旧手绘 [SignalPhilosopherPainter] 同式：每道错开 1/3 周期，
+  /// 逐圈亮起。最暗的那道按 0→1→2 轮换（progress 0、1/3、2/3 时
+  /// 依次是第 0、1、2 道最暗）。
+  static double arcAlpha(double progress, int index) {
+    final pulse =
+        0.5 - 0.5 * math.cos(2 * math.pi * (progress - index / 3));
+    return 0.45 + 0.55 * pulse;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,13 +59,23 @@ class PowerButtonIcon extends StatelessWidget {
   }
 }
 
-/// 开关中心图标：真实 Logo（0.1.30 起，不再用手绘近似版）。
+/// 开关中心图标：真实 Logo（0.1.30 起，不再用手绘近似版；0.1.31 起
+/// 底图去弧、三道弧单独成层）。
 ///
-/// - 开：全彩高亮；
-/// - 关：去色＋变暗，只剩淡轮廓（与旧版关态“淡轮廓”同一语义）；
-/// - 开且有呼吸控制器时，整体透明度随呼吸轻微起伏（0.92–1.0），
-///   不把 Logo 的弧拆开逐圈点亮——静态图拆不开。
-/// Logo 自带深蓝底，裁成圆形放进圆形按钮里。
+/// 底图是去弧版 Logo（logo_no_arcs.png，脸＋月桂，弧已抠掉）；三道弧
+/// 是原图像素切出来的三层透明图（logo_arc_0/1/2.png，内→外），与底图
+/// 同尺寸同位置叠加，全亮叠加后与原图逐像素一致（派生脚本见
+/// 031-invest/derive-logo-arcs-031.py）。必须拆开成层：静态图上的弧
+/// 本身没法变暗，叠一层只会更亮，只有拆开才能做明暗、恢复以前的
+/// 逐圈亮起。
+///
+/// - 放大：图在 clip 内放大 [logoScale] 倍（脸高占图 50%，1.3 倍后占
+///   按钮约 65%）；实测全部金色像素离图心 ≤0.31，1.3 倍后离钮心
+///   ≤0.40 < 0.5，三道弧不被圆 clip 切掉；
+/// - 开：全彩高亮，弧透明度跟呼吸走（[PowerButtonIcon.arcAlpha]）、
+///   每道错开 1/3 周期；减弱动态时弧全亮；
+/// - 关：去色＋变暗，只剩淡轮廓（弧另按 [offArcAlpha] 再压一档，
+///   与旧手绘关态同值）。
 class _PowerButtonLogo extends StatelessWidget {
   const _PowerButtonLogo({
     required this.size,
@@ -61,7 +83,17 @@ class _PowerButtonLogo extends StatelessWidget {
     this.animation,
   });
 
-  static const String asset = 'assets/logo/logo.png';
+  static const String baseAsset = 'assets/logo/logo_no_arcs.png';
+
+  static const List<String> arcAssets = [
+    'assets/logo/logo_arc_0.png',
+    'assets/logo/logo_arc_1.png',
+    'assets/logo/logo_arc_2.png',
+  ];
+
+  static const double logoScale = 1.3;
+
+  static const double offArcAlpha = 0.25;
 
   /// 去色矩阵（Rec.709 亮度）：关态把 Logo 的金/蓝都压成灰。
   static const _grayscale = ColorFilter.matrix(<double>[
@@ -77,10 +109,44 @@ class _PowerButtonLogo extends StatelessWidget {
 
   final Animation<double>? animation;
 
+  Widget _layerImage(String asset) =>
+      Image.asset(asset, width: size, height: size, fit: BoxFit.cover);
+
+  /// 三道弧层：开且有呼吸控制器时各跟呼吸走；开且无控制器时全亮；
+  /// 关时统一压到 [offArcAlpha]（再由外层去色＋变暗）。
+  List<Widget> _arcLayers() {
+    if (!isOn) {
+      return [
+        for (final asset in arcAssets)
+          Opacity(opacity: offArcAlpha, child: _layerImage(asset)),
+      ];
+    }
+    final anim = animation;
+    if (anim == null) {
+      return [for (final asset in arcAssets) _layerImage(asset)];
+    }
+    return [
+      for (var i = 0; i < arcAssets.length; i++)
+        AnimatedBuilder(
+          animation: anim,
+          builder: (context, child) => Opacity(
+            opacity: PowerButtonIcon.arcAlpha(anim.value, i),
+            child: child,
+          ),
+          child: _layerImage(arcAssets[i]),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final logo = ClipOval(
-      child: Image.asset(asset, width: size, height: size, fit: BoxFit.cover),
+      child: Transform.scale(
+        scale: logoScale,
+        child: Stack(
+          children: [_layerImage(baseAsset), ..._arcLayers()],
+        ),
+      ),
     );
     if (!isOn) {
       return Opacity(
@@ -456,6 +522,10 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
               // 中心图标：开是全彩 Logo、关是去色变暗的 Logo，两层
               // 250ms 交叉淡入淡出。开的那层接呼吸控制器，Logo 整体
               // 透明度轻微起伏；减弱动态时不接控制器，Logo 静态全亮。
+              // 图标尺寸＝按钮直径（0.1.31）：PowerButtonIcon 默认
+              // 只有 48，不传 size 时 120 的盘面里脸只有约 26%，
+              // 用户报的“脸太小”修不到；传满后脸高占盘面约 65%
+              //（图内 1.3 倍，见 _PowerButtonLogo.logoScale）。
               child: Stack(
                 alignment: Alignment.center,
                 children: [
@@ -465,6 +535,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
                     child: PowerButtonIcon(
                       icon: widget.icon,
                       color: brightIconColor,
+                      size: widget.size,
                       isOn: true,
                       animation: reduceMotion ? null : _controller,
                     ),
@@ -475,6 +546,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
                     child: PowerButtonIcon(
                       icon: widget.icon,
                       color: darkIconColor,
+                      size: widget.size,
                       isOn: false,
                     ),
                   ),

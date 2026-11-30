@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1.30+31
+version: 0.1.31+32
 
 environment:
   sdk: ^3.14.0
@@ -116,6 +116,13 @@ flutter:
   assets:
     # 包内默认品牌：Logo v1（远程配置里的 brand.logo_url 优先，加载失败回退这里）
     - assets/logo/logo.png
+    # 0.1.31：开关专用——去弧底图＋三道弧分层（与 logo.png 同源，见
+    # 031-invest/derive-logo-arcs-031.py；开关用这四张，托盘与
+    # app_shell 继续用 logo.png）。
+    - assets/logo/logo_no_arcs.png
+    - assets/logo/logo_arc_0.png
+    - assets/logo/logo_arc_1.png
+    - assets/logo/logo_arc_2.png
     # 包内默认品牌变量（阶段 0 占位；远程配置拉到后以远程为准，见 lib/brand/）
     - assets/brand.json
 

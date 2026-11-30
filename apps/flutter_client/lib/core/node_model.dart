@@ -61,6 +61,24 @@ extension NodeProtocolLabel on NodeProtocol {
 /// 节点来源：中转节点走中转机，直连节点直连落地。
 enum NodeSource { relay, direct }
 
+/// 测速延迟的口径（0.1.31）。
+enum LatencyKind {
+  /// 代理延迟：走核心的真实端到端拨测（Clash API delay）。
+  proxy,
+
+  /// 直连延迟：开关关着时移动端直连 TCP 握手量的，
+  /// 仅供参考、不落盘。
+  direct,
+}
+
+extension LatencyKindLabel on LatencyKind {
+  /// 界面上显示的口径名。
+  String get label => switch (this) {
+    LatencyKind.proxy => '代理延迟',
+    LatencyKind.direct => '直连延迟',
+  };
+}
+
 class Node {
   Node({
     required this.name,
@@ -188,8 +206,12 @@ class Node {
 
   /// 测速延迟（毫秒）；null 表示未测速。
   ///
-  /// 只有代理延迟一种口径（0.1.29：走核心的真实端到端拨测）。
+  /// 口径见 [latencyKind]：代理延迟（0.1.29 起走核心的真实端到端
+  /// 拨测）或直连延迟（0.1.31：开关关着时移动端直连 TCP 握手量）。
   int? latencyMs;
+
+  /// 这次延迟的口径（默认代理延迟；直连测到时改 direct）。
+  LatencyKind latencyKind = LatencyKind.proxy;
 
   /// 测速失败（核心里没有该出站、超时、目标不可达等）；
   /// 与 [latencyMs] 为 null 的“未测速”区分开：失败的节点标灰、

@@ -1,5 +1,6 @@
 // 应用内更新（双通道：GitHub 主通道＋自托管备通道）的单元测试。
 // 不碰真网络：GitHub 用拦截器 fake Dio，下载用本机回环 HttpServer。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -1673,6 +1674,7 @@ void main() {
         exeName: '哲学系.exe',
         backupDir: r'C:\app\backup-1.2.3',
         logFile: r'C:\app\update-1.2.3.log',
+        failedFile: r'C:\app\update-1.2.3.failed',
         version: '1.2.3',
       );
       expect(script, contains(r'$pidToWait = 12345'));
@@ -1682,15 +1684,29 @@ void main() {
       expect(script, contains(r'D:\哲学系'));
       expect(script, contains(r'C:\app\backup-1.2.3'));
       expect(script, contains(r'C:\app\update-1.2.3.log'));
+      expect(script, contains(r'C:\app\update-1.2.3.failed'));
       expect(script, contains('哲学系.exe'));
-      expect(script, contains('Move-Item -Destination \$backupDir'));
-      expect(script, contains('Copy-Item -Destination \$installDir'));
+      expect(script, contains(r'Move-Item -LiteralPath $item.FullName'));
+      expect(script, contains(r'-Destination $backupDir'));
+      expect(script, contains(r'Copy-Item -LiteralPath $item.FullName'));
+      expect(script, contains(r'-Destination $installDir'));
       expect(script, contains('已恢复旧版'));
       expect(script, contains('Start-Process'));
       expect(
         script,
         contains(r'Remove-Item -LiteralPath $PSCommandPath'),
       );
+      // 0.1.31 加固：失败写标记＋拉起旧版、备份搬一半能搬回、
+      // 每项重试 3 次、等进程按 PID＋exe 路径双重确认。
+      expect(script, contains('Write-FailedMarker'));
+      expect(script, contains('update-1.2.3.failed'));
+      expect(script, contains('备份旧版失败，搬回已备份的文件'));
+      expect(script, contains('失败也要把旧版拉起来'));
+      expect(script, contains(r'$i -le 3'));
+      expect(script, contains('已被其它程序复用'));
+      // 0.1.31（⑤）：替换文件前先杀残留 sing-box——应用退出时没退
+      // 干净的旧核心既锁安装文件夹、又占着 2080，脚本里再杀一次兜底。
+      expect(script, contains('taskkill /F /IM sing-box.exe'));
     });
 
     test('updater 脚本生成：路径里的单引号按 PowerShell 规矩双写', () {
@@ -1701,6 +1717,7 @@ void main() {
         exeName: '哲学系.exe',
         backupDir: r'C:\app\backup',
         logFile: r'C:\app\update.log',
+        failedFile: r'C:\app\update.failed',
         version: '1.2.3',
       );
       expect(script, contains(r"'C:\app''s\staging'"));
@@ -1726,6 +1743,8 @@ void main() {
       ZipExtractor? extractor,
       WindowsUpdateRunner? runner,
       bool isWindows = true,
+      Future<void> Function()? beforeExit,
+      Duration? beforeExitTimeout,
     }) {
       return WindowsSelfUpdater(
         downloadDir: () async => tmpDir,
@@ -1734,6 +1753,8 @@ void main() {
         isWindows: isWindows,
         currentPid: () => 12345,
         executablePath: () => '${installDir.path}/哲学系.exe',
+        beforeExit: beforeExit,
+        beforeExitTimeout: beforeExitTimeout ?? const Duration(seconds: 15),
       );
     }
 
@@ -1761,6 +1782,8 @@ void main() {
       expect(script, contains('staging-1.2.3'));
       expect(script, contains(installDir.path));
       expect(script, contains('哲学系.exe'));
+      // 0.1.31：脚本里带失败标记路径（失败时写标记、重开后应用读它）。
+      expect(script, contains('update-1.2.3.failed'));
       // fake 调起器没真跑脚本：安装目录里的旧文件还在。
       expect(
         await File('${installDir.path}/old.txt').readAsString(),
@@ -1770,6 +1793,51 @@ void main() {
         await File('${tmpDir.path}/staging-1.2.3/哲学系.exe').exists(),
         isTrue,
       );
+    });
+
+    test('更新前收尾（0.1.31⑤）：beforeExit 在调起脚本之前跑', () async {
+      final runner = _FakeWindowsUpdateRunner();
+      var beforeExitRan = false;
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      await updaterWith(
+        runner: runner,
+        beforeExit: () async {
+          // 收尾跑时脚本还没调起（runner.calls 还是 0）。
+          expect(runner.calls, 0);
+          beforeExitRan = true;
+        },
+      ).applyUpdate(zipFile: zip, version: '1.2.3');
+      expect(beforeExitRan, isTrue);
+      expect(runner.calls, 1);
+    });
+
+    test('更新前收尾抛错也不拦更新', () async {
+      final runner = _FakeWindowsUpdateRunner();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      await updaterWith(
+        runner: runner,
+        beforeExit: () async {
+          throw StateError('停核心失败');
+        },
+      ).applyUpdate(zipFile: zip, version: '1.2.3');
+      expect(runner.calls, 1);
+    });
+
+    test('更新前收尾挂起时超时后仍继续更新（不用等 15 秒）', () async {
+      final runner = _FakeWindowsUpdateRunner();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      final stopwatch = Stopwatch()..start();
+      await updaterWith(
+        runner: runner,
+        beforeExit: () => Completer<void>().future,
+        beforeExitTimeout: const Duration(milliseconds: 100),
+      ).applyUpdate(zipFile: zip, version: '1.2.3');
+      stopwatch.stop();
+      expect(runner.calls, 1);
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
     });
 
     test('解压失败 → staging 已删、脚本没调起', () async {
@@ -1872,6 +1940,83 @@ void main() {
         isFalse,
       );
       expect(runner.calls, 1);
+    });
+  });
+
+  group('Windows 自更新失败标记（0.1.31）：脚本失败留标记、重开后读出来', () {
+    late Directory tmpDir;
+
+    setUp(() async {
+      tmpDir =
+          await Directory.systemTemp.createTemp('app-update-win31-fail-');
+    });
+
+    tearDown(() async {
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    });
+
+    Future<void> writeMarker(String version, String content) async {
+      await File(
+        '${tmpDir.path}/update-$version.failed',
+      ).writeAsString(content);
+    }
+
+    test('没有标记时返回 null', () async {
+      expect(
+        await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir),
+        isNull,
+      );
+    });
+
+    test('一个标记：读出版本、原因与日志路径', () async {
+      await writeMarker(
+        '0.1.30',
+        '2026-12-01 01:19:00 v0.1.30 更新失败：备份旧版失败\n'
+        '日志：${tmpDir.path}/update-0.1.30.log\n',
+      );
+      final failure =
+          await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir);
+      expect(failure, isNotNull);
+      expect(failure!.version, '0.1.30');
+      expect(failure.message, contains('备份旧版失败'));
+      expect(failure.logPath, '${tmpDir.path}/update-0.1.30.log');
+      expect(failure.filePath, '${tmpDir.path}/update-0.1.30.failed');
+    });
+
+    test('多个标记时取目标版本最高的那个', () async {
+      await writeMarker('0.1.29', '旧的失败');
+      await writeMarker('0.1.30', '新的失败');
+      final failure =
+          await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir);
+      expect(failure!.version, '0.1.30');
+      expect(failure.message, contains('新的失败'));
+    });
+
+    test('文件名不合规矩、内容为空的标记跳过', () async {
+      await File('${tmpDir.path}/update-0.1.30.log')
+          .writeAsString('日志不是标记');
+      await File('${tmpDir.path}/random.failed').writeAsString('乱文件');
+      await writeMarker('0.1.30', '   \n');
+      expect(
+        await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir),
+        isNull,
+      );
+    });
+
+    test('清掉标记后不再读到', () async {
+      await writeMarker('0.1.30', '失败原因');
+      final failure =
+          await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir);
+      expect(failure, isNotNull);
+      await WindowsSelfUpdater.clearUpdateFailure(failure!);
+      expect(
+        await File('${tmpDir.path}/update-0.1.30.failed').exists(),
+        isFalse,
+      );
+      expect(
+        await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir),
+        isNull,
+      );
     });
   });
 

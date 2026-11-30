@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:cryptography/cryptography.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'semver.dart';
 import 'update_source.dart';
 
 /// Windows 应用内更新：下载好的 zip → 解压到 staging → 脚本替换重启
@@ -27,6 +28,31 @@ import 'update_source.dart';
 /// - 失败回滚：复制新版失败时把已复制的清掉、备份搬回来；回滚本身
 ///   也是 best-effort，真回滚不动时备份目录留在原地，可手动恢复。
 ///   backup 目录只留最新一份（下次更新先清掉更旧的 backup-*）。
+/// 一次 Windows 自更新的失败标记（updater 脚本失败时写
+/// `update-<版本>.failed`；应用重开后读它，把原因显示给用户，
+/// 而不是让用户在“更新并重启→还是旧版”的循环里猜）。
+/// 0.1.31（0.1.29→0.1.30 真机：脚本静默失败、无任何提示）。
+class UpdateFailure {
+  const UpdateFailure({
+    required this.version,
+    required this.message,
+    required this.logPath,
+    required this.filePath,
+  });
+
+  /// 失败的那次更新的目标版本号（从标记文件名 `update-<版本>.failed` 来）。
+  final String version;
+
+  /// 脚本写的失败原因（标记文件全文，已 trim）。
+  final String message;
+
+  /// 本次更新的日志文件路径（按版本号与 updates 目录拼出来）。
+  final String logPath;
+
+  /// 标记文件本身的路径（显示过后清掉它用）。
+  final String filePath;
+}
+
 class WindowsSelfUpdater {
   WindowsSelfUpdater({
     Future<Directory> Function()? downloadDir,
@@ -35,6 +61,12 @@ class WindowsSelfUpdater {
     bool? isWindows,
     int Function()? currentPid,
     String Function()? executablePath,
+    // 更新重启前跑的收尾（0.1.31）：停核心、不留孤儿占 2080 / 锁
+    // 安装文件夹。应用在 provider 里接 CoreService.shutdownForExit
+    //（停代理＋杀残留测速核心）；不接时行为与以前一致。
+    // 收尾失败 / 超时不拦更新（[beforeExitTimeout] 兜底，默认 15 秒）。
+    this.beforeExit,
+    this.beforeExitTimeout = const Duration(seconds: 15),
   })  : _downloadDir = downloadDir ?? _defaultDownloadDir,
         _extractor = extractor ?? const PowerShellZipExtractor(),
         _runner = runner ?? const PowerShellWindowsUpdateRunner(),
@@ -49,6 +81,8 @@ class WindowsSelfUpdater {
   final bool _isWindows;
   final int Function() _currentPid;
   final String Function() _executablePath;
+  final Future<void> Function()? beforeExit;
+  final Duration beforeExitTimeout;
 
   /// 安装包里的关键文件：缺任何一个都不更新（包不全，宁可不装）。
   static const String exeFileName = '哲学系.exe';
@@ -117,6 +151,8 @@ class WindowsSelfUpdater {
       exeName: exeName,
       backupDir: '${updatesDir.path}/backup-$version',
       logFile: '${updatesDir.path}/update-$version.log',
+      // 失败标记（0.1.31）：脚本失败时写，应用重开后读它弹原因。
+      failedFile: '${updatesDir.path}/update-$version.failed',
       version: version,
     );
     final scriptFile = File('${updatesDir.path}/updater-$version.ps1');
@@ -124,7 +160,62 @@ class WindowsSelfUpdater {
     await scriptFile.writeAsBytes(
       <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(script)],
     );
+    // 更新重启前先停核心（0.1.31）：exit(0) 是真退进程，没人替你
+    // 杀子进程；残留的 sing-box 既锁安装文件夹（④）、又占 2080
+    //（⑤）。收尾失败 / 超时不拦更新——脚本里还有 taskkill 兜底。
+    final beforeExit = this.beforeExit;
+    if (beforeExit != null) {
+      try {
+        await beforeExit().timeout(beforeExitTimeout);
+      } catch (_) {}
+    }
     await _runner.launchUpdaterAndExit(scriptFile.path);
+  }
+
+  /// 读上次 Windows 自更新的失败标记（没有时返回 null）。
+  ///
+  /// 标记是 updater 脚本失败时写的 `update-<版本>.failed`（与日志、
+  /// staging、备份在同一个 updates 目录里）。多个标记时取目标版本
+  /// 最高的那个（最新一次想升的版本）；文件名不合规矩的跳过。
+  /// 读不到 / 目录不存在时返回 null，不抛错（标记读不到不能阻断启动）。
+  static Future<UpdateFailure?> readUpdateFailure({
+    Directory? updatesDir,
+  }) async {
+    try {
+      final dir = updatesDir ?? await _defaultDownloadDir();
+      if (!await dir.exists()) return null;
+      UpdateFailure? best;
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        final name = entity.path.split(RegExp(r'[\\/]')).last;
+        final match =
+            RegExp(r'^update-(.+)\.failed$').firstMatch(name);
+        if (match == null) continue;
+        final version = match.group(1)!;
+        if (best != null &&
+            compareSemver(version, best.version) <= 0) {
+          continue;
+        }
+        final message = (await entity.readAsString()).trim();
+        if (message.isEmpty) continue;
+        best = UpdateFailure(
+          version: version,
+          message: message,
+          logPath: '${dir.path}/update-$version.log',
+          filePath: entity.path,
+        );
+      }
+      return best;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 清掉一条失败标记（已显示过，不再重复弹；清不掉也不抛错）。
+  static Future<void> clearUpdateFailure(UpdateFailure failure) async {
+    try {
+      await File(failure.filePath).delete();
+    } catch (_) {}
   }
 
   /// 清掉上次更新残留的 staging 与 updater 脚本，以及比本次旧的
@@ -199,6 +290,23 @@ class WindowsSelfUpdater {
   /// 生成 updater 脚本（纯函数，可单测，不碰磁盘与进程）。
   /// 流程：等主进程退出（最多 60 秒）→ 备份旧版 → 复制新版 →
   /// 失败回滚旧版 → 拉起新版 → 脚本自删；全程写日志。
+  ///
+  /// 0.1.31（0.1.29→0.1.30 真机失败：点“更新并重启”后应用退出、
+  /// 全程无报错、重开还是旧版、无限循环——脚本静默失败、用户无从
+  /// 得知原因）：
+  /// - 备份与复制逐项搬、每项最多重试 3 次（杀毒软件 / 索引瞬间锁
+  ///   文件是常态，一次失败就全盘放弃是头号嫌疑；以前 Move-Item /
+  ///   Copy-Item 一次失败就抛到外层 catch、直接收场）；
+  /// - 备份搬一半失败时把已搬的搬回去再报错，不留半空的安装目录
+  ///   （以前备份步没有回滚，搬一半失败就扔下半空目录走人）；
+  /// - 失败也写失败标记（`update-<版本>.failed`，含原因与日志路径）
+  ///   并把旧版拉起来（以前失败就静默收场：应用没了、重开还是旧
+  ///   版、不知道失败了；现在重开后应用读到标记、把原因弹给用户）；
+  /// - 日志写不进不杀更新（`Write-UpdateLog` 内部 try/catch：
+  ///   日志本身失败不能成为更新失败的原因）；
+  /// - 等主进程按 PID＋exe 路径双重确认（PID 可能被别的进程复用，
+  ///   只看 PID 会空等 60 秒；PID 不见了、或 PID 已是别的程序，
+  ///   都算退了）。
   static String buildUpdaterScript({
     required int pid,
     required String stagingDir,
@@ -206,43 +314,108 @@ class WindowsSelfUpdater {
     required String exeName,
     required String backupDir,
     required String logFile,
+    required String failedFile,
     required String version,
   }) {
     String q(String value) => "'${value.replaceAll("'", "''")}'";
     return '''
-# 哲学系客户端 Windows 自更新脚本（0.1.26 自动生成；跑完自删）
+# 哲学系客户端 Windows 自更新脚本（0.1.26 自动生成，0.1.31 加固；跑完自删）
 # 等主进程退出 → 备份旧版 → 复制新版 → 失败回滚旧版 → 拉起新版
 \$ErrorActionPreference = 'Stop'
 \$pidToWait = $pid
 \$stagingDir = ${q(stagingDir)}
 \$installDir = ${q(installDir)}
 \$exeName = ${q(exeName)}
+\$exePath = Join-Path \$installDir \$exeName
 \$backupDir = ${q(backupDir)}
 \$logFile = ${q(logFile)}
+\$failedFile = ${q(failedFile)}
 \$version = ${q(version)}
 function Write-UpdateLog([string]\$message) {
-  \$line = "\$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') \$message"
-  Add-Content -LiteralPath \$logFile -Value \$line -Encoding UTF8
+  # 日志写不进不杀更新：日志本身失败不能成为更新失败的原因。
+  try {
+    \$line = "\$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') \$message"
+    Add-Content -LiteralPath \$logFile -Value \$line -Encoding UTF8 -ErrorAction Stop
+  } catch { }
+}
+function Write-FailedMarker([string]\$message) {
+  # 失败标记：重开后应用读它，把原因显示给用户（0.1.31：以前失败只写
+  # 日志，用户看不到、无限循环点“更新并重启”）。写不进也不拦拉起旧版。
+  try {
+    \$text = "\$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') v\$version 更新失败：\$message`n日志：\$logFile"
+    Set-Content -LiteralPath \$failedFile -Value \$text -Encoding UTF8 -ErrorAction Stop
+  } catch { }
 }
 try {
-  Write-UpdateLog "开始更新到 v\$version（等主进程 \$pidToWait 退出）"
+  Write-UpdateLog "开始更新到 v\$version（PowerShell \$(\$PSVersionTable.PSVersion)，等主进程 \$pidToWait 退出）"
   \$waited = 0
-  while (Get-Process -Id \$pidToWait -ErrorAction SilentlyContinue) {
+  while (\$true) {
+    \$proc = Get-Process -Id \$pidToWait -ErrorAction SilentlyContinue
+    if (-not \$proc) { break }
+    if (\$proc.Path -and (\$proc.Path -ne \$exePath)) {
+      Write-UpdateLog "PID \$pidToWait 已被其它程序复用（\$(\$proc.Path)），不再等"
+      break
+    }
     if (\$waited -ge 60) { throw "主进程 \$pidToWait 在 60 秒内没有退出，取消更新" }
+    if ((\$waited % 10) -eq 0 -and \$waited -gt 0) {
+      Write-UpdateLog "还在等主进程退出（已等 \$waited 秒）"
+    }
     Start-Sleep -Seconds 1
     \$waited++
   }
   Write-UpdateLog '主进程已退出，备份旧版'
+  # 先清掉残留的核心进程（0.1.31）：旧版退出时 sing-box 没跟着退，
+  # 残留进程既锁安装文件夹、又占着 2080；taskkill 是 best-effort，
+  # 杀不掉（如 SYSTEM 服务的子进程、权限不够）也不拦更新，只记日志
+  #（应用侧更新前已停过一次核心，这里是给崩溃 / 旧版留下的兜底）。
+  Write-UpdateLog '清理残留的核心进程（sing-box.exe）'
+  try {
+    \$killed = taskkill /F /IM sing-box.exe 2>&1
+    Write-UpdateLog "taskkill sing-box.exe：\$killed"
+  } catch {
+    Write-UpdateLog "清理残留 sing-box 失败（继续更新）：\$_"
+  }
+  Start-Sleep -Seconds 2
   if (Test-Path -LiteralPath \$backupDir) {
     Remove-Item -LiteralPath \$backupDir -Recurse -Force
   }
   New-Item -ItemType Directory -Path \$backupDir | Out-Null
-  Get-ChildItem -LiteralPath \$installDir -Force |
-    Move-Item -Destination \$backupDir -Force
+  \$moved = @()
+  try {
+    foreach (\$item in (Get-ChildItem -LiteralPath \$installDir -Force)) {
+      for (\$i = 1; \$i -le 3; \$i++) {
+        try {
+          Move-Item -LiteralPath \$item.FullName -Destination \$backupDir -Force -ErrorAction Stop
+          break
+        } catch {
+          if (\$i -eq 3) { throw }
+          Start-Sleep -Seconds 2
+        }
+      }
+      \$moved += \$item.Name
+    }
+  } catch {
+    Write-UpdateLog "备份旧版失败，搬回已备份的文件：\$_"
+    foreach (\$name in \$moved) {
+      try {
+        Move-Item -LiteralPath (Join-Path \$backupDir \$name) -Destination \$installDir -Force -ErrorAction Stop
+      } catch { }
+    }
+    throw "备份旧版失败：\$_"
+  }
   try {
     Write-UpdateLog '复制新版文件'
-    Get-ChildItem -LiteralPath \$stagingDir -Force |
-      Copy-Item -Destination \$installDir -Recurse -Force
+    foreach (\$item in (Get-ChildItem -LiteralPath \$stagingDir -Force)) {
+      for (\$i = 1; \$i -le 3; \$i++) {
+        try {
+          Copy-Item -LiteralPath \$item.FullName -Destination \$installDir -Recurse -Force -ErrorAction Stop
+          break
+        } catch {
+          if (\$i -eq 3) { throw }
+          Start-Sleep -Seconds 2
+        }
+      }
+    }
   } catch {
     Write-UpdateLog "复制新版失败，恢复旧版：\$_"
     Get-ChildItem -LiteralPath \$installDir -Force |
@@ -256,6 +429,19 @@ try {
   Write-UpdateLog "更新成功：已替换为 v\$version"
 } catch {
   Write-UpdateLog "更新失败：\$_"
+  Write-FailedMarker "\$_"
+  # 失败也要把旧版拉起来（0.1.31：以前失败就静默收场，用户只看到
+  # 应用没了、重开还是旧版，不知道失败了；现在旧版拉起来后应用
+  # 读到失败标记、把原因弹给用户）。
+  \$oldExe = Join-Path \$installDir \$exeName
+  if (Test-Path -LiteralPath \$oldExe) {
+    Start-Process -FilePath \$oldExe
+  } elseif (Test-Path -LiteralPath (Join-Path \$backupDir \$exeName)) {
+    # 安装目录已空（备份搬走了、复制没成）：先把备份搬回来再拉起。
+    Get-ChildItem -LiteralPath \$backupDir -Force |
+      Move-Item -Destination \$installDir -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath \$oldExe) { Start-Process -FilePath \$oldExe }
+  }
 } finally {
   Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue
 }

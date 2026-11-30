@@ -8,9 +8,11 @@ import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'clash_api_client.dart';
 import 'config_validator.dart';
 import 'custom_rule.dart';
+import 'measurement_core_tracker.dart';
 import 'node_model.dart';
 import 'routing_mode.dart';
 import 'singbox_config.dart';
+import 'windows_port_owner.dart';
 
 /// 核心状态（界面只认这个枚举，不直接认插件的 [ProxyState]）。
 enum CoreStatus { stopped, starting, started, stopping, error }
@@ -100,8 +102,11 @@ class CoreService {
     this.sampleMaxEntries = 90,
     // 核心日志尾巴：内存里只留最近 50 行，不写盘。
     this.coreLogMaxLines = 50,
+    // 端口归属诊断（0.1.31：bind 失败时查谁占了端口；测试可注入 fake）。
+    WindowsPortOwner? portOwner,
   }) : _plugin = plugin ?? FlutterSingBox(),
        _validator = validator ?? SingBoxSchemaConfigValidator(),
+       _portOwner = portOwner ?? WindowsPortOwner(),
        _usingConfigPath =
            usingConfigPath ?? _defaultUsingConfigPath,
        _ensureSelectedProfile =
@@ -114,6 +119,13 @@ class CoreService {
   final ConfigValidator _validator;
   final Future<String> Function() _usingConfigPath;
   final Future<void> Function(String configPath) _ensureSelectedProfile;
+
+  /// 端口归属诊断（0.1.31：启动 bind 失败时查谁占了端口）。
+  final WindowsPortOwner _portOwner;
+
+  /// 本轮启动里 bind 回收重试已用过一次（只自动重试一次，
+  /// 避免回收失败时反复重试死循环；每轮显式 start() 时清掉）。
+  bool _bindRetryUsed = false;
 
   /// 启动后校验用的 Clash API 客户端（可注入 fake 做测试）。
   final ClashApiClient _clashApi;
@@ -248,6 +260,13 @@ class CoreService {
             : CoreStatus.error,
       };
       if (state is ProxyStopped) _lastError = state.errMessage;
+      // bind 失败时诊断端口归属（0.1.31）：2080 被占时分清是自家旧
+      // sing-box 残留（回收＋自动重试一次）还是别的程序（报进程名），
+      // 别只甩一串英文。诊断是异步的，跑完改写 _lastError 再推一次
+      // 状态、界面跟着刷新。
+      if (state is ProxyStopped && state.errMessage != null) {
+        unawaited(_diagnoseBindFailure(state.errMessage!));
+      }
       // 新一轮启动：上一轮的异常原因与探活失败都清掉（2026-11-26
       // 二轮修复：started 时清 _lastError，首页不再把上一轮的
       // “连接失败”带到新一轮；探活位也从头算，不沿用旧结论）。
@@ -665,13 +684,16 @@ class CoreService {
   /// 启动代理。没有可用配置时直接报错，不让核心空跑。
   /// 插件初始化失败过（[_initError]）时先报初始化失败，不报
   /// “没有可用配置”——后者会掩盖真正原因（0.1.19）。
-  Future<void> start() async {
+  Future<void> start({bool isRetry = false}) async {
     if (_initError != null) {
       throw StateError('代理核心初始化失败：$_initError');
     }
     if (_currentConfigJson == null) {
       throw StateError('没有可用配置：请先拉取订阅生成配置再启动');
     }
+    // 新一轮显式启动：bind 回收重试的次数清零（0.1.31）；
+    // 诊断里的自动重试（isRetry）不重置，不然会无限重试。
+    if (!isRetry) _bindRetryUsed = false;
     final path = await _usingConfigPath();
     await _ensureSelectedProfile(path);
     // Windows：系统服务是启动的前置条件（0.1.19）——新机器上服务
@@ -735,6 +757,92 @@ class CoreService {
   /// 停止代理。
   Future<void> stop() async {
     await _plugin.stopVpn();
+  }
+
+  /// 退出前收尾（0.1.31）：停掉主核心代理＋杀掉残留的测速核心子进程，
+  /// 不留孤儿占着 2080 / 锁安装文件夹。
+  ///
+  /// 托盘“完全退出”与更新重启前调；点 × 藏托盘不调（代理保持运行）。
+  /// 各步 best-effort、带超时，失败不拦退出（残留由更新脚本的
+  /// taskkill 与启动时的端口诊断再收一遍）。
+  /// 注意：只停代理（stopVpn），不停 Windows 服务本身——服务空跑
+  /// 不占端口，下次启动不用再弹 UAC。
+  Future<void> shutdownForExit() async {
+    try {
+      await stop().timeout(const Duration(seconds: 10));
+    } catch (_) {}
+    await MeasurementCoreTracker.killAll();
+  }
+
+  /// 启动失败里 bind 占端口的诊断与回收（0.1.31）。
+  ///
+  /// 触发：helper 报回来的失败含 `listen tcp 127.0.0.1:<端口>: bind`
+  ///（2026-12-01 用户 0.1.30 真机：2080 被旧 sing-box 占着）。
+  /// 流程：从报错里抠端口 → 查谁占着 → 是自家 sing-box 就回收
+  ///（先 stopVpn 让 helper 自己停、还占着再 taskkill 该 PID），
+  /// 回收成功且本轮没重试过就自动再起一次；是别的程序就把进程名
+  /// 与 PID 明明白白报给用户；查不到归属时保留原报错。
+  /// 改写 [_lastError] 后再推一次状态，界面跟着刷新成中文原因。
+  Future<void> _diagnoseBindFailure(String rawError) async {
+    final port = _bindPortOf(rawError);
+    if (port == null) return;
+    final owner = await _portOwner.findOwner(port);
+    if (owner == null) return;
+    if (!owner.isSingBox) {
+      _lastError =
+          '端口 $port 被 ${owner.imageName}（PID ${owner.pid}）占着，'
+          '代理核心起不来：请先关掉它，再点开关启动。'
+          '（原始报错：$rawError）';
+      _status = CoreStatus.error;
+      _statusController.add(_status);
+      return;
+    }
+    // 自家旧 sing-box 残留：先让 helper 自己停（服务子进程只能它停），
+    // 还占着再按 PID 强杀；回收成功就自动再起一次（本轮只一次）。
+    var freed = false;
+    try {
+      await _plugin.stopVpn().timeout(const Duration(seconds: 5));
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(seconds: 1));
+    if (await _portOwner.findOwner(port) == null) {
+      freed = true;
+    } else if (await _portOwner.killPid(owner.pid)) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      freed = await _portOwner.findOwner(port) == null;
+    }
+    if (freed && !_bindRetryUsed) {
+      _bindRetryUsed = true;
+      _lastError = '已回收占着端口 $port 的旧 sing-box 进程，正在重新启动…';
+      // stopVpn 那一下把状态翻成 stopped 了，这里钉回 error，
+      // 不然这句恢复提示界面上看不见。
+      _status = CoreStatus.error;
+      _statusController.add(_status);
+      try {
+        await start(isRetry: true);
+      } catch (e) {
+        _lastError = '重新启动失败：$e';
+        _status = CoreStatus.error;
+        _statusController.add(_status);
+      }
+      return;
+    }
+    _lastError = freed
+        ? '已回收占着端口 $port 的旧 sing-box 进程，请再点一次开关启动。'
+        : '端口 $port 被旧版 sing-box（PID ${owner.pid}）占着，自动回收失败：'
+            '请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。'
+            '（原始报错：$rawError）';
+    _status = CoreStatus.error;
+    _statusController.add(_status);
+  }
+
+  /// 从 sing-box 的 bind 报错里抠端口号（`listen tcp …:<端口>: bind`）。
+  /// 不是 bind 报错时返回 null（不触发诊断）。
+  static int? _bindPortOf(String error) {
+    final match = RegExp(
+      r'listen tcp [^\s:]+:(\d+): bind',
+    ).firstMatch(error);
+    if (match == null) return null;
+    return int.tryParse(match.group(1)!);
   }
 
   /// 读底层 sing-box 内核版本号（“关于”页展示用）。

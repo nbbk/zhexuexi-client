@@ -26,6 +26,13 @@ import 'package:window_manager/legacy.dart';
 ///   的 × 行为一致——只结束应用进程，不停核心；要断开代理先在窗
 ///   口里点开关断开，或退出后重开 App 断开（重开会恢复“运行中”
 ///   状态，开关在那）；
+/// - 0.1.31 改：上面那套“退出不停核心”正是 0.1.30 真机的祸根——
+///   残留的 sing-box 既占着 2080 让新版核心起不来（bind 失败）、
+///   又锁安装文件夹让更新脚本替换失败回滚。所以“完全退出”与
+///   更新重启前都要先停核心（[onBeforeQuit]，主程序在 main 里接
+///   CoreService.shutdownForExit：停代理＋杀残留测速核心）；点 ×
+///   藏托盘仍不调（代理保持运行）。停核心失败不拦退出（best-effort，
+///   15 秒超时兜底）。
 /// - 应用内更新（0.1.26）走 exit(0) 真退进程，不走窗口关闭，
 ///   不受 setPreventClose 影响；更新脚本等主进程退出最多 60 秒。
 ///
@@ -140,6 +147,8 @@ class WindowsTrayController with WindowListener, TrayListener {
     TrayWindowOps? windowOps,
     TrayIconOps? trayOps,
     bool Function()? isWindows,
+    // “完全退出”收尾的超时（默认 15 秒；测试可传短值）。
+    this.quitTimeout = const Duration(seconds: 15),
   }) : _policy = policy ?? TrayClosePolicy(),
        _windowOps = windowOps ?? _RealWindowOps(),
        _trayOps = trayOps ?? _RealTrayOps(),
@@ -159,6 +168,15 @@ class WindowsTrayController with WindowListener, TrayListener {
   final TrayIconOps _trayOps;
   final bool Function() _isWindows;
   bool _initialized = false;
+
+  /// “完全退出”前跑的收尾（0.1.31）：停核心、不留孤儿。
+  /// main.dart 里接 CoreService.shutdownForExit（停代理＋杀残留
+  /// 测速核心）；不接时退出行为与以前一致（直接 destroy）。
+  /// 收尾失败 / 超时不拦退出。
+  Future<void> Function()? onBeforeQuit;
+
+  /// “完全退出”收尾的超时（默认 15 秒；测试可传短值）。
+  final Duration quitTimeout;
 
   /// 只在 Windows 上接插件；其它平台直接返回（不调用任何插件方法，
   /// 桌面外平台没有原生实现，调了会报 MissingPluginException）。
@@ -215,16 +233,29 @@ class WindowsTrayController with WindowListener, TrayListener {
       case showItemKey:
         unawaited(_showWindow());
       case quitItemKey:
-        // “完全退出”：真终结进程（destroy 越过 setPreventClose；
-        // 代理核心按现有退出逻辑处理，见文件头注释）。
+        // “完全退出”：先停核心（0.1.31，不留孤儿占 2080），
+        // 再真终结进程（destroy 越过 setPreventClose）。
+        // 收尾 15 秒超时兜底：停不下来也不拦退出。
         _policy.requestQuit();
-        unawaited(_windowOps.destroy());
+        unawaited(_quit());
     }
   }
 
   Future<void> _showWindow() async {
     await _windowOps.show();
     await _windowOps.focus();
+  }
+
+  /// “完全退出”：先跑收尾（停核心），再终结进程。
+  /// 收尾抛错或 15 秒超时都不拦退出。
+  Future<void> _quit() async {
+    final beforeQuit = onBeforeQuit;
+    if (beforeQuit != null) {
+      try {
+        await beforeQuit().timeout(quitTimeout);
+      } catch (_) {}
+    }
+    await _windowOps.destroy();
   }
 
   /// 把窗口显示出来并聚焦（单实例唤醒第二份进程时用；与左键点

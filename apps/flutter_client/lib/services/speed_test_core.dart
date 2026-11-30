@@ -14,8 +14,10 @@
 //   流量；TUN 入站是唯一会接管系统流量的入站，去掉它测量就不动
 //   用户流量。
 // - 移动端（Android/iOS）没有无副作用拉起的路：起核心＝起 VPN/隧道
-//   ＝改流量走向，还可能弹 VPN 授权框；所以开关关着时测速直接按
-//   失败标原因，不悄悄回落直连探测（平台缺口，见 029-changes.md）。
+//   ＝改流量走向，还可能弹 VPN 授权框；所以开关关着时测速不走这
+//   里——测速入口（[NodesNotifier]）在拿到“核心未启动”这个原因时
+//   改走直连拨测兜底（见 [DirectLatencyProbe]，只标“直连延迟”，
+//   0.1.31），不再按失败标原因。
 //
 // 注入点：[MeasurementCoreOps]（生产走 Windows 子进程，测试走 fake）
 // 与 [SpeedTestCore] 的 apiClientFactory；[SpeedTestCore] 只在
@@ -31,6 +33,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
+import '../core/measurement_core_tracker.dart';
 import '../core/singbox_core.dart';
 
 /// 测速 API 会话：测完须调 [release]（测量核心起过才真停，没起就是空操作）。
@@ -59,6 +62,11 @@ enum SpeedTestCoreAction {
 
 /// 测速 API 来源决策（纯逻辑，可单测）。
 class SpeedTestCoreReadiness {
+  /// 核心没在跑、移动端拉不起测量核心时的原因（0.1.31：测速入口
+  /// 拿到这个原因改走直连拨测兜底，不按失败标原因——常量抽出来，
+  /// 入口按它认，不按字面量字符串比对）。
+  static const coreNotStartedReason = '核心未启动，打开代理开关后再测速';
+
   /// [status] 核心状态；[probeFailed]/[probeError] 启动探活位与原因；
   /// [isWindows] 平台。返回（动作，失败原因——fail 时才有）。
   static (SpeedTestCoreAction, String?) decide({
@@ -75,7 +83,7 @@ class SpeedTestCoreReadiness {
     }
     // 核心没在跑（stopped/starting/stopping/error 都按没在跑算）。
     if (isWindows) return (SpeedTestCoreAction.startMeasurement, null);
-    return (SpeedTestCoreAction.fail, '核心未启动，打开代理开关后再测速');
+    return (SpeedTestCoreAction.fail, coreNotStartedReason);
   }
 }
 
@@ -164,6 +172,9 @@ class WindowsMeasurementCoreOps implements MeasurementCoreOps {
         '-c',
         configFile.path,
       ]);
+      // 登记在册：应用退出（托盘完全退出 / 更新重启）时统一杀掉，
+      // 不留孤儿占 2080（0.1.31；dispose 只覆盖正常测完的路）。
+      MeasurementCoreTracker.track(process);
       // 子进程的输出不管也要排掉，不然管道满了会堵住它。
       unawaited(process.stdout.drain<void>());
       unawaited(process.stderr.drain<void>());

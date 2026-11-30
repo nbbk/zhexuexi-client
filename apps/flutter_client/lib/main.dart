@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mmkv/mmkv.dart';
 
+import 'core/app_motion.dart';
 import 'core/app_theme.dart';
 import 'core/core_provider.dart';
 import 'features/update/app_update_dialog.dart';
 import 'services/app_update/app_update_provider.dart';
 import 'services/app_update/app_updater.dart';
+import 'services/app_update/semver.dart';
 import 'services/remote_config_notifier.dart';
 import 'services/subscription_auto_refresh.dart';
 import 'services/theme_notifier.dart';
@@ -83,6 +85,13 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   @override
   void initState() {
     super.initState();
+    // 托盘“完全退出”前先停核心（0.1.31）：停代理＋杀残留测速核心，
+    // 不留孤儿占 2080（0.1.30 真机教训）；点 × 藏托盘不走这里，
+    // 代理保持运行。
+    if (Platform.isWindows) {
+      WindowsTrayController.instance.onBeforeQuit =
+          () => ref.read(coreServiceProvider).shutdownForExit();
+    }
     // 远程配置（切片 7）：先读缓存立刻生效，后台再拉新版；
     // 失败不阻断界面，首页按来源给一句提示。
     unawaited(ref.read(remoteConfigProvider.notifier).init());
@@ -93,6 +102,12 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     // 在 initState 里同步调会打断首帧挂载（`!_dirty` 断言）。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(ref.read(appUpdateProvider.notifier).checkQuiet());
+    });
+    // 上次 Windows 自更新失败时（0.1.31）：重开后把失败原因弹出来
+    //（脚本写的 update-<版本>.failed 标记），别让用户在
+    // “更新并重启→还是旧版”的循环里猜；标记的版本已追上时静默清掉。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showLastUpdateFailure());
     });
     // 核心初始化（订阅插件状态流、把磁盘上最后一份配置读回内存）：
     // 切片 3 首页大开关靠它推状态；失败不阻断界面，大开关点开时
@@ -109,6 +124,42 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     } catch (_) {
       // 初始化失败不抛到界面上：start() 时按“没有可用配置”再报错。
     }
+  }
+
+  /// 上次 Windows 自更新失败时把原因弹出来（0.1.31）。
+  ///
+  /// 标记是 updater 脚本失败时写的 `update-<版本>.failed`；没有标记、
+  /// 读不到、本机版本已追上标记的版本（后来又更新成功了）时都不弹，
+  /// 只是静默清掉。弹过一次就清掉标记，不重复弹。
+  /// 弹窗里写明：已下载的安装包还在，设置页 → 检查应用更新 →
+  /// 点“更新并重启”可再试一次；完整日志在标记里带的路径。
+  Future<void> _showLastUpdateFailure() async {
+    if (!Platform.isWindows) return;
+    final updater = ref.read(appUpdaterProvider);
+    final failure = await updater.readUpdateFailure();
+    if (failure == null || !mounted) return;
+    final current = await updater.currentVersion();
+    if (compareSemver(current, failure.version) >= 0) {
+      await updater.clearUpdateFailure(failure);
+      return;
+    }
+    if (!mounted) return;
+    await showAppDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('上次更新到 v${failure.version} 失败了'),
+        content: Text(
+          '${failure.message}\n\n已下载的安装包还在，设置页 → 检查应用更新 → 点“更新并重启”可再试一次。\n完整日志：${failure.logPath}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+    await updater.clearUpdateFailure(failure);
   }
 
   @override

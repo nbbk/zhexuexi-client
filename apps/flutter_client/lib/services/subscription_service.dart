@@ -24,6 +24,7 @@ class SubscriptionService {
     Dio? dio,
     FlutterSecureStorage? storage,
     this.fetchNodesTimeout = const Duration(seconds: 60),
+    this.connectTimeout = const Duration(seconds: 5),
   }) : _dio = dio ?? Dio(),
        _storage = storage ?? const FlutterSecureStorage();
 
@@ -34,6 +35,15 @@ class SubscriptionService {
   /// 超时按网络问题报（“网络不通，稍后重试”），绝不能无限等。
   /// 默认 60 秒；测试可注入短超时，不用真等 60 秒。
   final Duration fetchNodesTimeout;
+
+  /// 订阅拉取的连接超时（0.1.31：15 秒 → 5 秒）。
+  ///
+  /// 健康的面板/订阅源建连 <1 秒；5 秒是 5 倍余量。超过 5 秒没连上
+  /// 就是连接被卡住了（用户 0.1.30 真机：同一条路偶发建连黑洞，
+  /// 0.1.30 的 15 秒 × 三格式串行回退 = 刷新转几十秒）——与其等满
+  /// 15 秒再试下一格式，不如 5 秒就断开、让并行竞速的另一格式接手。
+  /// 测试可注入更短的值。
+  final Duration connectTimeout;
 
   static const String _tokenKey = 'subscription_token';
 
@@ -157,7 +167,9 @@ class SubscriptionService {
         // TCP 建连被黑洞时不限时、一直等不到返回（Dio 5 不设
         // connectTimeout 就是不限时）；remote_config 等处 0.1.3
         // 早就补过，只剩订阅拉取缺这一项。
-        connectTimeout: const Duration(seconds: 15),
+        // 0.1.31：15 秒 → 5 秒（健康建连 <1 秒，5 秒是 5 倍余量；
+        // 单格式卡住时 5 秒断开，不再拖满 15 秒才换下一个）。
+        connectTimeout: connectTimeout,
         sendTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
       ),
@@ -239,7 +251,8 @@ class SubscriptionService {
           responseType: ResponseType.plain,
           headers: {'User-Agent': userAgent},
           // 0.1.30：补 connectTimeout（与 fetch() 同理，见上）。
-          connectTimeout: const Duration(seconds: 15),
+          // 0.1.31：15 秒 → 5 秒（同上）。
+          connectTimeout: connectTimeout,
           sendTimeout: const Duration(seconds: 15),
           receiveTimeout: const Duration(seconds: 15),
         ),

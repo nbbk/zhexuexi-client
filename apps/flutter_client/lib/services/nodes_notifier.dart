@@ -9,6 +9,7 @@ import '../core/node_model.dart';
 import '../core/singbox_config.dart';
 import '../core/singbox_core.dart';
 import '../core/userinfo.dart';
+import 'direct_latency_probe.dart';
 import 'remote_config_notifier.dart';
 import 'node_override_store.dart';
 import 'single_node_store.dart';
@@ -54,6 +55,7 @@ class NodesState {
     this.speedTestError,
     this.selectionReason,
     this.speedTestAt,
+    this.speedTestKind,
     this.autoSelectEnabled = false,
     this.addressNotice,
     this.subscriptionSummaries = const [],
@@ -105,6 +107,11 @@ class NodesState {
 
   /// 上次测速完成的时间。
   final DateTime? speedTestAt;
+
+  /// 上次测速的口径（代理延迟 / 直连延迟；没测过时为 null，
+  /// 节点页横幅按它写“上次测速 … · 代理延迟/直连延迟”）。
+  /// 直连测完再开开关测代理时会被代理那轮盖掉。
+  final LatencyKind? speedTestKind;
 
   /// 是否开着自动选择：用户点过“自动选择”后为 true，手动点节点
   /// 后为 false。true 时后台每 5 分钟重测一次（仅已连接时），
@@ -171,6 +178,7 @@ class NodesState {
     Object? speedTestError = _unset,
     Object? selectionReason = _unset,
     Object? speedTestAt = _unset,
+    Object? speedTestKind = _unset,
     bool? autoSelectEnabled,
     Object? addressNotice = _unset,
     List<SubscriptionSummary>? subscriptionSummaries,
@@ -201,6 +209,9 @@ class NodesState {
       speedTestAt: speedTestAt == _unset
           ? this.speedTestAt
           : speedTestAt as DateTime?,
+      speedTestKind: speedTestKind == _unset
+          ? this.speedTestKind
+          : speedTestKind as LatencyKind?,
       autoSelectEnabled: autoSelectEnabled ?? this.autoSelectEnabled,
       addressNotice: addressNotice == _unset
           ? this.addressNotice
@@ -391,10 +402,14 @@ class NodesNotifier extends Notifier<NodesState> {
 
   /// 拉全部已启用的订阅并合并（多订阅），再拼上手动加的单节点。
   ///
-  /// 并行拉（`Future.wait`，各自 try/catch）：一条订阅拉取失败
-  /// 只记该条的错误、不影响其他条；有任一条成功就显示合并后的
-  /// 节点，全部失败才报错误状态。没有订阅时保持 initial 状态
-  ///（界面显示绑定入口）。
+  /// 逐条独立刷新（0.1.31）：并行拉（`Future.wait`，各自 try/catch），
+  /// 每条拉完立即重建一次状态、显示自己的节点，不等整批；慢的 /
+  /// 失败的那条只影响自己，不能拖住整批。以前是整批拉完才重建一次，
+  /// 一条挂满 60 秒总闸就拖住全部节点的显示（2026-12-01 用户实测：
+  /// 第三方订阅 susb.cccloud.cf 慢，把主订阅与合并订阅的节点一起
+  /// 拖住几十秒）。单条失败只记该条的错误、不影响其他条；有任一条
+  /// 成功就显示合并后的节点，全部失败才报错误状态。没有订阅时保持
+  /// initial 状态（界面显示绑定入口）。
   ///
   /// 主订阅 404（令牌查无此人）时不直接报“订阅已失效”：先拉远程配置
   ///（切片 7），配置里有新订阅地址就换地址重试一次（令牌不变，
@@ -411,8 +426,41 @@ class NodesNotifier extends Notifier<NodesState> {
     }
     state = state.copyWith(status: NodesStatus.loading);
     final enabled = entries.where((e) => e.enabled).toList();
-    await Future.wait(enabled.map(_fetchIntoCache));
-    await _rebuildFromCache(entries, singles);
+    if (enabled.isEmpty) {
+      // 没有启用的订阅（只有单节点、或订阅全停用）：上面那路
+      // Future.wait([]) 直接返回、一次重建都不跑，状态会卡在
+      // loading、单节点也出不来；这里补一次重建（0.1.31 回归）。
+      await _rebuildIncremental(entries, singles);
+      return;
+    }
+    await Future.wait(
+      enabled.map((entry) async {
+        await _fetchIntoCache(entry);
+        await _rebuildIncremental(entries, singles);
+      }),
+    );
+  }
+
+  /// 逐条重建的串行链：多条订阅并行拉、每条拉完都立即重建一次状态，
+  /// 但重建本身是异步的（要读本地 store），必须串行跑——并行重建会
+  /// 互相覆盖，后完成的旧快照会盖掉已含新节点的状态（节点闪一下又
+  /// 没了）。链上任何一步抛错也不断链（下一条还要重建）；重建失败
+  /// 时状态保持上一次，下次重建再试。
+  Future<void> _rebuildChain = Future.value();
+
+  Future<void> _rebuildIncremental(
+    List<SubscriptionEntry> entries,
+    List<Node> singles,
+  ) {
+    final run = _rebuildChain.then((_) async {
+      try {
+        await _rebuildFromCache(entries, singles);
+      } catch (_) {
+        // 重建失败不炸掉刷新：状态保持上一次，下次重建再试。
+      }
+    });
+    _rebuildChain = run;
+    return run;
   }
 
   /// 只刷新一条订阅（管理页的单个刷新）：重拉这一条，
@@ -911,6 +959,7 @@ class NodesNotifier extends Notifier<NodesState> {
     final nodes = state.nodes;
     for (final node in nodes) {
       node.latencyMs = null;
+      node.latencyKind = LatencyKind.proxy;
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
@@ -922,6 +971,7 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestTotal: 0,
       speedTestError: null,
       speedTestAt: null,
+      speedTestKind: null,
     );
   }
 
@@ -946,8 +996,10 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 拿测速用的 Clash API（0.1.29：只走核心的真实端到端拨测）。
   ///
   /// 成功返回 (session, null)，调用方测完须调 session.release()；
-  /// 拿不到返回 (null, 原因)，调用方把原因写进横幅、把目标节点
-  /// 标失败，不回落直连探测。主开关状态原样不动（见 [SpeedTestCore]）。
+  /// 拿不到返回 (null, 原因)：原因是“核心未启动”时调用方改走
+  /// 直连拨测兜底（0.1.31，见 [testAllSpeeds]），其他原因把原因
+  /// 写进横幅、把目标节点标失败，不回落直连探测。主开关状态原样
+  /// 不动（见 [SpeedTestCore]）。
   Future<(SpeedTestApiSession?, String?)> _ensureSpeedTestApi() async {
     return ref.read(speedTestCoreProvider).ensureApi();
   }
@@ -956,11 +1008,12 @@ class NodesNotifier extends Notifier<NodesState> {
   /// （Clash API delay）。
   ///
   /// 开关关着时先为测速拉起核心（Windows 起测量核心，不动主开关；
-  /// 移动端拉不起来时按失败标原因，见 [SpeedTestCore]），核心在跑
-  /// 但探活失败时也按失败标原因，不回落直连探测。测到的写进节点的
-  /// [Node.latencyMs]；测不到的标 [Node.latencyFailed]、原因写
-  /// [Node.latencyFailureReason]（超时不可达 vs 其他连接失败），
-  /// 不丢节点。正在测速时再点直接返回，不开第二轮。
+  /// 移动端拉不起来时改走直连拨测兜底，只标“直连延迟”，见
+  /// [_testDirectBatch]），核心在跑但探活失败时也按失败标原因，
+  /// 不回落直连探测。测到的写进节点的 [Node.latencyMs]；测不到的标
+  /// [Node.latencyFailed]、原因写 [Node.latencyFailureReason]
+  /// （超时不可达 vs 其他连接失败），不丢节点。正在测速时再点直接
+  /// 返回，不开第二轮。
   Future<bool> testAllSpeeds() async {
     if (state.nodes.isEmpty ||
         state.testingSpeed ||
@@ -972,12 +1025,31 @@ class NodesNotifier extends Notifier<NodesState> {
     final nodes = state.nodes;
     for (final node in nodes) {
       node.latencyMs = null;
+      node.latencyKind = LatencyKind.proxy;
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
     }
     if (session == null) {
-      // 核心带不起来：全部节点按失败标原因，不悄悄回落直连探测。
+      // 核心带不起来：移动端开关关着（原因就是“核心未启动”）时
+      // 改走直连拨测兜底（0.1.31），不按失败标原因；其他原因
+      // （没配置、测量核心起不来）仍按失败标原因。
+      if (failureReason == SpeedTestCoreReadiness.coreNotStartedReason) {
+        state = state.copyWith(
+          nodes: List.of(nodes),
+          testingSpeed: true,
+          speedTestedCount: 0,
+          speedTestTotal: nodes.length,
+          speedTestError: null,
+        );
+        await _testDirectBatch(nodes, nodes);
+        state = state.copyWith(
+          testingSpeed: false,
+          speedTestAt: DateTime.now(),
+          speedTestKind: LatencyKind.direct,
+        );
+        return true;
+      }
       for (final node in nodes) {
         node.latencyFailed = true;
         node.latencyFailureReason = failureReason;
@@ -1006,6 +1078,7 @@ class NodesNotifier extends Notifier<NodesState> {
     state = state.copyWith(
       testingSpeed: false,
       speedTestAt: DateTime.now(),
+      speedTestKind: LatencyKind.proxy,
     );
     return true;
   }
@@ -1018,7 +1091,8 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 组头按钮变“测速中…”靠 [testingGroupKey] 认是哪一组）。
   /// 一键测速进行中、已有单节点或别的组在测时直接返回 false；
   /// 后台重测定时器不由组测速启动（只跟一键测速）。
-  /// 核心带不起来时这一组按失败标原因（见 [testAllSpeeds]）。
+  /// 核心带不起来时这一组按失败标原因（移动端开关关着时改走
+  /// 直连拨测兜底，见 [testAllSpeeds]）。
   Future<bool> testGroupSpeeds(
     String groupKey,
     List<Node> groupNodes,
@@ -1034,11 +1108,30 @@ class NodesNotifier extends Notifier<NodesState> {
     final nodes = state.nodes;
     for (final node in groupNodes) {
       node.latencyMs = null;
+      node.latencyKind = LatencyKind.proxy;
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
     }
     if (session == null) {
+      if (failureReason == SpeedTestCoreReadiness.coreNotStartedReason) {
+        state = state.copyWith(
+          nodes: List.of(nodes),
+          testingSpeed: true,
+          testingGroupKey: groupKey,
+          speedTestedCount: 0,
+          speedTestTotal: groupNodes.length,
+          speedTestError: null,
+        );
+        await _testDirectBatch(groupNodes, nodes);
+        state = state.copyWith(
+          testingSpeed: false,
+          testingGroupKey: null,
+          speedTestAt: DateTime.now(),
+          speedTestKind: LatencyKind.direct,
+        );
+        return true;
+      }
       for (final node in groupNodes) {
         node.latencyFailed = true;
         node.latencyFailureReason = failureReason;
@@ -1069,6 +1162,7 @@ class NodesNotifier extends Notifier<NodesState> {
       testingSpeed: false,
       testingGroupKey: null,
       speedTestAt: DateTime.now(),
+      speedTestKind: LatencyKind.proxy,
     );
     return true;
   }
@@ -1117,7 +1211,8 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 延迟/失败标记，不碰其他行、不重排列表；测速中只这一行的芯片
   /// 转圈。一键测速进行中、或已有单节点在测时直接返回 false
   ///（两轮测速不打架）；后台重测定时器不由单测启动。
-  /// 核心带不起来时按失败标原因（见 [testAllSpeeds]）。
+  /// 核心带不起来时按失败标原因（移动端开关关着时改走
+  /// 直连拨测兜底，见 [testAllSpeeds]）。
   Future<bool> testSingleSpeed(Node node) async {
     if (state.nodes.isEmpty ||
         state.testingSpeed ||
@@ -1128,10 +1223,26 @@ class NodesNotifier extends Notifier<NodesState> {
     final (session, failureReason) = await _ensureSpeedTestApi();
     final nodes = state.nodes;
     node.latencyMs = null;
+    node.latencyKind = LatencyKind.proxy;
     node.latencyFailed = false;
     node.latencyFailureReason = null;
     node.latencyAt = null;
     if (session == null) {
+      if (failureReason == SpeedTestCoreReadiness.coreNotStartedReason) {
+        state = state.copyWith(
+          nodes: List.of(nodes),
+          testingSingleNodeKey: node.dedupKey,
+          speedTestError: null,
+        );
+        await _testDirectOne(node);
+        state = state.copyWith(
+          nodes: List.of(nodes),
+          testingSingleNodeKey: null,
+          speedTestAt: DateTime.now(),
+          speedTestKind: LatencyKind.direct,
+        );
+        return true;
+      }
       node.latencyFailed = true;
       node.latencyFailureReason = failureReason;
       state = state.copyWith(
@@ -1155,8 +1266,54 @@ class NodesNotifier extends Notifier<NodesState> {
       nodes: List.of(nodes),
       testingSingleNodeKey: null,
       speedTestAt: DateTime.now(),
+      speedTestKind: LatencyKind.proxy,
     );
     return true;
+  }
+
+  /// 直连拨测一批节点（开关关着时移动端测速的兜底，0.1.31）：
+  /// 与 [_testNodeBatch] 同样的并发（[_speedTestConcurrency]）与
+  /// 超时（[_speedTestTimeout]）、同样的进度更新；不同的是每节点
+  /// 只做一次 TCP 握手（不预热、不重试——握手要么通要么不通），
+  /// 结果标 [LatencyKind.direct]、不落盘（直连数不能当代理延迟用）。
+  Future<void> _testDirectBatch(
+    List<Node> targets,
+    List<Node> allNodes,
+  ) async {
+    var tested = 0;
+    for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
+      final batch = targets.skip(i).take(_speedTestConcurrency).toList();
+      await Future.wait(
+        batch.map((node) async {
+          await _testDirectOne(node);
+          tested++;
+          state = state.copyWith(
+            nodes: List.of(allNodes),
+            speedTestedCount: tested,
+          );
+        }),
+      );
+    }
+  }
+
+  /// 直连测一个节点：TCP 握手到节点地址:端口，量往返。
+  ///
+  /// 测到写 [Node.latencyMs]＋口径 direct；探不通标失败，原因
+  /// 按探不通分（超时不可达 vs 连接失败）。不落盘（见上）。
+  Future<void> _testDirectOne(Node node) async {
+    final probe = ref.read(directLatencyProbeProvider);
+    final stopwatch = Stopwatch()..start();
+    final ms = await probe.probe(node, timeout: _speedTestTimeout);
+    stopwatch.stop();
+    if (ms == null) {
+      node.latencyFailed = true;
+      node.latencyFailureReason =
+          stopwatch.elapsed >= _speedTestTimeout ? '超时不可达' : '连接失败';
+      return;
+    }
+    node.latencyMs = ms;
+    node.latencyKind = LatencyKind.direct;
+    node.latencyAt = DateTime.now();
   }
 
   /// 测一个节点的延迟，测到的写进 [Node.latencyMs]，测不到的标
@@ -1280,9 +1437,10 @@ class NodesNotifier extends Notifier<NodesState> {
     candidates.sort(_compareByLatency);
     final best = candidates.first;
     final failed = state.nodes.where((n) => n.latencyFailed).length;
-    // 0.1.29：测速只有代理延迟一种口径，不再写口径。
+    // 口径按选上的节点走：直连测出来的就写直连延迟（0.1.31），
+    // 别把直连数说成代理延迟。
     final reason = '已选 ${best.name}：延迟最低 ${best.latencyMs}ms'
-        '（代理延迟，共测 ${state.nodes.length} 个，$failed 个失败）';
+        '（${best.latencyKind.label}，共测 ${state.nodes.length} 个，$failed 个失败）';
     return selectNode(best, reason: reason, auto: true);
   }
 

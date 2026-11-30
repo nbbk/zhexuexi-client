@@ -47,8 +47,14 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
     http: http,
     // Windows 自更新（0.1.26）：只在 Windows 上接；其余平台传 null，
     // zip 安装直接报不支持。
-    windowsSelfUpdater:
-        Platform.isWindows ? WindowsSelfUpdater() : null,
+    // 更新重启前先停核心（0.1.31）：停代理＋杀残留测速核心，不留
+    // 孤儿占 2080 / 锁安装文件夹（0.1.30 真机教训）。
+    windowsSelfUpdater: Platform.isWindows
+        ? WindowsSelfUpdater(
+            beforeExit: () =>
+                ref.read(coreServiceProvider).shutdownForExit(),
+          )
+        : null,
   );
 });
 

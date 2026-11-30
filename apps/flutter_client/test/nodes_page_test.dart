@@ -685,6 +685,56 @@ void main() {
     expect(find.textContaining('已选 智利-直连'), findsOneWidget);
   });
 
+  testWidgets('直连测速后横幅写直连延迟、讲清开开关后再测为代理延迟', (tester) async {
+    final node = _node('智利-直连', NodeSource.direct)
+      ..latencyMs = 64
+      ..latencyKind = LatencyKind.direct
+      ..latencyAt = DateTime.now();
+    await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [node],
+        status: NodesStatus.loaded,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.direct,
+      ),
+    );
+    expect(find.textContaining('直连延迟'), findsOneWidget);
+    expect(find.textContaining('开开关后再测为代理延迟'), findsOneWidget);
+    // 直连那轮的横幅不写“代理延迟（走核心的真实端到端拨测）”那句。
+    expect(find.textContaining('走核心的真实端到端拨测'), findsNothing);
+  });
+
+  testWidgets('代理测速后横幅写代理延迟', (tester) async {
+    final node = _node('智利-直连', NodeSource.direct)
+      ..latencyMs = 86
+      ..latencyKind = LatencyKind.proxy
+      ..latencyAt = DateTime.now();
+    await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [node],
+        status: NodesStatus.loaded,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.proxy,
+      ),
+    );
+    expect(find.textContaining('代理延迟'), findsOneWidget);
+    expect(find.textContaining('直连延迟'), findsNothing);
+  });
+
+  testWidgets('没测过时横幅讲清两种口径', (tester) async {
+    await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [_node('智利-直连', NodeSource.direct)],
+        status: NodesStatus.loaded,
+      ),
+    );
+    expect(find.textContaining('移动端走直连拨测'), findsOneWidget);
+    expect(find.textContaining('直连延迟，仅供参考'), findsOneWidget);
+  });
+
   testWidgets('点一行选中该节点', (tester) async {
     final stub = await _pumpPage(
       tester,

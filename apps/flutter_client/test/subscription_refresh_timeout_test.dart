@@ -176,7 +176,7 @@ void main() {
   });
 
   group('Dio 超时口径', () {
-    test('fetch() 的 options 带 connectTimeout 15 秒', () async {
+    test('fetch() 的 options 带 connectTimeout 5 秒', () async {
       final seen = <RequestOptions>[];
       final body = await File('test/fixtures/singbox_137.json').readAsString();
       final service = SubscriptionService(
@@ -185,12 +185,13 @@ void main() {
       );
       await service.fetch(_url);
       expect(seen, hasLength(1));
-      expect(seen.first.connectTimeout, const Duration(seconds: 15));
+      // 0.1.31：15 秒 → 5 秒（健康建连 <1 秒；单格式卡住时 5 秒断开）。
+      expect(seen.first.connectTimeout, const Duration(seconds: 5));
       expect(seen.first.sendTimeout, const Duration(seconds: 15));
       expect(seen.first.receiveTimeout, const Duration(seconds: 15));
     });
 
-    test('fetchNodes() 的 options 带 connectTimeout 15 秒', () async {
+    test('fetchNodes() 的 options 带 connectTimeout 5 秒', () async {
       final seen = <RequestOptions>[];
       final body = await File('test/fixtures/singbox_137.json').readAsString();
       final service = SubscriptionService(
@@ -200,7 +201,7 @@ void main() {
       final result = await service.fetchNodes(subscriptionUrl: _url);
       expect(result.nodes.length, 4);
       expect(seen, hasLength(1));
-      expect(seen.first.connectTimeout, const Duration(seconds: 15));
+      expect(seen.first.connectTimeout, const Duration(seconds: 5));
     });
 
     test('默认总闸是 60 秒', () {

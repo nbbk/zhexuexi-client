@@ -5,6 +5,8 @@
 // 托盘是平台相关的：这里只测 Dart 层的状态与接线；CI 编过即为构建
 // 证据，真机托盘表现（图标、菜单、× 藏起、左键恢复、完全退出）
 // 由用户验。
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
@@ -90,8 +92,11 @@ class _FakeTrayOps implements TrayIconOps {
 
 /// 为可读性，fake 与 controller 一起建（共用一份调用日志）。
 class _ControllerBundle {
-  _ControllerBundle({TrayClosePolicy? policy, bool isWindows = true})
-    : calls = <String>[] {
+  _ControllerBundle({
+    TrayClosePolicy? policy,
+    bool isWindows = true,
+    Duration quitTimeout = const Duration(seconds: 15),
+  }) : calls = <String>[] {
     windowOps = _FakeWindowOps(calls);
     trayOps = _FakeTrayOps(calls);
     controller = WindowsTrayController(
@@ -99,6 +104,7 @@ class _ControllerBundle {
       windowOps: windowOps,
       trayOps: trayOps,
       isWindows: () => isWindows,
+      quitTimeout: quitTimeout,
     );
   }
 
@@ -198,6 +204,54 @@ void main() {
       );
       expect(b.calls, contains('destroy'));
       expect(b.calls, isNot(contains('hide')));
+    });
+
+    group('“完全退出”前停核心（0.1.31）', () {
+      test('先跑收尾、再 destroy（顺序）', () async {
+        final b = _ControllerBundle();
+        b.controller.onBeforeQuit = () async {
+          b.calls.add('beforeQuit');
+        };
+        b.controller.onTrayMenuItemClick(
+          MenuItem(key: 'quit', label: '完全退出'),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(b.calls, containsAllInOrder(['beforeQuit', 'destroy']));
+      });
+
+      test('收尾抛错也不拦退出', () async {
+        final b = _ControllerBundle();
+        b.controller.onBeforeQuit = () async {
+          throw StateError('停核心失败');
+        };
+        b.controller.onTrayMenuItemClick(
+          MenuItem(key: 'quit', label: '完全退出'),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(b.calls, contains('destroy'));
+      });
+
+      test('收尾挂起时超时后仍退出（不用等 15 秒）', () async {
+        final b = _ControllerBundle(
+          quitTimeout: const Duration(milliseconds: 100),
+        );
+        b.controller.onBeforeQuit = () =>
+            Completer<void>().future;
+        b.controller.onTrayMenuItemClick(
+          MenuItem(key: 'quit', label: '完全退出'),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(b.calls, contains('destroy'));
+      });
+
+      test('不接收尾时行为与以前一致（直接 destroy）', () async {
+        final b = _ControllerBundle();
+        b.controller.onTrayMenuItemClick(
+          MenuItem(key: 'quit', label: '完全退出'),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(b.calls, contains('destroy'));
+      });
     });
   });
 }
