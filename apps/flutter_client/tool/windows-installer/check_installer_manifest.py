@@ -37,6 +37,15 @@ import re
 import sys
 import zipfile
 
+# Windows CI 上 Python 默认用 cp1252 输出，打印中文直接炸
+# （UnicodeEncodeError：0.1.35 的 CI 就是这么挂的——校验本身通过了，
+# 成功提示一打印就崩，步骤还没跑到 iscc 就失败）。启动时就把
+# stdout/stderr 锁成 UTF-8，中文提示与中文文件名都能正常打印。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 SETUP_VERSION_KEYS = ("AppVersion", "VersionInfoVersion", "OutputBaseFilename")
 EXE_NAME = "哲学系.exe"

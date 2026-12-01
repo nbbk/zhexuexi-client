@@ -362,6 +362,11 @@ jobs:
         # {localappdata}\哲学系，用户可在向导里自选路径；不签名。
         # 注意：pwsh 里原生命令失败不会自动停住步骤，每步都查
         # $LASTEXITCODE 再 throw。
+        # PYTHONUTF8=1：Windows runner 上 Python 默认 cp1252，清单校验
+        # 脚本打印中文成功提示会炸 UnicodeEncodeError（0.1.35 CI 就这么
+        # 挂的）；脚本里也自己锁了 UTF-8，这里再加一层。
+        env:
+          PYTHONUTF8: "1"
         run: |
           $ErrorActionPreference = 'Stop'
           $ver = "${{ inputs.version || github.ref_name }}".TrimStart('v')
