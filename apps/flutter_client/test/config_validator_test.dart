@@ -168,6 +168,21 @@ void main() {
       expect(await validator.validate(handBuilt), isEmpty);
     });
 
+    test('规则模式 geoip 配置通过 schema（0.1.35）', () async {
+      // 上游 schema 生成器把 geoip 标了 schema:"omit"，快照里本来没有
+      // route.geoip 与规则 geoip；0.1.35 按 0.1.10 补 tun.stack 的先例
+      // 把这两个字段补进快照——没补的话这里会报 Additional property，
+      // applyNodes 每次都 ok:false、规则模式切不进去。
+      final body = await _fixture('singbox_137.json');
+      final nodes = parseSingboxJson(body).nodes;
+      final validator = SingBoxSchemaConfigValidator();
+      final config = SingboxConfigBuilder.build(
+        nodes,
+        geoipDbPath: '/data/geoip-cn.db',
+      ).config;
+      expect(await validator.validate(config), isEmpty);
+    });
+
     test('非法 type 的出站通不过 schema', () async {
       final body = await _fixture('singbox_137.json');
       final nodes = parseSingboxJson(body).nodes;

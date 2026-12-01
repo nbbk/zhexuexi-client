@@ -80,7 +80,7 @@ Secrets 页面能看到 4 个名字都在，就行。值看不到、改不了，
 | 应用名 `brand_name` | 想显示的应用名，一般就用默认的 `哲学系` | 用默认的 `哲学系` |
 | 版本号 `version` | 比如 `0.1.1` | 不填也行，产物名用分支名代替；**注意：这个版本号只用来给产物起名，不会改应用里显示的版本号** |
 | Logo 图片地址 `logo_url` | Logo 图片直链（PNG/JPG/WebP/BMP/GIF 等） | 用仓里自带的 Logo（哲人侧脸 v1） |
-| 远程配置域名 `remote_config_domain` | 比如 `cc.jiankong.cf`，只填域名 | 用仓里默认值 |
+| 远程配置域名 `remote_config_domain` | 比如 `update.example.com`，只填域名 | 用仓里默认值 |
 | 打包平台 `platform` | 下拉选一个：`all`（Windows＋安卓一起打）、`windows`（只打 Windows 版，zip，解压即用）、`android`（只打安卓 APK） | 默认 `all`，两个一起打 |
 
    只打一个平台时，另一个任务会显示“已跳过”（Skipped），这是正常的，
@@ -209,7 +209,7 @@ Get-FileHash .\哲学系.exe -Algorithm SHA256
 - **长什么样**：失败在“Logo 与远程配置域名注入”这一步，日志里有
   `remote_config_domain 不合法` 或 `远程配置默认地址替换失败`。
 - **原因**：域名填错了格式（比如带了空格、带了中文、带了路径）。
-- **怎么修**：只填域名本身，如 `cc.jiankong.cf`，不要带 `https://`、
+- **怎么修**：只填域名本身，如 `update.example.com`，不要带 `https://`、
   不要带 `/` 后面的东西。
 
 ### 4.5 构建超时 / 第一次跑特别慢

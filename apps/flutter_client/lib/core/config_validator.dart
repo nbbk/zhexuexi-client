@@ -14,6 +14,12 @@ abstract class ConfigValidator {
 /// 结构检查是 builder 回归的快速防线（legacy 写法、tag 重复、
 /// default_domain_resolver 缺失这类 schema 可能放过的、但 1.14 运行时
 /// 一定会拒绝的问题）。
+///
+/// 快照补丁（0.1.35）：上游 schema 生成器把 geoip 标了 `schema:"omit"`
+/// （值是动态国家码、无法枚举），所以快照里本来没有 `route.geoip` 与
+/// 规则 `geoip`；核心运行时支持（option/route.go 的 GeoIPOptions 与
+/// option/rule.go 的 DefaultRule.GeoIP），按 0.1.10 补 tun.stack 的
+/// 先例把这两个字段补进了快照，否则校验器会拒掉合法的 geoip 配置。
 class SingBoxSchemaConfigValidator implements ConfigValidator {
   SingBoxSchemaConfigValidator({this._assetLoader});
 

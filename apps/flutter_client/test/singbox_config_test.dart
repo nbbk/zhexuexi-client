@@ -138,7 +138,10 @@ void main() {
       expect(auto['interval'], '5m');
 
       final route = result.config['route'] as Map<String, dynamic>;
-      expect(route['final'], 'direct');
+      // 0.1.35：不传 geoipDbPath 时 final=Proxy（fail-closed：没库可查
+      // 中国 IP，宁可多走代理、也不静默回 direct）；规则仍是 9 条
+      // （没写 geoip-cn 规则）。
+      expect(route['final'], 'Proxy');
       expect(route['default_domain_resolver'], 'dns-direct');
       final rules = (route['rules'] as List).cast<Map<String, dynamic>>();
       // 前两条（0.1.2 根因 R1，0.1.3 D 路第 1 步删掉 DNS 劫持，
@@ -500,8 +503,9 @@ void main() {
     test('默认不传 mode 就是规则模式（老调用不受影响）', () {
       final result = SingboxConfigBuilder.build(twoNodes());
       final route = result.config['route'] as Map<String, dynamic>;
-      expect(route['final'], 'direct');
+      // 0.1.35：不传 geoipDbPath 时 final=Proxy（fail-closed，见上）；
       // 0.1.33：规则模式内置组 5 → 6（新增 GitHub），规则总数 8 → 9。
+      expect(route['final'], 'Proxy');
       expect((route['rules'] as List).length, 9);
     });
 
@@ -582,6 +586,159 @@ void main() {
       // 规则模式有节点时 final 走代理 DNS（未列入规则的域名也一样）。
       final dns = result.config['dns'] as Map<String, dynamic>;
       expect(dns['final'], 'dns-proxy');
+    });
+  });
+
+  group('规则模式 GEOIP（0.1.35：境外默认走代理）', () {
+    const geoipPath = '/data/geoip-cn.db';
+
+    List<Node> twoNodes() => [
+      Node(
+        name: '甲-直连',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+      ),
+      Node(
+        name: '乙-中转',
+        protocol: NodeProtocol.trojan,
+        address: '203.0.113.2',
+        port: 443,
+        source: NodeSource.relay,
+        uuidOrPassword: 'example-password',
+        tls: true,
+      ),
+    ];
+
+    List<Map<String, dynamic>> routeRules(Map<String, dynamic> config) {
+      final route = config['route'] as Map<String, dynamic>;
+      return (route['rules'] as List).cast<Map<String, dynamic>>();
+    }
+
+    test('有节点＋传库路径：写 route.geoip，geoip-cn 规则在 .cn 之后，final=Proxy', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+      );
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route['geoip'], {'path': geoipPath});
+      expect(route['final'], 'Proxy');
+      final rules = routeRules(result.config);
+      // sniff、私网旁路、六组白名单、.cn、geoip-cn，共 10 条。
+      expect(rules.length, 10);
+      expect(
+        (rules[2]['domain_suffix'] as List).contains('tiktok.com'),
+        isTrue,
+      );
+      expect(
+        (rules[7]['domain_suffix'] as List).contains('github.com'),
+        isTrue,
+      );
+      expect(rules[8]['domain_suffix'], ['.cn']);
+      expect(rules[8]['outbound'], 'direct');
+      expect(rules[9], {
+        'geoip': ['cn'],
+        'outbound': 'direct',
+      });
+    });
+
+    test('未列入名单的境外域名（nodeseek.com）没有任何规则命中，落 final=Proxy', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+      );
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route['final'], 'Proxy');
+      final rules = routeRules(result.config);
+      // 全部 domain_suffix 规则里都没有 nodeseek.com：它不靠白名单，
+      // 靠“境外默认走代理”兜底——以前 final=direct 时它直连撞墙。
+      final suffixes = rules
+          .where((r) => r.containsKey('domain_suffix'))
+          .expand((r) => (r['domain_suffix'] as List).cast<String>());
+      expect(suffixes.any((s) => s.contains('nodeseek.com')), isFalse);
+    });
+
+    test('.cn 规则在 geoip 规则之前（域名直连优先于 IP 归属）', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+      );
+      final rules = routeRules(result.config);
+      final cnIndex = rules.indexWhere(
+        (r) => (r['domain_suffix'] as List?)?.contains('.cn') ?? false,
+      );
+      final geoIndex = rules.indexWhere((r) => r.containsKey('geoip'));
+      expect(cnIndex, isNot(-1));
+      expect(geoIndex, isNot(-1));
+      expect(cnIndex, lessThan(geoIndex));
+    });
+
+    test('自定义规则插在 geoip 规则前面（用户规则优先）', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+        customRules: const [
+          CustomRule(
+            id: '1',
+            domain: 'nodeseek.com',
+            action: CustomRuleAction.proxy,
+          ),
+          CustomRule(
+            id: '2',
+            domain: 'example.com',
+            action: CustomRuleAction.direct,
+          ),
+        ],
+      );
+      final rules = routeRules(result.config);
+      final geoIndex = rules.indexWhere((r) => r.containsKey('geoip'));
+      final proxyIndex = rules.indexWhere(
+        (r) =>
+            (r['domain_suffix'] as List?)?.contains('nodeseek.com') ??
+            false,
+      );
+      final directIndex = rules.indexWhere(
+        (r) =>
+            (r['domain_suffix'] as List?)?.contains('example.com') ?? false,
+      );
+      expect(proxyIndex, lessThan(geoIndex));
+      expect(directIndex, lessThan(geoIndex));
+      expect(rules[proxyIndex]['outbound'], 'Proxy');
+      expect(rules[directIndex]['outbound'], 'direct');
+    });
+
+    test('无节点：不写 geoip 段、final 回落 direct', () {
+      final result = SingboxConfigBuilder.build([], geoipDbPath: geoipPath);
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route.containsKey('geoip'), isFalse);
+      expect(route['final'], 'direct');
+      final rules = routeRules(result.config);
+      expect(rules.any((r) => r.containsKey('geoip')), isFalse);
+    });
+
+    test('不传库路径：不写 geoip 段、final 仍是 Proxy（fail-closed）', () {
+      final result = SingboxConfigBuilder.build(twoNodes());
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route.containsKey('geoip'), isFalse);
+      // 缺库也不静默回 direct：中国 IP 会多走代理，不会直连撞墙；
+      // 真正缺库时 applyNodes 那层 loud 失败（见 core_service_test）。
+      expect(route['final'], 'Proxy');
+      expect(routeRules(result.config).length, 9);
+    });
+
+    test('全局／直连模式不写 geoip 段', () {
+      for (final mode in [RoutingMode.global, RoutingMode.direct]) {
+        final result = SingboxConfigBuilder.build(
+          twoNodes(),
+          mode: mode,
+          geoipDbPath: geoipPath,
+        );
+        final route = result.config['route'] as Map<String, dynamic>;
+        expect(route.containsKey('geoip'), isFalse);
+      }
     });
   });
 

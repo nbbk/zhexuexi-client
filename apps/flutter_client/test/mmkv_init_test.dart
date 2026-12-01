@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
+import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
 
@@ -47,6 +48,16 @@ class _FakePlugin extends FlutterSingBox {
 }
 
 /// 校验器 fake：永远通过。
+/// geoip 库 fake（0.1.35）：ensure() 只返回固定路径，不碰 rootBundle 与
+/// path_provider（测试里没有这两个通道）。
+class _FakeGeoipDatabase implements GeoipDatabase {
+  @override
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+
+  @override
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+}
+
 class _FakeValidator implements ConfigValidator {
   @override
   Future<List<String>> validate(Map<String, dynamic> config) async => [];
@@ -93,6 +104,7 @@ void main() {
         ensureSelectedProfile: (p) async {
           ensureProfileCalls.add(p);
         },
+        geoipDatabase: _FakeGeoipDatabase(),
       );
 
   test('MMKV 未初始化：init 抛 StateError，不吞成“没有可用配置”', () async {

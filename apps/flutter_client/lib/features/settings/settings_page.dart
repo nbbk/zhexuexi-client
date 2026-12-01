@@ -404,12 +404,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // P0-4 诊断可见性（2026-11-26 0.1.2）：诊断包里带当前生成配置的
     // route/dns 段快照＋实时连接 chain 列表；核心没跑时连接列表
     // 为空，不阻塞导出。
+    // 诊断快照要忠实于当前生成配置：库已落盘就带上路径（线上配置
+    // 也是这么生成的），没落盘（从没生成过配置）就按没路径的
+    // fail-closed 形态出快照；这里只读路径、不写盘。读不到（支持
+    // 目录不可用）时也不让诊断导出本身失败，按没路径出快照。
+    // 用 CoreService 里同一个库实例（不是新 new 一个）：与 applyNodes
+    // 确保的是同一份库，快照与线上配置一致；测试里拿到的是注入的
+    // fake，不走 path_provider 与真实文件 IO（测试体是 fake-async
+    // 区，裸 await 真实 IO 会死锁、弹窗出不来）。
+    String? geoipDbPath;
+    try {
+      geoipDbPath = await core.geoipDatabase.existingPath();
+    } catch (_) {
+      geoipDbPath = null;
+    }
     final configResult = SingboxConfigBuilder.build(
-      nodesState.nodes,
-      mode: modeState.mode,
-      selectedNodeName: nodesState.selectedNodeName,
-      customRules: ref.read(customRulesProvider.notifier).activeRules,
-      tunEnabled: settings.tun,
+        nodesState.nodes,
+        mode: modeState.mode,
+        selectedNodeName: nodesState.selectedNodeName,
+        customRules: ref.read(customRulesProvider.notifier).activeRules,
+        geoipDbPath: geoipDbPath,
+        tunEnabled: settings.tun,
       // 诊断快照要忠实于当前生成配置，局域网代理也带上。
       lanProxy: ref.read(lanProxyProvider).enabled,
       lanProxyPort: ref.read(lanProxyProvider).port,

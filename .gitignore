@@ -39,3 +39,6 @@ services/node-agent/node-agent-*
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Python 字节码缓存（工具脚本跑单测时生成，不进仓）
+__pycache__/

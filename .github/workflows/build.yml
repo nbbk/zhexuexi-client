@@ -22,7 +22,7 @@
 #     图标就是什么底色，不再贴到墨蓝底上。最好传方形图（含底色），
 #     如 1024×1024；非方形按 cover 居中裁切填满，不拉伸
 #     （见 apps/flutter_client/tool/regen_launcher_icons.py）。
-#   remote_config_domain：远程配置域名（选填，如 cc.jiankong.cf）。
+#   remote_config_domain：远程配置域名（选填，如 update.example.com）。
 #     空着用仓里默认值；填了只换远程配置默认地址
 #     （lib/services/remote_config_service.dart 的 workerConfigUrl）
 #     里的域名，其他代码不动。填完整 URL 也行，只取 host。
@@ -49,6 +49,10 @@
 #     各带 .sha256），小米手机用 arm64-v8a。
 #   Windows：未签名或已签名的 exe，打成 zip（解压即用：exe＋
 #     flutter_windows.dll＋data/ 都在里面，双击 exe 就能跑）。
+#     0.1.35 起同一 job 里另编一个单文件安装程序
+#     zhexuexi-windows-<版本>-setup.exe（Inno Setup，不提权、
+#     默认装 {localappdata}\哲学系，内容与 zip 一致；见
+#     apps/flutter_client/tool/windows-installer/zhexuexi.iss）。
 #   注意：Windows 资产里的 sing-box.exe 不进仓（太大，Git Data API
 #     拒收），Windows job 在构建前从打补丁的源码交叉编译 1.14.4
 #     （见 tool/sing-box-patches/README.md；未打补丁的上游版握不过
@@ -80,12 +84,12 @@ on:
         default: ""
         type: string
       remote_config_domain:
-        description: "远程配置域名（选填，如 cc.jiankong.cf；空着用仓里默认值）"
+        description: "远程配置域名（选填，如 update.example.com；空着用仓里默认值）"
         required: false
         default: ""
         type: string
       platform:
-        description: "打包平台（all：Windows＋安卓一起打；windows：只打 Windows 版（zip，解压即用）；android：只打安卓 APK）。打 tag 发版时此项为空，按全部处理，两个任务都跑。"
+        description: "打包平台（all：Windows＋安卓一起打；windows：只打 Windows 版（zip 便携版＋安装包）；android：只打安卓 APK）。打 tag 发版时此项为空，按全部处理，两个任务都跑。"
         required: false
         default: "all"
         type: choice
@@ -198,7 +202,7 @@ jobs:
           if ($domain -ne '') {
             $domain = $domain.Trim() -replace '^https?://', '' -replace '/.*$', '' -replace '\s', ''
             if ($domain -notmatch '^[A-Za-z0-9.-]+(:[0-9]+)?$') {
-              throw "remote_config_domain 不合法（只要域名，如 cc.jiankong.cf）"
+              throw "remote_config_domain 不合法（只要域名，如 update.example.com）"
             }
             $configFile = "lib/services/remote_config_service.dart"
             $content = Get-Content $configFile -Raw
@@ -346,6 +350,48 @@ jobs:
           path: apps/flutter_client/build/windows/x64/runner/Release/
           retention-days: 90
 
+      - name: 编 Windows 安装包（Inno Setup）
+        # 0.1.35：便携版 zip 之外新增单文件安装程序（Inno Setup 6）。
+        # 内容与便携版 zip 完全一致：把 Release 文件夹原样拷到
+        # tool\windows-installer\staging\（.iss 的 [Files] 就从这里
+        # 取），先跑清单校验（check_installer_manifest.py，.iss
+        # 的 [Files] 与 staging 内容对不上就直接失败），再 iscc 编译。
+        # 版本号不写死在 .iss 里：/DMyAppVersion 传入（tag 名或
+        # version 输入，去 'v' 前缀；不像 x.y.z 就直接报错）。
+        # 安装包不提权（PrivilegesRequired=lowest）、默认装
+        # {localappdata}\哲学系，用户可在向导里自选路径；不签名。
+        # 注意：pwsh 里原生命令失败不会自动停住步骤，每步都查
+        # $LASTEXITCODE 再 throw。
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ inputs.version || github.ref_name }}".TrimStart('v')
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "版本号不像 x.y.z：'$ver'（tag 名或 version 输入）" }
+          $staging = "tool\windows-installer\staging"
+          if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+          Copy-Item -Path "build\windows\x64\runner\Release" -Destination $staging -Recurse -Force
+          python tool\windows-installer\check_installer_manifest.py --iss tool\windows-installer\zhexuexi.iss --dir $staging --version $ver
+          if ($LASTEXITCODE -ne 0) { throw "安装包清单校验失败（见上）" }
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 安装失败" }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "找不到 ISCC.exe（choco 装完也没进 PATH）" }
+          $outDir = Join-Path $PWD "installer-out"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          & $iscc "/DMyAppVersion=$ver" "/O$outDir" "tool\windows-installer\zhexuexi.iss"
+          if ($LASTEXITCODE -ne 0) { throw "iscc 编译安装包失败" }
+          $setup = Join-Path $outDir "zhexuexi-windows-$ver-setup.exe"
+          if (-not (Test-Path $setup)) { throw "没编出安装包：$setup" }
+          Write-Host "安装包已编出：$setup"
+
+      - name: 上传 Windows 安装包产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup-${{ inputs.version || github.ref_name }}
+          path: apps/flutter_client/installer-out/zhexuexi-windows-*.exe
+          retention-days: 90
+
   build-android:
     name: Android
     # 平台门控：与 Windows 任务同理（见上）。
@@ -416,7 +462,7 @@ jobs:
           if ($domain -ne '') {
             $domain = $domain.Trim() -replace '^https?://', '' -replace '/.*$', '' -replace '\s', ''
             if ($domain -notmatch '^[A-Za-z0-9.-]+(:[0-9]+)?$') {
-              throw "remote_config_domain 不合法（只要域名，如 cc.jiankong.cf）"
+              throw "remote_config_domain 不合法（只要域名，如 update.example.com）"
             }
             $configFile = "lib/services/remote_config_service.dart"
             $content = Get-Content $configFile -Raw

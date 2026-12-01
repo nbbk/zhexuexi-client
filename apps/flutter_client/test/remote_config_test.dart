@@ -22,6 +22,7 @@ import 'package:zhexuexi_client/brand/remote_config.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
+import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/services/announcement_service.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/services/remote_config_notifier.dart';
@@ -127,6 +128,16 @@ Dio _configDio(Map<String, ({int status, String body})> byUrl) {
 
 /// 插件 fake（0.1.4：核心起来后重拉测试用）：只记调用、不碰平台通道，
 /// 状态由测试手动推。
+/// geoip 库 fake（0.1.35）：ensure() 只返回固定路径，不碰 rootBundle 与
+/// path_provider（测试里没有这两个通道）。
+class _FakeGeoipDatabase implements GeoipDatabase {
+  @override
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+
+  @override
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+}
+
 class _FakeCorePlugin extends FlutterSingBox {
   final _stateController = StreamController<ProxyState>.broadcast();
 
@@ -1057,6 +1068,7 @@ void main() {
       final core = CoreService(
         plugin: plugin,
         clashApiClient: _FakeCoreClashApi(),
+        geoipDatabase: _FakeGeoipDatabase(),
         usingConfigPath: () async => '/tmp/014-test-no-such-config.json',
         realTrafficProbe: () async => true,
         probeWarmup: Duration.zero,

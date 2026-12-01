@@ -312,7 +312,7 @@ function Start-Package {
 
     if ([string]::IsNullOrWhiteSpace($appName)) { throw '应用名不能为空。' }
     if ([string]::IsNullOrWhiteSpace($remoteDomain)) { throw '远程配置域名不能为空。' }
-    if ($remoteDomain -match '^https?://') { throw '远程配置域名只填域名本身，不要带 https://，比如 cc.jiankong.cf。' }
+    if ($remoteDomain -match '^https?://') { throw '远程配置域名只填域名本身，不要带 https://，比如 update.example.com。' }
     if ([string]::IsNullOrWhiteSpace($keystorePath)) { throw '请选 keystore 文件。' }
     if (-not (Test-Path $keystorePath)) { throw "找不到 keystore 文件：$keystorePath" }
     if ([string]::IsNullOrWhiteSpace($keystorePassword)) { throw '请填 keystore 密码。' }

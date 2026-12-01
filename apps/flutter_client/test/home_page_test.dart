@@ -14,6 +14,7 @@ import 'package:zhexuexi_client/brand/brand_config.dart';
 import 'package:zhexuexi_client/brand/remote_config.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
+import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
@@ -74,6 +75,16 @@ class _FakePlugin extends FlutterSingBox {
 
 /// 校验器 fake：默认通过；errors 非空时模拟校验失败（原因进
 /// ConfigApplyResult.errors，首页要把它报出来，不只弹固定句）。
+/// geoip 库 fake（0.1.35）：ensure() 只返回固定路径，不碰 rootBundle 与
+/// path_provider（测试里没有这两个通道）。
+class _FakeGeoipDatabase implements GeoipDatabase {
+  @override
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+
+  @override
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+}
+
 class _FakeValidator implements ConfigValidator {
   List<String> errors = const [];
 
@@ -350,6 +361,7 @@ void main() {
       usingConfigPath: () async => configPath,
       ensureSelectedProfile: (_) async {},
       clashApiClient: fakeApi,
+      geoipDatabase: _FakeGeoipDatabase(),
     );
     await service.init();
     // 拿一个当前没人监听的端口当 Clash API 地址：核心没启动时

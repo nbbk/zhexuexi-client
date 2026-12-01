@@ -10,7 +10,9 @@ import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
+import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
+import 'package:zhexuexi_client/core/routing_mode.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
 import 'package:zhexuexi_client/core/windows_port_owner.dart';
 
@@ -101,6 +103,26 @@ class _FakeValidator implements ConfigValidator {
   Future<List<String>> validate(Map<String, dynamic> config) async => errors;
 }
 
+/// geoip 库 fake（0.1.35）：[path] 是 ensure() 返回的路径；[throwError]
+/// 置了以后 ensure() 抛它（模拟资产缺失导致拷不出来）；[calls] 记
+/// ensure() 调用次数。
+class _FakeGeoipDatabase implements GeoipDatabase {
+  /// 置了以后 ensure() 抛它。
+  Object? throwError;
+
+  int calls = 0;
+
+  @override
+  Future<String> ensure() async {
+    calls++;
+    if (throwError != null) throw throwError!;
+    return '/tmp/fake/geoip-cn.db';
+  }
+
+  @override
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+}
+
 /// Clash API fake：trafficSample 按开关成功或抛错，不碰真网络；
 /// proxyDelayDetailed 默认测通（123ms），按需改成失败；
 /// [delayQueue] 非空时按顺序出队（模拟“首次超时、重试后通过”），
@@ -185,6 +207,7 @@ void main() {
   late _FakePlugin plugin;
   late _FakeValidator validator;
   late _FakeClashApi fakeApi;
+  late _FakeGeoipDatabase fakeGeoip;
   late List<String> ensureProfileCalls;
 
   setUp(() async {
@@ -193,6 +216,7 @@ void main() {
     plugin = _FakePlugin();
     validator = _FakeValidator();
     fakeApi = _FakeClashApi();
+    fakeGeoip = _FakeGeoipDatabase();
     ensureProfileCalls = [];
   });
 
@@ -211,6 +235,7 @@ void main() {
     Future<bool> Function()? realTrafficProbe,
     Duration sampleInterval = const Duration(seconds: 20),
     WindowsPortOwner? portOwner,
+    GeoipDatabase? geoipDatabase,
   }) => CoreService(
     plugin: plugin,
     validator: validator,
@@ -224,6 +249,7 @@ void main() {
     realTrafficProbe: realTrafficProbe ?? () async => true,
     sampleInterval: sampleInterval,
     portOwner: portOwner,
+    geoipDatabase: geoipDatabase ?? fakeGeoip,
   );
 
   group('applyNodes', () {
@@ -292,6 +318,53 @@ void main() {
       expect(plugin.reloadCalls, 0);
       expect(service.status, CoreStatus.started);
       expect(service.appliedNodeCount, 1);
+      service.dispose();
+    });
+
+    test('规则模式有节点：配置里写 route.geoip.path 与 geoip-cn 规则（0.1.35）', () async {
+      final service = makeService();
+      await service.init();
+      final result = await service.applyNodes([_node('甲-直连')]);
+      expect(result.ok, isTrue);
+      expect(fakeGeoip.calls, 1);
+      final decoded =
+          jsonDecode(await File(configPath).readAsString())
+              as Map<String, dynamic>;
+      final route = decoded['route'] as Map<String, dynamic>;
+      expect(route['geoip'], {'path': '/tmp/fake/geoip-cn.db'});
+      expect(route['final'], 'Proxy');
+      final rules = (route['rules'] as List).cast<Map<String, dynamic>>();
+      expect(rules.last, {
+        'geoip': ['cn'],
+        'outbound': 'direct',
+      });
+      service.dispose();
+    });
+
+    test('geoip 库拷不出来：loud 失败、不写盘、不重载', () async {
+      fakeGeoip.throwError = Exception('资产缺失');
+      final service = makeService();
+      await service.init();
+      final result = await service.applyNodes([_node('甲-直连')]);
+      expect(result.ok, isFalse);
+      expect(result.errors.first, contains('geoip-cn.db'));
+      expect(await File(configPath).exists(), isFalse);
+      expect(plugin.reloadCalls, 0);
+      expect(service.currentConfigJson, isNull);
+      service.dispose();
+    });
+
+    test('无节点与全局模式不碰 geoip 库', () async {
+      final service = makeService();
+      await service.init();
+      final empty = await service.applyNodes([]);
+      expect(empty.ok, isTrue);
+      final global = await service.applyNodes(
+        [_node('甲-直连')],
+        mode: RoutingMode.global,
+      );
+      expect(global.ok, isTrue);
+      expect(fakeGeoip.calls, 0);
       service.dispose();
     });
   });

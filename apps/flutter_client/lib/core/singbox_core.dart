@@ -8,6 +8,7 @@ import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'clash_api_client.dart';
 import 'config_validator.dart';
 import 'custom_rule.dart';
+import 'geoip_database.dart';
 import 'measurement_core_tracker.dart';
 import 'node_model.dart';
 import 'routing_mode.dart';
@@ -104,9 +105,13 @@ class CoreService {
     this.coreLogMaxLines = 50,
     // 端口归属诊断（0.1.31：bind 失败时查谁占了端口；测试可注入 fake）。
     WindowsPortOwner? portOwner,
+    // 规则模式 geoip 库（0.1.35）：默认走真实现（资产拷到应用支持目录）；
+    // 测试可注入 fake（不碰 rootBundle 与 path_provider）。
+    GeoipDatabase? geoipDatabase,
   }) : _plugin = plugin ?? FlutterSingBox(),
        _validator = validator ?? SingBoxSchemaConfigValidator(),
        _portOwner = portOwner ?? WindowsPortOwner(),
+       _geoipDatabase = geoipDatabase ?? GeoipDatabase(),
        _usingConfigPath =
            usingConfigPath ?? _defaultUsingConfigPath,
        _ensureSelectedProfile =
@@ -119,6 +124,14 @@ class CoreService {
   final ConfigValidator _validator;
   final Future<String> Function() _usingConfigPath;
   final Future<void> Function(String configPath) _ensureSelectedProfile;
+
+  /// 规则模式 geoip 库（0.1.35，见 [GeoipDatabase]）。
+  final GeoipDatabase _geoipDatabase;
+
+  /// 诊断导出等处复用同一个库实例（0.1.35）：与 applyNodes 里 ensure()
+  /// 的是同一个对象，快照里的路径与线上配置一致；测试里拿到的是注入
+  /// 的 fake，不碰 path_provider 与真实文件 IO。
+  GeoipDatabase get geoipDatabase => _geoipDatabase;
 
   /// 端口归属诊断（0.1.31：启动 bind 失败时查谁占了端口）。
   final WindowsPortOwner _portOwner;
@@ -340,11 +353,29 @@ class CoreService {
     String? lanProxyUsername,
     String? lanProxyPassword,
   }) async {
+    // 规则模式有节点时先确保 geoip 库落盘（0.1.35）：库拷不出来就
+    // loud 失败——返回 ok:false（不写文件、不重载，旧配置继续跑，
+    // 界面显示原因），绝不拿缺库的降级配置去跑（那会让中国 IP 多走
+    // 代理还不吱声，更不能静默回 direct）。没节点时不确保（用不上
+    // 库）；全局／直连模式也不确保（全局 final=Proxy 已兜底一切，
+    // 直连不分流，库坏了也能切过去）。
+    String? geoipDbPath;
+    if (mode == RoutingMode.rule && nodes.isNotEmpty) {
+      try {
+        geoipDbPath = await _geoipDatabase.ensure();
+      } catch (e) {
+        return ConfigApplyResult(
+          ok: false,
+          errors: ['规则库 geoip-cn.db 未就绪：$e；规则模式无法分流，已保留旧配置'],
+        );
+      }
+    }
     final built = SingboxConfigBuilder.build(
       nodes,
       mode: mode,
       selectedNodeName: selectedNodeName,
       customRules: customRules,
+      geoipDbPath: geoipDbPath,
       tunEnabled: tunEnabled,
       lanProxy: lanProxy,
       lanProxyPort: lanProxyPort,

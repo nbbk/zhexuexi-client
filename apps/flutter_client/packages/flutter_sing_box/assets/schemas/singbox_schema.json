@@ -5225,6 +5225,22 @@
       },
       "additionalProperties": false
     },
+    "GeoIPOptions": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "download_url": {
+          "type": "string"
+        },
+        "download_detour": {
+          "type": "string",
+          "x-tag-reference": "outbound"
+        }
+      },
+      "additionalProperties": false
+    },
     "HTTPClient": {
       "type": "object",
       "properties": {
@@ -15116,6 +15132,9 @@
     "RouteOptions": {
       "type": "object",
       "properties": {
+        "geoip": {
+          "$ref": "#/$defs/GeoIPOptions"
+        },
         "rules": {
           "type": "array",
           "items": {
@@ -15375,6 +15394,19 @@
                   ]
                 },
                 "domain_regex": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "geoip": {
                   "anyOf": [
                     {
                       "type": "string"

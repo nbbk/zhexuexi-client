@@ -303,8 +303,9 @@ void main() {
       // 了 TunInbound 模型，校验放行；不写时走 sing-box 默认栈（mixed）
       // 正是 0.1.9 死态的故障链，写 gvisor 才绕过它。
       expect(tun['stack'], 'gvisor');
-      // TUN 只改入站，出站与 route.final 不变。
-      expect((on.config['route'] as Map)['final'], 'direct');
+      // TUN 只改入站，出站与 route.final 不变（0.1.35：规则模式有节点时
+      // final=Proxy，见 singbox_config_test 的 GEOIP 组）。
+      expect((on.config['route'] as Map)['final'], 'Proxy');
     });
   });
 

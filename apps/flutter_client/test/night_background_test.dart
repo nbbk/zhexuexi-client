@@ -17,6 +17,7 @@ import 'package:zhexuexi_client/brand/remote_config.dart';
 import 'package:zhexuexi_client/core/app_theme.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
+import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
@@ -65,6 +66,16 @@ class _FakePlugin extends FlutterSingBox {
   Future<String> getSingBoxVersion() async => '1.14.4';
 
   Future<void> close() => _stateController.close();
+}
+
+/// geoip 库 fake（0.1.35）：ensure() 只返回固定路径，不碰 rootBundle 与
+/// path_provider（测试里没有这两个通道）。
+class _FakeGeoipDatabase implements GeoipDatabase {
+  @override
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+
+  @override
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
 }
 
 class _FakeValidator implements ConfigValidator {
@@ -227,6 +238,7 @@ void main() {
       usingConfigPath: () async => configPath,
       ensureSelectedProfile: (_) async {},
       clashApiClient: _FakeClashApi(),
+      geoipDatabase: _FakeGeoipDatabase(),
     );
     await service.init();
     final probe = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

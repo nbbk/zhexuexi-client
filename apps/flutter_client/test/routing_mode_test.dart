@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
+import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/routing_mode.dart';
@@ -85,6 +86,16 @@ class _FakeClashApi extends ClashApiClient {
 }
 
 /// 校验器 fake：按开关返回通过或固定错误。
+/// geoip 库 fake（0.1.35）：ensure() 只返回固定路径，不碰 rootBundle 与
+/// path_provider（测试里没有这两个通道）。
+class _FakeGeoipDatabase implements GeoipDatabase {
+  @override
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+
+  @override
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+}
+
 class _FakeValidator implements ConfigValidator {
   List<String> errors = const [];
 
@@ -143,6 +154,7 @@ void main() {
       usingConfigPath: () async => configPath,
       ensureSelectedProfile: (_) async {},
       clashApiClient: _FakeClashApi(),
+      geoipDatabase: _FakeGeoipDatabase(),
     );
     await service.init();
   });
@@ -270,9 +282,10 @@ void main() {
         .setMode(RoutingMode.global);
     expect(ok, isFalse);
     expect(container.read(routingModeProvider).mode, RoutingMode.rule);
-    // 磁盘配置已回滚成规则模式那份（final 是 direct，不是 Proxy）。
+    // 磁盘配置已回滚成规则模式那份（0.1.35：规则模式有节点时 final
+    // 是 Proxy，不再是 direct）。
     final decoded = jsonDecode(await readConfig()) as Map<String, dynamic>;
-    expect((decoded['route'] as Map)['final'], 'direct');
+    expect((decoded['route'] as Map)['final'], 'Proxy');
   });
 
   test('启动时读回持久化的模式（上次切到全局）', () async {

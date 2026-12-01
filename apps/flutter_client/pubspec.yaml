@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1.34+35
+version: 0.1.35+36
 
 environment:
   sdk: ^3.14.0
@@ -125,6 +125,12 @@ flutter:
     - assets/logo/logo_arc_2.png
     # 包内默认品牌变量（阶段 0 占位；远程配置拉到后以远程为准，见 lib/brand/）
     - assets/brand.json
+    # 0.1.35：规则模式的 geoip 规则库（中国 IP 段，SagerNet/sing-geoip
+    # 的 geoip-cn.db，Release 20261112，约 210KB；只用 `cn` 这一码，
+    # 不用 3.6MB 全量库）。启动时由 [GeoipDatabase] 拷到应用支持目录，
+    # 配置里 `route.geoip.path` 指过去；更新办法见
+    # tool/update_geoip_db.py（发版前跑一次）。
+    - assets/geoip-cn.db
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

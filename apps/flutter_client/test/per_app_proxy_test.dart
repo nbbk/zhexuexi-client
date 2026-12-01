@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
+import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
 import 'package:zhexuexi_client/features/per_app_proxy/per_app_proxy_page.dart';
@@ -78,6 +79,16 @@ class _FakeClashApi extends ClashApiClient {
   Future<TrafficSample> trafficSample({
     Duration timeout = const Duration(seconds: 5),
   }) async => const TrafficSample(up: 0, down: 0);
+}
+
+/// geoip 库 fake（0.1.35）：ensure() 只返回固定路径，不碰 rootBundle 与
+/// path_provider（测试里没有这两个通道）。
+class _FakeGeoipDatabase implements GeoipDatabase {
+  @override
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+
+  @override
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
 }
 
 class _FakeValidator implements ConfigValidator {
@@ -168,6 +179,7 @@ void main() {
         usingConfigPath: () async => configPath,
         ensureSelectedProfile: (_) async {},
         clashApiClient: _FakeClashApi(),
+        geoipDatabase: _FakeGeoipDatabase(),
       );
       await service.init();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
