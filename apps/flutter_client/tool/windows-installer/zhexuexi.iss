@@ -53,7 +53,14 @@ ArchitecturesInstallIn64BitMode=x64
 MinVersion=10.0
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; 简体中文语言文件随仓带（ChineseSimplified.isl，与本 .iss 同目录）：
+; GitHub Windows runner 预装的 Inno Setup 6.7.1 里没有这个文件，
+; 用 compiler:Languages\ChineseSimplified.isl 会在 iscc 那步报错
+; "Couldn't open include file"（0.1.35 的 CI 第二次就是这么挂的）。
+; 文件是 Inno Setup 官方仓库 jrsoftware/issrc 里 6.7.1 那版的简体中文
+; 翻译（Files/Languages/Unofficial/ChineseSimplified.isl），相对路径
+; 引用，走 .iss 所在目录，不依赖 runner 的 Languages 文件夹。
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："; Flags: checkedonce
