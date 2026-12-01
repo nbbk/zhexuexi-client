@@ -69,9 +69,9 @@ class PowerButtonIcon extends StatelessWidget {
 /// 本身没法变暗，叠一层只会更亮，只有拆开才能做明暗、恢复以前的
 /// 逐圈亮起。
 ///
-/// - 放大：图在 clip 内放大 [logoScale] 倍（脸高占图 50%，1.3 倍后占
-///   按钮约 65%）；实测全部金色像素离图心 ≤0.31，1.3 倍后离钮心
-///   ≤0.40 < 0.5，三道弧不被圆 clip 切掉；
+/// - 放大：图在 clip 内放大 [logoScale] 倍（脸高占图 50%，1.2 倍后占
+///   按钮约 60%）；实测全部金色像素离图心 ≤0.31，1.2 倍后离钮心
+///   ≤0.37 < 0.5，三道弧不被圆 clip 切掉；
 /// - 开：全彩高亮，弧透明度跟呼吸走（[PowerButtonIcon.arcAlpha]）、
 ///   每道错开 1/3 周期；减弱动态时弧全亮；
 /// - 关：去色＋变暗，只剩淡轮廓（弧另按 [offArcAlpha] 再压一档，
@@ -91,7 +91,7 @@ class _PowerButtonLogo extends StatelessWidget {
     'assets/logo/logo_arc_2.png',
   ];
 
-  static const double logoScale = 1.3;
+  static const double logoScale = 1.2;
 
   static const double offArcAlpha = 0.25;
 
@@ -524,8 +524,8 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
               // 透明度轻微起伏；减弱动态时不接控制器，Logo 静态全亮。
               // 图标尺寸＝按钮直径（0.1.31）：PowerButtonIcon 默认
               // 只有 48，不传 size 时 120 的盘面里脸只有约 26%，
-              // 用户报的“脸太小”修不到；传满后脸高占盘面约 65%
-              //（图内 1.3 倍，见 _PowerButtonLogo.logoScale）。
+              // 用户报的“脸太小”修不到；传满后脸高占盘面约 60%
+              //（图内 1.2 倍，见 _PowerButtonLogo.logoScale）。
               child: Stack(
                 alignment: Alignment.center,
                 children: [
