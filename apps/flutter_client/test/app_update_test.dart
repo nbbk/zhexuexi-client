@@ -354,16 +354,22 @@ Map<String, List<int>> _fullStagingFiles() => {
       '哲学系.exe.sha256': utf8.encode('${_exeSha256.toUpperCase()}\n'),
     };
 
-/// 记数的 fake 更新脚本调起器：只记调了几次、最后一次传的脚本路径，
-/// 不真起 powershell、不退出应用。
+/// 记数的 fake 更新脚本调起器：只记调了几次、最后一次传的脚本路径
+/// 与日志文件，不真起 powershell、不退出应用。
 class _FakeWindowsUpdateRunner implements WindowsUpdateRunner {
   int calls = 0;
   String? lastScriptPath;
+  File? lastLogFile;
 
   @override
-  Future<void> launchUpdaterAndExit(String scriptPath) async {
+  Future<void> launchUpdaterAndExit(
+    String scriptPath, {
+    required File logFile,
+    Duration logWaitTimeout = const Duration(seconds: 5),
+  }) async {
     calls++;
     lastScriptPath = scriptPath;
+    lastLogFile = logFile;
   }
 }
 
@@ -1940,6 +1946,197 @@ void main() {
         isFalse,
       );
       expect(runner.calls, 1);
+    });
+  });
+
+  group('Windows 应用内更新（0.1.34）：cmd/start 启动＋拉起后验日志', () {
+    late Directory tmpDir;
+
+    setUp(() async {
+      tmpDir =
+          await Directory.systemTemp.createTemp('app-update-win34-');
+    });
+
+    tearDown(() async {
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    });
+
+    test('buildLaunchCommand：cmd /c start /min＋空标题＋powershell', () {
+      const script = r'D:\Users\Documents\updates\updater-0.1.34.ps1';
+      expect(
+        PowerShellWindowsUpdateRunner.buildLaunchCommand(script),
+        [
+          'cmd.exe',
+          '/c',
+          'start',
+          '/min',
+          '',
+          'powershell',
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          script,
+        ],
+      );
+    });
+
+    test('buildLaunchCommand：带空格的脚本路径原样透传', () {
+      const script = r'C:\Users\John Doe\updates\updater-0.1.34.ps1';
+      final command =
+          PowerShellWindowsUpdateRunner.buildLaunchCommand(script);
+      expect(command.last, script);
+      // 标题占位仍在：start 不会把带空格的路径误读成标题。
+      expect(command[4], '');
+    });
+
+    test('waitForLogFile：日志已在 → 立刻返回 true', () async {
+      final log = File('${tmpDir.path}/update-0.1.34.log');
+      await log.writeAsString('line1');
+      final stopwatch = Stopwatch()..start();
+      expect(
+        await PowerShellWindowsUpdateRunner.waitForLogFile(log),
+        isTrue,
+      );
+      stopwatch.stop();
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+
+    test('waitForLogFile：日志中途出现 → 返回 true', () async {
+      final log = File('${tmpDir.path}/update-0.1.34.log');
+      final waiting = PowerShellWindowsUpdateRunner.waitForLogFile(
+        log,
+        timeout: const Duration(seconds: 2),
+      );
+      await Future.delayed(const Duration(milliseconds: 300));
+      await log.writeAsString('started');
+      expect(await waiting, isTrue);
+    });
+
+    test('waitForLogFile：日志一直不出现 → 超时返回 false', () async {
+      final log = File('${tmpDir.path}/update-0.1.34.log');
+      final stopwatch = Stopwatch()..start();
+      expect(
+        await PowerShellWindowsUpdateRunner.waitForLogFile(
+          log,
+          timeout: const Duration(milliseconds: 300),
+        ),
+        isFalse,
+      );
+      stopwatch.stop();
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+
+    test('启动器：脚本跑起来（日志出现）→ 调起命令是 cmd/start、exit(0)',
+        () async {
+      final scriptPath = '${tmpDir.path}/updater-0.1.34.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.34.log');
+      List<String>? launched;
+      int? exitCode;
+      final runner = PowerShellWindowsUpdateRunner(
+        isWindows: true,
+        launchCommand: (command) async {
+          launched = command;
+          // 模拟脚本启动：第一行动作写日志。
+          await logFile.writeAsString('started');
+        },
+        exitApp: (code) => exitCode = code,
+      );
+      await runner.launchUpdaterAndExit(scriptPath, logFile: logFile);
+      expect(
+        launched,
+        PowerShellWindowsUpdateRunner.buildLaunchCommand(scriptPath),
+      );
+      expect(exitCode, 0);
+    });
+
+    test('启动器：脚本没跑起来（日志一直不出现）→ 抛错、不退出', () async {
+      final scriptPath = '${tmpDir.path}/updater-0.1.34.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.34.log');
+      var exitCalled = false;
+      final runner = PowerShellWindowsUpdateRunner(
+        isWindows: true,
+        // 模拟 0.1.32／0.1.33 的 detached 失败：调起了、但脚本一行没执行。
+        launchCommand: (_) async {},
+        exitApp: (_) => exitCalled = true,
+      );
+      await expectLater(
+        runner.launchUpdaterAndExit(
+          scriptPath,
+          logFile: logFile,
+          logWaitTimeout: const Duration(milliseconds: 300),
+        ),
+        throwsA(
+          isA<UpdateException>()
+              .having((e) => e.kind, 'kind', UpdateFailureKind.install)
+              .having(
+                (e) => e.message,
+                'message',
+                allOf(
+                  contains('没有启动'),
+                  contains('powershell'),
+                  contains(scriptPath),
+                ),
+              ),
+        ),
+      );
+      expect(exitCalled, isFalse);
+    });
+
+    test('启动器：非 Windows 直接报不支持', () async {
+      final runner = PowerShellWindowsUpdateRunner(isWindows: false);
+      await expectLater(
+        runner.launchUpdaterAndExit(
+          'updater-0.1.34.ps1',
+          logFile: File('${tmpDir.path}/update-0.1.34.log'),
+        ),
+        throwsA(
+          isA<UpdateException>().having(
+            (e) => e.kind,
+            'kind',
+            UpdateFailureKind.unsupported,
+          ),
+        ),
+      );
+    });
+
+    test('脚本生成：拉起新版加 WorkingDirectory＋拉起后验进程', () {
+      final script = WindowsSelfUpdater.buildUpdaterScript(
+        pid: 12345,
+        stagingDir: '${tmpDir.path}/staging-0.1.34',
+        installDir: '${tmpDir.path}/install',
+        exeName: '哲学系.exe',
+        backupDir: '${tmpDir.path}/backup-0.1.34',
+        logFile: '${tmpDir.path}/update-0.1.34.log',
+        failedFile: '${tmpDir.path}/update-0.1.34.failed',
+        version: '0.1.34',
+      );
+      // 三处 Start-Process 都带 -WorkingDirectory（拉起新版＋回滚两处）。
+      expect('-WorkingDirectory \$installDir'.allMatches(script).length, 3);
+      expect(script, contains('-PassThru'));
+      expect(script, contains('Get-Process -Id \$newProc.Id'));
+      expect(script, contains('新版已拉起'));
+      expect(script, contains('新版拉起后进程不在'));
+    });
+
+    test('applyUpdate：旧日志先清掉、调起器拿到日志路径', () async {
+      final runner = _FakeWindowsUpdateRunner();
+      final zip = File('${tmpDir.path}/windows-1.2.3.zip');
+      await zip.writeAsBytes(_zipBytes);
+      // 上次同版本残留的日志：不删的话轮询会立刻“看到”、等于没验。
+      final staleLog = File('${tmpDir.path}/update-1.2.3.log');
+      await staleLog.writeAsString('old run');
+      await WindowsSelfUpdater(
+        downloadDir: () async => tmpDir,
+        extractor: _FakeZipExtractor(),
+        runner: runner,
+        isWindows: true,
+        currentPid: () => 12345,
+        executablePath: () => '${tmpDir.path}/install/哲学系.exe',
+      ).applyUpdate(zipFile: zip, version: '1.2.3');
+      expect(await staleLog.exists(), isFalse);
+      expect(runner.calls, 1);
+      expect(runner.lastLogFile?.path, '${tmpDir.path}/update-1.2.3.log');
     });
   });
 

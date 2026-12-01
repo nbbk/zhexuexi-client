@@ -13,8 +13,10 @@ import 'update_source.dart';
 /// 为什么要脚本：Windows 上正在运行的 exe 自己换不了自己（哲学系.exe
 /// 与 flutter_windows.dll 都被本进程锁着，data/ 里 icudtl.dat 等也被
 /// 引擎 mmap 着）。做法是 Dart 侧只做到“下好、验好、解压好、脚本写好”，
-/// 然后 detached 起一个 PowerShell 脚本、自己退出；脚本等主进程退出
-/// 后再动手复制覆盖、最后把新版拉起来。
+/// 然后经 cmd /c start 起一个 PowerShell 脚本、自己退出（0.1.34；
+/// 0.1.26–0.1.33 用的是 Process.start detached，0.1.32 与 0.1.33
+/// 两例真机实证：detached 的 PowerShell 子进程根本没执行脚本）；
+/// 脚本等主进程退出后再动手复制覆盖、最后把新版拉起来。
 ///
 /// 不碰的东西：
 /// - 核心与 helper 服务不动：sing-box.exe / clash_sing_helper.exe 跑
@@ -69,7 +71,7 @@ class WindowsSelfUpdater {
     this.beforeExitTimeout = const Duration(seconds: 15),
   })  : _downloadDir = downloadDir ?? _defaultDownloadDir,
         _extractor = extractor ?? const PowerShellZipExtractor(),
-        _runner = runner ?? const PowerShellWindowsUpdateRunner(),
+        _runner = runner ?? PowerShellWindowsUpdateRunner(),
         _isWindows = isWindows ?? Platform.isWindows,
         _currentPid = currentPid ?? _defaultPid,
         _executablePath =
@@ -169,7 +171,14 @@ class WindowsSelfUpdater {
         await beforeExit().timeout(beforeExitTimeout);
       } catch (_) {}
     }
-    await _runner.launchUpdaterAndExit(scriptFile.path);
+    // 0.1.34：旧日志先清掉——调起后轮询只认本次启动新写的日志；
+    // 重试同一版本时上次残留的日志会让轮询立刻“看到”、直接退出，
+    // 等于没验（删不掉也不拦更新，轮询会按超时处理）。
+    final logFile = File('${updatesDir.path}/update-$version.log');
+    try {
+      if (await logFile.exists()) await logFile.delete();
+    } catch (_) {}
+    await _runner.launchUpdaterAndExit(scriptFile.path, logFile: logFile);
   }
 
   /// 读上次 Windows 自更新的失败标记（没有时返回 null）。
@@ -307,6 +316,19 @@ class WindowsSelfUpdater {
   /// - 等主进程按 PID＋exe 路径双重确认（PID 可能被别的进程复用，
   ///   只看 PID 会空等 60 秒；PID 不见了、或 PID 已是别的程序，
   ///   都算退了）。
+  ///
+  /// 0.1.34（拉起失败只在 0.1.32 手动跑时出现过一次：文件换了、日志
+  /// 写“更新成功”，但窗口没拉起来；0.1.33 手动跑正常拉起，是单次偶
+  /// 发、不是稳定复现；工作目录已排除——启动那几步都不依赖工作目录，
+  /// 原因仍未定。这里的验进程只是诊断手段，不是主修）：
+  /// - “拉起新版”那步 Start-Process 加 `-WorkingDirectory $installDir`
+  ///  （脚本从 updates 目录起，子进程默认继承它的工作目录）；
+  /// - 拉起后等 2 秒、验一下新进程在不在（Get-Process），结果写进
+  ///   日志——拉起失败在日志里可见，不再静默；回滚拉起旧版那两处也
+  ///   同款加 -WorkingDirectory。
+  /// 注意：脚本是运行中的版本生成的，0.1.34 里的脚本改动只在从
+  /// 0.1.34 往后更新时才生效；0.1.33→0.1.34 这一跳用的是新启动方式
+  ///（cmd /c start＋拉起后验日志），不在脚本里。
   static String buildUpdaterScript({
     required int pid,
     required String stagingDir,
@@ -319,7 +341,7 @@ class WindowsSelfUpdater {
   }) {
     String q(String value) => "'${value.replaceAll("'", "''")}'";
     return '''
-# 哲学系客户端 Windows 自更新脚本（0.1.26 自动生成，0.1.31 加固；跑完自删）
+# 哲学系客户端 Windows 自更新脚本（0.1.26 自动生成，0.1.31 加固，0.1.34 拉起加 WorkingDirectory＋拉起后验进程；跑完自删）
 # 等主进程退出 → 备份旧版 → 复制新版 → 失败回滚旧版 → 拉起新版
 \$ErrorActionPreference = 'Stop'
 \$pidToWait = $pid
@@ -425,7 +447,18 @@ try {
     throw "复制新版失败，已恢复旧版：\$_"
   }
   Write-UpdateLog '拉起新版'
-  Start-Process -FilePath (Join-Path \$installDir \$exeName)
+  # 0.1.34：-WorkingDirectory 指到安装目录（脚本从 updates 目录起，
+  # 子进程默认继承它的工作目录）；-PassThru 拿进程对象，2 秒后验一
+  # 下在不在——0.1.32 手动跑时文件换了、日志写成功，但窗口没拉起来
+  # （只出现过一次，0.1.33 手动跑正常拉起）；拉起失败要写进日志、
+  # 不再静默（这里是诊断手段，不是主修）。
+  \$newProc = Start-Process -FilePath (Join-Path \$installDir \$exeName) -WorkingDirectory \$installDir -PassThru
+  Start-Sleep -Seconds 2
+  if (\$newProc -and (Get-Process -Id \$newProc.Id -ErrorAction SilentlyContinue)) {
+    Write-UpdateLog "新版已拉起（PID \$(\$newProc.Id)）"
+  } else {
+    Write-UpdateLog "新版拉起后进程不在（PID \$(\$newProc.Id)），请手动双击 \$exePath 启动"
+  }
   Write-UpdateLog "更新成功：已替换为 v\$version"
 } catch {
   Write-UpdateLog "更新失败：\$_"
@@ -435,12 +468,12 @@ try {
   # 读到失败标记、把原因弹给用户）。
   \$oldExe = Join-Path \$installDir \$exeName
   if (Test-Path -LiteralPath \$oldExe) {
-    Start-Process -FilePath \$oldExe
+    Start-Process -FilePath \$oldExe -WorkingDirectory \$installDir
   } elseif (Test-Path -LiteralPath (Join-Path \$backupDir \$exeName)) {
     # 安装目录已空（备份搬走了、复制没成）：先把备份搬回来再拉起。
     Get-ChildItem -LiteralPath \$backupDir -Force |
       Move-Item -Destination \$installDir -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath \$oldExe) { Start-Process -FilePath \$oldExe }
+    if (Test-Path -LiteralPath \$oldExe) { Start-Process -FilePath \$oldExe -WorkingDirectory \$installDir }
   }
 } finally {
   Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue
@@ -496,34 +529,101 @@ class PowerShellZipExtractor implements ZipExtractor {
 }
 
 /// 调起 updater 脚本并退出当前应用的接口（可注入 fake 做测试；
-/// 真机走 PowerShell detached 起脚本，然后 exit(0)）。
+/// 真机走 cmd /c start 起 powershell，然后 exit(0)）。
 abstract class WindowsUpdateRunner {
-  Future<void> launchUpdaterAndExit(String scriptPath);
+  /// [logFile] 是脚本第一行动作就写的日志（`update-<版本>.log`）：
+  /// 调起后轮询它最多 [logWaitTimeout]，出现了才 exit(0)；一直没
+  /// 出现说明脚本根本没跑起来，抛 [UpdateException]（不静默退，
+  /// 调用方把原因与手动跑脚本的命令显示给用户）。
+  Future<void> launchUpdaterAndExit(
+    String scriptPath, {
+    required File logFile,
+    Duration logWaitTimeout = const Duration(seconds: 5),
+  });
 }
 
-/// Windows 实现：detached 起 powershell 跑脚本（父进程退出后脚本
-/// 继续跑），然后立刻退出当前应用，让脚本等进程退出后动手替换。
-class PowerShellWindowsUpdateRunner implements WindowsUpdateRunner {
-  const PowerShellWindowsUpdateRunner();
+/// 调起命令的函数类型（可注入 fake 做测试；真机走 Process.start）。
+typedef LaunchCommand = Future<void> Function(List<String> command);
 
-  @override
-  Future<void> launchUpdaterAndExit(String scriptPath) async {
-    if (!Platform.isWindows) {
-      throw const UpdateException.unsupported(
-        'Windows 自更新只在 Windows 上可用。',
-      );
-    }
-    await Process.start(
-      'powershell',
-      [
+/// Windows 实现：cmd /c start 起 powershell 跑脚本，等脚本日志出现
+/// 才退出当前应用（0.1.34；0.1.26–0.1.33 用的是 Process.start
+/// detached，0.1.32 与 0.1.33 两例真机实证：detached 的 PowerShell
+/// 子进程根本没执行脚本，应用 exit(0) 后什么都没发生、无日志无
+/// 标记；cmd /c start 起的进程不是 Dart 进程的子进程，父进程退出
+/// 后照常跑）。
+class PowerShellWindowsUpdateRunner implements WindowsUpdateRunner {
+  PowerShellWindowsUpdateRunner({
+    LaunchCommand? launchCommand,
+    bool? isWindows,
+    void Function(int code)? exitApp,
+  })  : _launchCommand = launchCommand ?? _defaultLaunchCommand,
+        _isWindows = isWindows ?? Platform.isWindows,
+        _exitApp = exitApp ?? exit;
+
+  final LaunchCommand _launchCommand;
+  final bool _isWindows;
+  final void Function(int code) _exitApp;
+
+  static Future<void> _defaultLaunchCommand(List<String> command) async {
+    await Process.start(command.first, command.sublist(1));
+  }
+
+  /// cmd /c start 的完整 argv（纯函数，可单测）：空字符串是 start
+  /// 的窗口标题占位——start 会把第一个带引号的参数当成标题，不占
+  /// 位的话带空格的脚本路径可能被误读；powershell 本身不带引号、
+  /// 从 PATH 解析。/min 让 PowerShell 窗口最小化起，不闪黑框。
+  static List<String> buildLaunchCommand(String scriptPath) => [
+        'cmd.exe',
+        '/c',
+        'start',
+        '/min',
+        '',
+        'powershell',
         '-NoProfile',
         '-ExecutionPolicy',
         'Bypass',
         '-File',
         scriptPath,
-      ],
-      mode: ProcessStartMode.detached,
-    );
-    exit(0);
+      ];
+
+  /// 等日志文件出现（脚本第一行动作就是写日志，跑起来 1 秒内就该
+  /// 有；最多等 [timeout]）。返回 true＝出现了，false＝超时。
+  /// 纯 Dart，可单测（轮询间隔 250ms）。
+  static Future<bool> waitForLogFile(
+    File logFile, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (await logFile.exists()) return true;
+      await Future.delayed(const Duration(milliseconds: 250));
+    }
+    return logFile.exists();
+  }
+
+  @override
+  Future<void> launchUpdaterAndExit(
+    String scriptPath, {
+    required File logFile,
+    Duration logWaitTimeout = const Duration(seconds: 5),
+  }) async {
+    if (!_isWindows) {
+      throw const UpdateException.unsupported(
+        'Windows 自更新只在 Windows 上可用。',
+      );
+    }
+    await _launchCommand(buildLaunchCommand(scriptPath));
+    if (!await waitForLogFile(logFile, timeout: logWaitTimeout)) {
+      // 0.1.32／0.1.33 的教训：脚本没跑起来时应用一声不吭就退了，
+      // 用户只看到“应用没了、还是旧版”。这里不退，抛给调用方显示
+      // 原因＋手动跑脚本的命令。
+      final logName = logFile.path.split(RegExp(r'[\\/]')).last;
+      throw UpdateException.install(
+        '更新脚本没有启动（等了 ${logWaitTimeout.inSeconds} 秒，$logName 没出现）。'
+        '请手动跑一次更新脚本：powershell -NoProfile -ExecutionPolicy Bypass -File "$scriptPath"'
+        '，跑完重开客户端。',
+      );
+    }
+    _exitApp(0);
   }
 }
