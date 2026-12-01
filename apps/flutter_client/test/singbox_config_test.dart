@@ -144,8 +144,8 @@ void main() {
       // 前两条（0.1.2 根因 R1，0.1.3 D 路第 1 步删掉 DNS 劫持，
       // 0.1.4 D 路第 2 步删掉 QUIC 阻断，0.1.5 加回，0.1.6 回滚删掉）：
       // sniff、私网旁路；其后才是 TikTok / 社交 / 流媒体 / 测 IP /
-      // Google → Proxy，.cn → direct。
-      expect(rules.length, 8);
+      // Google / GitHub → Proxy，.cn → direct。
+      expect(rules.length, 9);
       expect(rules[0], {'action': 'sniff', 'timeout': '300ms'});
       expect(rules[1], {'ip_is_private': true, 'outbound': 'direct'});
       expect(rules[2]['outbound'], 'Proxy');
@@ -173,8 +173,13 @@ void main() {
         (rules[6]['domain_suffix'] as List).contains('google.com'),
         isTrue,
       );
-      expect(rules[7]['domain_suffix'], ['.cn']);
-      expect(rules[7]['outbound'], 'direct');
+      expect(rules[7]['outbound'], 'Proxy');
+      expect(
+        (rules[7]['domain_suffix'] as List).contains('github.com'),
+        isTrue,
+      );
+      expect(rules[8]['domain_suffix'], ['.cn']);
+      expect(rules[8]['outbound'], 'direct');
     });
 
     test('空节点：合法空配置，不引用不存在的 Proxy 组', () {
@@ -431,6 +436,30 @@ void main() {
       expect(_outboundsByTag(result.config).keys, {'direct', 'block'});
     });
 
+    test('Trojan 出站带 TLS：tls.enabled=true 且 server_name 取节点 sni', () {
+      // 0.1.33：第三方 trojan 解析出来曾是 tls=false，出站没有 tls
+      // 对象，明文 TCP 打到只认 TLS 的服务端全灭；解析修好后出站
+      // 必须带 tls.enabled=true，server_name 是解析到的 sni。
+      final trojan = Node(
+        name: '加拿大-多伦多01',
+        protocol: NodeProtocol.trojan,
+        address: 'ca.example.com',
+        port: 52521,
+        source: NodeSource.direct,
+        uuidOrPassword: 'example-trojan-password',
+        transport: 'tcp',
+        tls: true,
+        sni: 'ca.example.com',
+      );
+      final result = SingboxConfigBuilder.build([trojan]);
+      final ob = _outboundsByTag(result.config)['加拿大-多伦多01']!;
+      expect(ob['type'], 'trojan');
+      expect(ob['password'], 'example-trojan-password');
+      final tls = ob['tls'] as Map<String, dynamic>;
+      expect(tls['enabled'], isTrue);
+      expect(tls['server_name'], 'ca.example.com');
+    });
+
     test('配置 JSON 可往返编解码', () async {
       final body = await _fixture('singbox_137.json');
       final nodes = parseSingboxJson(body).nodes;
@@ -472,7 +501,8 @@ void main() {
       final result = SingboxConfigBuilder.build(twoNodes());
       final route = result.config['route'] as Map<String, dynamic>;
       expect(route['final'], 'direct');
-      expect((route['rules'] as List).length, 8);
+      // 0.1.33：规则模式内置组 5 → 6（新增 GitHub），规则总数 8 → 9。
+      expect((route['rules'] as List).length, 9);
     });
 
     test('全局模式：route 无规则、final 指 Proxy；DNS 全部走代理', () {
@@ -1227,6 +1257,36 @@ void main() {
       );
       expect(googleDns.length, 1);
       expect(googleDns.first['server'], 'dns-proxy');
+    });
+
+    test('GitHub 基础域组（0.1.33：更新下载走代理）且 route 有一条走 Proxy', () {
+      for (final domain in ['github.com', 'githubusercontent.com']) {
+        expect(
+          SingboxConfigBuilder.githubInfraSuffixes,
+          contains(domain),
+        );
+      }
+      final result = SingboxConfigBuilder.build([realityNode()]);
+      final route = result.config['route'] as Map<String, dynamic>;
+      final routeRules =
+          (route['rules'] as List).cast<Map<String, dynamic>>();
+      final githubRoute = routeRules.where(
+        (r) => (r['domain_suffix'] as List?)?.contains('github.com') ?? false,
+      );
+      expect(githubRoute.length, 1);
+      expect(githubRoute.first['outbound'], 'Proxy');
+      // DNS 不单列 GitHub：未列入规则的域名走 DNS final（有节点时
+      // dns-proxy），与 google 组不同——google 组 DNS 单列是历史遗留
+      // （0.1.2 之前 final 是直连解析，不单列就死在直连上）。
+      final dns = result.config['dns'] as Map<String, dynamic>;
+      final dnsRules = (dns['rules'] as List).cast<Map<String, dynamic>>();
+      expect(
+        dnsRules.any(
+          (r) => (r['domain_suffix'] as List).contains('github.com'),
+        ),
+        isFalse,
+      );
+      expect(dns['final'], 'dns-proxy');
     });
 
     test('全局模式 .cn 走 dns-direct，route final 仍是 Proxy', () {

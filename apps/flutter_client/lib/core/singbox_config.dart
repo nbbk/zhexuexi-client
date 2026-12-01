@@ -33,7 +33,7 @@ class SingboxConfigResult {
 ///   直连 1.1.1.1，国内直连境外解析被拦，代理 DNS 从未成功过）；
 ///   直连解析不用 1.1.1.1（国内直连被拦），用阿里云 223.5.5.5；
 /// - 路由规则与面板 §6.1.2 的域名清单对齐：TikTok / 社交 / 流媒体 /
-///   测 IP / Google 基础域走 Proxy，`.cn` 直连，其余直连（规则模式）；全局与直连
+///   测 IP / Google 基础域 / GitHub 基础域走 Proxy，`.cn` 直连，其余直连（规则模式）；全局与直连
 ///   模式见 [build] 的 `mode` 参数；
 /// - 节点为空时仍是合法空配置（不断核心、不引用不存在的 Proxy 组）。
 class SingboxConfigBuilder {
@@ -160,6 +160,19 @@ class SingboxConfigBuilder {
     'youtube-nocookie.com',
   ];
 
+  /// GitHub 基础域后缀组（2 个，0.1.33：更新下载走代理——
+  /// 查版与下载走 UpdateHttp（核心开着先走本机 127.0.0.1:2080
+  /// 混入站），但混入站流量还要过这里的 route 规则；GitHub 全家
+  /// （github.com、api.github.com、objects.githubusercontent.com）
+  /// 不在五组表里，落到 final=direct 直连出去，开着开关更新和
+  /// 关着一个速度；照抄 googleInfraSuffixes 的做法，route 里与
+  /// Google 组并列加一条走 Proxy。DNS 不单列：未列入规则的域名
+  /// 走 DNS final，有节点时本来就是 dns-proxy。）
+  static const List<String> githubInfraSuffixes = [
+    'github.com',
+    'githubusercontent.com',
+  ];
+
   /// DNS 配置摘要（设置页“DNS 配置查看”直接渲染这份，不另写一份
   /// 文案：两处写同一份 DNS 说明迟早会写岔）。
   ///
@@ -177,10 +190,10 @@ class SingboxConfigBuilder {
 /// 从节点列表生成完整 sing-box 配置。
 ///
 /// [mode] 只改 route 段与 DNS 规则的解析路径，不改节点出站：
-/// - 规则模式：TikTok / 社交 / 流媒体 / 测 IP / Google 基础域 → Proxy，
+/// - 规则模式：TikTok / 社交 / 流媒体 / 测 IP / Google 基础域 / GitHub 基础域 → Proxy，
 ///   `.cn` → direct，其余直连（route.final = direct）；DNS 规则：
 ///   `.cn` 直连解析，TikTok 与测 IP / 社交 / 流媒体 / Google 基础域
-///   走代理 DNS；
+///   走代理 DNS（GitHub 不单列：未列入规则的域名走 DNS final，有节点时本来就是 dns-proxy）；
 /// - 全局模式：route 无规则，final = 有节点时 `Proxy`、无节点时 `direct`
 ///   （无节点时没有 Proxy 组，final 不能指不存在的出站）；DNS 规则
 ///   全部走代理 DNS（有节点时经 detour Proxy，无节点时 dns-proxy 无
@@ -438,6 +451,10 @@ static SingboxConfigResult build(
           });
           routeRules.add({
             'domain_suffix': googleInfraSuffixes,
+            'outbound': 'Proxy',
+          });
+          routeRules.add({
+            'domain_suffix': githubInfraSuffixes,
             'outbound': 'Proxy',
           });
         }

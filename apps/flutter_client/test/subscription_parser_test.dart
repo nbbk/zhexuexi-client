@@ -189,6 +189,65 @@ void main() {
     });
   });
 
+  group('0.1.33：Trojan 恒为 TLS（第三方形状）', () {
+    // Trojan 协议本身恒为 TLS：Clash 里 trojan 条目不写 tls 字段、
+    // SNI 在 sni 字段；sing-box JSON 的 trojan 出站也不带 tls 块；
+    // 标准 trojan:// 链接不带 security 参数。三处解析之前都没把
+    // trojan 当成恒 TLS（只认 anytls/hy2/tuic），第三方 trojan 全被
+    // 解析成明文，生成的出站没有 tls 对象，明文 TCP 打到只认 TLS
+    // 的服务端，测延迟与实际使用全灭；面板自家 trojan 链接带
+    // security=tls、Clash 输出写 tls:true，所以自家的一直能用，
+    // fixture 也是按面板形状编的，没拦住这条路。
+    test('Clash：第三方形状 trojan（无 tls 字段、sni 在 sni 字段）恒为 TLS', () {
+      const yaml = '''
+proxies:
+  - name: '加拿大-多伦多01'
+    type: trojan
+    server: ca.example.com
+    port: 52521
+    password: example-trojan-password
+    sni: ca.example.com
+''';
+      final result = parseClashYaml(yaml);
+      expect(result.nodes.length, 1);
+      expect(result.failedCount, 0);
+      final node = result.nodes[0];
+      expect(node.protocol, NodeProtocol.trojan);
+      expect(node.tls, isTrue);
+      expect(node.sni, 'ca.example.com');
+      expect(node.isPlainText, isFalse);
+    });
+
+    test('sing-box JSON：无 tls 块的 trojan 出站恒为 TLS', () {
+      const body =
+          '{"outbounds": [{"type": "trojan", "tag": "加拿大-多伦多01", '
+          '"server": "ca.example.com", "server_port": 52521, '
+          '"password": "example-trojan-password"}]}';
+      final result = parseSingboxJson(body);
+      expect(result.nodes.length, 1);
+      expect(result.failedCount, 0);
+      final node = result.nodes[0];
+      expect(node.protocol, NodeProtocol.trojan);
+      expect(node.tls, isTrue);
+      expect(node.isPlainText, isFalse);
+    });
+
+    test('单条链接：无 security 参数的 trojan:// 恒为 TLS、默认走 TCP', () {
+      final node = parseNodeLink(
+        'trojan://example-trojan-password@ca.example.com:52521'
+        '?sni=ca.example.com#加拿大-多伦多01',
+      );
+      expect(node, isNotNull);
+      expect(node!.protocol, NodeProtocol.trojan);
+      expect(node.tls, isTrue);
+      expect(node.sni, 'ca.example.com');
+      expect(node.isPlainText, isFalse);
+      // trojan 默认 TCP（VLESS 链接默认 ws 是面板约定，trojan 不是）：
+      // 没写 type 时不能落到 ws，否则出站会对明文 TCP 服务端做 WS 握手。
+      expect(node.transport, 'tcp');
+    });
+  });
+
   group('切片 10：REALITY / AnyTLS / SOCKS5（对齐契约）', () {
     // 契约样例（~/workspace/slice10-fixtures/contract.md 与 links.txt，
     // 脱敏值，逐字照抄）。

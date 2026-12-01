@@ -152,11 +152,14 @@ Node? _nodeFromSingboxOutbound(Map<String, dynamic> ob) {
   // 配置生成时写回去。
   final alpn = _alpnFrom(tls?['alpn']);
   final congestionControl = _nonEmptyString(ob['congestion_control']);
-  // HY2/TUIC 恒为 TLS、走 UDP：面板的出站即使没写 tls 块也不算明文。
+  // HY2/TUIC 恒为 TLS、走 UDP；Trojan 恒为 TLS、走 TCP：面板的出站即使没写
+  // tls 块也不算明文——Trojan 协议本身恒为 TLS，面板下的 trojan 出站
+  // 就不带 tls 块（0.1.33，之前判 false、生成的出站没 tls 对象）。
   final nodeTls =
       protocol == NodeProtocol.anytls ||
       protocol == NodeProtocol.hysteria2 ||
       protocol == NodeProtocol.tuic ||
+      protocol == NodeProtocol.trojan ||
       tlsEnabled;
   final nodeTransport =
       protocol == NodeProtocol.hysteria2 || protocol == NodeProtocol.tuic
@@ -198,6 +201,8 @@ Node? _nodeFromSingboxOutbound(Map<String, dynamic> ob) {
 /// `reality-opts{public-key, short-id}`、`fingerprint`、`flow`
 /// （见实施方案 §8.2）；AnyTLS 带 `password` 与 `sni`；
 /// SOCKS5 带 `username` 与 `password`。
+/// Trojan 恒为 TLS（0.1.33）：第三方订阅的 trojan 条目不写 tls 字段、
+/// SNI 在 `sni` 字段，不要拿“没写 tls”当明文。
 SubscriptionParseResult parseClashYaml(String body) {
   final doc = loadYaml(body);
   if (doc is! YamlMap) {
@@ -253,21 +258,26 @@ Node? _nodeFromClashProxy(YamlMap proxy) {
     _ => null,
   };
   if (uuidOrPassword == null || uuidOrPassword.isEmpty) return null;
-  // HY2/TUIC/AnyTLS 恒为 TLS：面板的 proxy 即使没写 tls 字段也不算明文。
+  // HY2/TUIC/AnyTLS/Trojan 恒为 TLS：面板的 proxy 即使没写 tls 字段也不算
+  // 明文——Trojan 协议本身恒为 TLS，Clash 里 trojan 条目根本不写 tls 字段
+  // （0.1.33：之前 trojan 不在名单里，第三方订阅的 trojan 全被解析成明文）。
   final tls =
       protocol == NodeProtocol.anytls ||
       protocol == NodeProtocol.hysteria2 ||
       protocol == NodeProtocol.tuic ||
+      protocol == NodeProtocol.trojan ||
       proxy['tls'] == true;
   var sni = proxy['servername'] as String?;
   // AnyTLS 的 SNI 在 Clash 里写 `sni` 字段，不写 `servername`。
   if ((sni == null || sni.isEmpty) && protocol == NodeProtocol.anytls) {
     sni = proxy['sni'] as String?;
   }
-  // HY2/TUIC 的 SNI 在 Clash 里也写 `sni` 字段。
+  // HY2/TUIC/Trojan 的 SNI 在 Clash 里也写 `sni` 字段（Trojan 0.1.33：
+  // 第三方订阅的 SNI 就在这个字段，之前不读，解析出来 sni 是 null）。
   if ((sni == null || sni.isEmpty) &&
       (protocol == NodeProtocol.hysteria2 ||
-          protocol == NodeProtocol.tuic)) {
+          protocol == NodeProtocol.tuic ||
+          protocol == NodeProtocol.trojan)) {
     sni = proxy['sni'] as String?;
   }
   final network = (proxy['network'] as String?) ?? 'tcp';
@@ -420,10 +430,14 @@ Node? _nodeFromUriLink(String link, String scheme) {
   final query = uri.queryParameters;
   final security = query['security']?.toLowerCase();
   final isReality = security == 'reality';
-  final tls = security == 'tls' || isReality;
+  // Trojan 恒为 TLS（0.1.33）：标准 trojan:// 链接不带 security 参数，
+  // 之前判 false、生成的出站没 tls 对象；VLESS 仍按 security 参数走。
+  final tls = scheme == 'trojan' || security == 'tls' || isReality;
   var sni = query['sni'];
   if (sni == null || sni.isEmpty) sni = query['host'];
-  final network = query['type'] ?? 'ws';
+  // Trojan 默认 TCP（0.1.33）：VLESS 链接默认 ws 是面板约定，trojan
+  // 不是；没写 type 时不能落到 ws，否则出站会对明文 TCP 服务端做 WS 握手。
+  final network = query['type'] ?? (scheme == 'trojan' ? 'tcp' : 'ws');
   final name = _linkName(uri);
   if (name.isEmpty) return null;
   // REALITY（切片 10，实施方案 §8.2）：pbk / sid / fp / flow。
