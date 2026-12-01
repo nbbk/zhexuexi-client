@@ -105,7 +105,7 @@ class CoreService {
     this.coreLogMaxLines = 50,
     // 端口归属诊断（0.1.31：bind 失败时查谁占了端口；测试可注入 fake）。
     WindowsPortOwner? portOwner,
-    // 规则模式 geoip 库（0.1.35）：默认走真实现（资产拷到应用支持目录）；
+    // 规则模式 geoip 规则集（0.1.36）：默认走真实现（资产拷到应用支持目录）；
     // 测试可注入 fake（不碰 rootBundle 与 path_provider）。
     GeoipDatabase? geoipDatabase,
   }) : _plugin = plugin ?? FlutterSingBox(),
@@ -125,7 +125,7 @@ class CoreService {
   final Future<String> Function() _usingConfigPath;
   final Future<void> Function(String configPath) _ensureSelectedProfile;
 
-  /// 规则模式 geoip 库（0.1.35，见 [GeoipDatabase]）。
+  /// 规则模式 geoip 规则集（0.1.36，见 [GeoipDatabase]）。
   final GeoipDatabase _geoipDatabase;
 
   /// 诊断导出等处复用同一个库实例（0.1.35）：与 applyNodes 里 ensure()
@@ -353,7 +353,7 @@ class CoreService {
     String? lanProxyUsername,
     String? lanProxyPassword,
   }) async {
-    // 规则模式有节点时先确保 geoip 库落盘（0.1.35）：库拷不出来就
+    // 规则模式有节点时先确保 geoip 规则集落盘（0.1.36）：库拷不出来就
     // loud 失败——返回 ok:false（不写文件、不重载，旧配置继续跑，
     // 界面显示原因），绝不拿缺库的降级配置去跑（那会让中国 IP 多走
     // 代理还不吱声，更不能静默回 direct）。没节点时不确保（用不上
@@ -366,7 +366,7 @@ class CoreService {
       } catch (e) {
         return ConfigApplyResult(
           ok: false,
-          errors: ['规则库 geoip-cn.db 未就绪：$e；规则模式无法分流，已保留旧配置'],
+          errors: ['规则库 geoip-cn.srs 未就绪：$e；规则模式无法分流，已保留旧配置'],
         );
       }
     }

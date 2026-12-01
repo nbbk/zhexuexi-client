@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1.35+36
+version: 0.1.36+37
 
 environment:
   sdk: ^3.14.0
@@ -125,12 +125,16 @@ flutter:
     - assets/logo/logo_arc_2.png
     # 包内默认品牌变量（阶段 0 占位；远程配置拉到后以远程为准，见 lib/brand/）
     - assets/brand.json
-    # 0.1.35：规则模式的 geoip 规则库（中国 IP 段，SagerNet/sing-geoip
-    # 的 geoip-cn.db，Release 20261112，约 210KB；只用 `cn` 这一码，
-    # 不用 3.6MB 全量库）。启动时由 [GeoipDatabase] 拷到应用支持目录，
-    # 配置里 `route.geoip.path` 指过去；更新办法见
+    # 0.1.36：规则模式的 geoip 规则集（中国 IP 段，SagerNet/sing-geoip
+    # 的 geoip-cn.db 经 sing-box 导出＋编译成的二进制 geoip-cn.srs，
+    # 约 34KB；只用 `geoip-cn` 这一条规则集，不用 3.6MB 全量库）。
+    # 启动时由 [GeoipDatabase] 拷到应用支持目录，配置里
+    # `route.rule_set` 的 geoip-cn 一项用 `type: local` +
+    # `format: binary` + `path` 指过去；更新办法见
     # tool/update_geoip_db.py（发版前跑一次）。
-    - assets/geoip-cn.db
+    # 0.1.35 配的内联 geoip 规则在 sing-box 1.12+ 已作废（真机起不来），
+    # 不要再把 geoip-cn.db 打进包里。
+    - assets/geoip-cn.srs
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

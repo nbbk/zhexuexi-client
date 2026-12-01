@@ -103,7 +103,7 @@ class _FakeValidator implements ConfigValidator {
   Future<List<String>> validate(Map<String, dynamic> config) async => errors;
 }
 
-/// geoip 库 fake（0.1.35）：[path] 是 ensure() 返回的路径；[throwError]
+/// geoip 规则集 fake（0.1.36）：[path] 是 ensure() 返回的路径；[throwError]
 /// 置了以后 ensure() 抛它（模拟资产缺失导致拷不出来）；[calls] 记
 /// ensure() 调用次数。
 class _FakeGeoipDatabase implements GeoipDatabase {
@@ -116,11 +116,11 @@ class _FakeGeoipDatabase implements GeoipDatabase {
   Future<String> ensure() async {
     calls++;
     if (throwError != null) throw throwError!;
-    return '/tmp/fake/geoip-cn.db';
+    return '/tmp/fake/geoip-cn.srs';
   }
 
   @override
-  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.srs';
 }
 
 /// Clash API fake：trafficSample 按开关成功或抛错，不碰真网络；
@@ -321,7 +321,7 @@ void main() {
       service.dispose();
     });
 
-    test('规则模式有节点：配置里写 route.geoip.path 与 geoip-cn 规则（0.1.35）', () async {
+    test('规则模式有节点：配置里写 route.rule_set 与 geoip-cn 规则（0.1.36）', () async {
       final service = makeService();
       await service.init();
       final result = await service.applyNodes([_node('甲-直连')]);
@@ -331,23 +331,30 @@ void main() {
           jsonDecode(await File(configPath).readAsString())
               as Map<String, dynamic>;
       final route = decoded['route'] as Map<String, dynamic>;
-      expect(route['geoip'], {'path': '/tmp/fake/geoip-cn.db'});
+      expect(route['rule_set'], [
+        {
+          'tag': 'geoip-cn',
+          'type': 'local',
+          'format': 'binary',
+          'path': '/tmp/fake/geoip-cn.srs',
+        },
+      ]);
       expect(route['final'], 'Proxy');
       final rules = (route['rules'] as List).cast<Map<String, dynamic>>();
       expect(rules.last, {
-        'geoip': ['cn'],
+        'rule_set': 'geoip-cn',
         'outbound': 'direct',
       });
       service.dispose();
     });
 
-    test('geoip 库拷不出来：loud 失败、不写盘、不重载', () async {
+    test('geoip 规则集拷不出来：loud 失败、不写盘、不重载', () async {
       fakeGeoip.throwError = Exception('资产缺失');
       final service = makeService();
       await service.init();
       final result = await service.applyNodes([_node('甲-直连')]);
       expect(result.ok, isFalse);
-      expect(result.errors.first, contains('geoip-cn.db'));
+      expect(result.errors.first, contains('geoip-cn.srs'));
       expect(await File(configPath).exists(), isFalse);
       expect(plugin.reloadCalls, 0);
       expect(service.currentConfigJson, isNull);

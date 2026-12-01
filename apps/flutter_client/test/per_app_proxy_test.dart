@@ -85,10 +85,10 @@ class _FakeClashApi extends ClashApiClient {
 /// path_provider（测试里没有这两个通道）。
 class _FakeGeoipDatabase implements GeoipDatabase {
   @override
-  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.srs';
 
   @override
-  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.srs';
 }
 
 class _FakeValidator implements ConfigValidator {

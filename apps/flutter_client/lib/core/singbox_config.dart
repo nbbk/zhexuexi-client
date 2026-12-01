@@ -35,7 +35,7 @@ class SingboxConfigResult {
 ///   直连解析不用 1.1.1.1（国内直连被拦），用阿里云 223.5.5.5；
 /// - 路由规则与面板 §6.1.2 的域名清单对齐：TikTok / 社交 / 流媒体 /
 ///   测 IP / Google 基础域 / GitHub 基础域走 Proxy，`.cn` 与中国 IP
-///   （geoip-cn 库，0.1.35）直连，其余境外落 final=Proxy（规则模式）；
+///   （geoip-cn 规则集，0.1.36）直连，其余境外落 final=Proxy（规则模式）；
 ///   全局与直连模式见 [build] 的 `mode` 参数；
 /// - 节点为空时仍是合法空配置（不断核心、不引用不存在的 Proxy 组）。
 class SingboxConfigBuilder {
@@ -193,7 +193,7 @@ class SingboxConfigBuilder {
 ///
 /// [mode] 只改 route 段与 DNS 规则的解析路径，不改节点出站：
 /// - 规则模式：TikTok / 社交 / 流媒体 / 测 IP / Google 基础域 / GitHub 基础域 → Proxy，
-///   `.cn` → direct，中国 IP（geoip-cn 库）→ direct，其余境外落
+///   `.cn` → direct，中国 IP（geoip-cn 规则集）→ direct，其余境外落
 ///   final=Proxy（0.1.35：境外默认走代理，nodeseek.com 这类没进白名单
 ///   的境外站不再直连撞墙；以前是 final=direct，漏一个域名坏一个，
 ///   Google 0.1.2、GitHub 0.1.33 都是这么补的）；DNS 规则：
@@ -230,15 +230,24 @@ class SingboxConfigBuilder {
 /// 下自定义代理是唯一的例外口）。没有节点时走代理的自定义规则
 /// 不进配置（没有 `Proxy` 组可指），直连的照常进。
 ///
-/// [geoipDbPath]（0.1.35）：规则模式 geoip 库的磁盘绝对路径（见
-/// [GeoipDatabase.ensure] 拷出来的 `geoip-cn.db`），写进配置的
-/// `route.geoip.path`。规则模式有节点时必须给：给了才写 geoip-cn
-/// 规则（中国 IP → direct）与 final=Proxy；没给时不写 geoip 规则，
-/// 但 final 仍是 Proxy——中国 IP 会多走代理，绝不静默回 direct
-/// （fail-closed；真正缺库时 CoreService.applyNodes 那层会 loud
-/// 失败，返回 ok=false、旧配置继续跑）。没节点时不用给（没有 Proxy
-/// 组可指，final 本来就是 direct，写了也没用）。全局／直连模式
-/// 不用给（全局 final=Proxy 已兜底一切，直连 final=direct 不分流）。
+/// [geoipDbPath]（0.1.36）：规则模式 geoip 规则集的磁盘绝对路径（见
+/// [GeoipDatabase.ensure] 拷出来的 `geoip-cn.srs`，二进制规则集），
+/// 写进配置的 `route.rule_set`（geoip-cn 一项，`type: local` +
+/// `format: binary` + `path`）。规则模式有节点时必须给：给了才写
+/// rule_set 段与 geoip-cn 规则（中国 IP → direct）与 final=Proxy；
+/// 没给时不写 rule_set 段与这条规则，但 final 仍是 Proxy——中国 IP
+/// 会多走代理，绝不静默回 direct（fail-closed；真正缺库时
+/// CoreService.applyNodes 那层会 loud 失败，返回 ok=false、旧配置
+/// 继续跑）。没节点时不用给（没有 Proxy 组可指，final 本来就是
+/// direct，写了也没用）。全局／直连模式不用给（全局 final=Proxy 已
+/// 兜底一切，直连 final=direct 不分流）。
+///
+/// 注意（0.1.36）：不要再写内联 `geoip` 规则——sing-box 1.12 起
+/// `geoip`/`source_geoip` 规则字段直接作废，规则里只要带 geoip 就
+/// 报 `geoip database is deprecated in sing-box 1.8.0 and removed
+/// in sing-box 1.12.0`（0.1.35 真机 Windows 与安卓都因此起不来），
+/// 跟 `route.geoip.path` 配没配、库文件对不对都无关；1.12+ 的正途
+/// 是 rule_set。
 ///
 /// [tunEnabled]（切片 6）：为 true 时加一条 `tun` 入站（系统级
 /// TUN 接管流量，gvisor 栈 + 自动路由，0.1.10 起写 `stack: gvisor`）；
@@ -446,10 +455,10 @@ static SingboxConfigResult build(
       });
     }
     final String routeFinal;
-    // 规则模式的 geoip 段（0.1.35）：有节点且给了库路径时才写；没给
-    // 路径时不写（builder 是纯函数，不读盘），final 仍按 fail-closed
-    // 走 Proxy（见规则模式分支），绝不静默回 direct。
-    Map<String, dynamic>? geoipOptions;
+    // 规则模式的 geoip rule_set 段（0.1.36）：有节点且给了库路径时
+    // 才写；没给路径时不写（builder 是纯函数，不读盘），final 仍按
+    // fail-closed 走 Proxy（见规则模式分支），绝不静默回 direct。
+    List<Map<String, dynamic>>? geoipRuleSet;
     switch (mode) {
       case RoutingMode.rule:
         if (nodeTags.isNotEmpty) {
@@ -482,22 +491,31 @@ static SingboxConfigResult build(
           'domain_suffix': ['.cn'],
           'outbound': 'direct',
         });
-        // geoip-cn 规则（0.1.35）：放在 .cn 域名规则之后——.cn 域名
+        // geoip-cn 规则集（0.1.36）：放在 .cn 域名规则之后——.cn 域名
         // 先按域名直连（哪怕解析到境外 IP），六组白名单域名也先按域名
         // 走 Proxy（哪怕解析到国内 IP）；剩下的才按 IP 归属分：中国
         // IP → direct，其余落 final=Proxy（境外默认走代理，
         // nodeseek.com 这类没进白名单的境外站不再直连撞墙）。
         // 只在有节点且给了库路径时写：没节点时没有 Proxy 组可指、
-        // final 本来就是 direct；没给路径时不写，但 final 仍是
-        // Proxy——中国 IP 会多走代理，不会静默回直连（fail-closed：
-        // 缺库的代价是多走代理，不是直连撞墙；真正缺库时 applyNodes
-        // 那层会 loud 失败，见 [GeoipDatabase]）。
+        // final 本来就是 direct；没给路径时不写 rule_set 段与这条
+        // 规则，但 final 仍是 Proxy——中国 IP 会多走代理，不会静默
+        // 回直连（fail-closed：缺库的代价是多走代理，不是直连撞墙；
+        // 真正缺库时 applyNodes 那层会 loud 失败，见 [GeoipDatabase]）。
+        // 0.1.35 的内联 geoip 规则在 sing-box 1.12+ 已作废（见上文
+        // [geoipDbPath] 的注释），改走本地二进制 rule_set。
         if (nodeTags.isNotEmpty &&
             geoipDbPath != null &&
             geoipDbPath.isNotEmpty) {
-          geoipOptions = {'path': geoipDbPath};
+          geoipRuleSet = [
+            {
+              'tag': 'geoip-cn',
+              'type': 'local',
+              'format': 'binary',
+              'path': geoipDbPath,
+            },
+          ];
           routeRules.add({
-            'geoip': ['cn'],
+            'rule_set': 'geoip-cn',
             'outbound': 'direct',
           });
         }
@@ -744,10 +762,11 @@ static SingboxConfigResult build(
         //   netlink 被禁会直接报 `ErrNetlinkBanned`；libbox 路径下
         //   走不到它，记在这里防以后有人换路径时踩坑。
         'route': {
-          // geoip 段（0.1.35）：只在规则模式有节点且给了库路径时写
-          // （见上文 geoipOptions）；只写 path，不写 download_url /
-          // download_detour——库由应用自己打包与更新，核心不下载。
-          'geoip': ?geoipOptions,
+          // geoip rule_set 段（0.1.36）：只在规则模式有节点且给了库
+          // 路径时写（见上文 geoipRuleSet）；本地二进制规则集，不写
+          // download_url / download_detour——库由应用自己打包与更新，
+          // 核心不下载。
+          'rule_set': ?geoipRuleSet,
           'auto_detect_interface': true,
           'rules': routeRules,
           'final': routeFinal,

@@ -3,17 +3,28 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// 规则模式的 geoip 规则库（0.1.35）。
+/// 规则模式的 geoip 规则集（0.1.36）。
 ///
 /// 库是 SagerNet/sing-geoip 的 `geoip-cn.db`（只有中国 IP 段，约
-/// 210KB；规则模式只用 `geoip: ["cn"]` 这一条，不用 3.6MB 全量库），
-/// 随应用打包在 `assets/geoip-cn.db` 里。核心（sing-box）只认磁盘
-/// 文件路径、不认 Flutter 资产，所以启动配置前要先把资产拷到应用
-/// 支持目录，配置里 `route.geoip.path` 指到拷出来的文件。
+/// 210KB；规则模式只用 `geoip-cn` 这一条规则集，不用 3.6MB 全量库）
+/// 经 sing-box `rule-set compile` 编成的二进制 `geoip-cn.srs`
+/// （约 34KB），随应用打包在 `assets/geoip-cn.srs` 里。核心
+/// （sing-box）只认磁盘文件路径、不认 Flutter 资产，所以启动配置
+/// 前要先把资产拷到应用支持目录，配置里 `route.rule_set` 的
+/// geoip-cn 这一项用 `type: local` + `format: binary` + `path`
+/// 指到拷出来的文件。
+///
+/// 为什么是 .srs 不是 .db（0.1.36 的教训）：0.1.35 配的是内联
+/// `geoip` 规则，sing-box 1.12 起这个字段直接作废——规则里只要
+/// 带 geoip 就报 `geoip database is deprecated in sing-box 1.8.0
+/// and removed in sing-box 1.12.0`，跟 `route.geoip.path` 配没配、
+/// 库文件对不对都无关；真机 Windows 与安卓都因此起不来。1.12+ 的
+/// 正途是 rule_set，所以改成编译好的二进制规则集。
 ///
 /// 更新办法：发版前跑 `tool/update_geoip_db.py`（从 sing-geoip 最新
-/// Release 下载、验 SHA-256 后写盘）；库旧了只会让新 IP 分错（中国
-/// IP 匹配不到就落 final=Proxy，能通、只是走了代理），不会断网。
+/// Release 下载 geoip-cn.db、验 SHA-256，再经 sing-box 导出＋编译
+/// 成 `assets/geoip-cn.srs`）；库旧了只会让新 IP 分错（中国 IP
+/// 匹配不到就落 final=Proxy，能通、只是走了代理），不会断网。
 ///
 /// 缺库是 loud 失败，不是静默回直连：[ensure] 拷不出来就抛错，
 /// CoreService.applyNodes 接住后返回 `ok: false`（旧配置继续跑，
@@ -28,16 +39,16 @@ class GeoipDatabase {
        _supportDir = supportDir ?? getApplicationSupportDirectory;
 
   /// 资产路径（pubspec.yaml 里登记过）。
-  static const String assetPath = 'assets/geoip-cn.db';
+  static const String assetPath = 'assets/geoip-cn.srs';
 
   /// 落盘文件名（与资产同名，一眼认出是哪份库）。
-  static const String fileName = 'geoip-cn.db';
+  static const String fileName = 'geoip-cn.srs';
 
   final Future<ByteData> Function(String path) _assetLoader;
   final Future<Directory> Function() _supportDir;
 
   /// 确保库文件已落盘，返回它的绝对路径（喂给配置的
-  /// `route.geoip.path`）。
+  /// `route.rule_set` 里 geoip-cn 这一项的 `path`）。
   ///
   /// 文件已在且与资产逐字节一致时不重写（省一次闪存写入）；缺失或
   /// 内容不一样（应用更新带了新库）时重写。资产读不到或写盘失败时

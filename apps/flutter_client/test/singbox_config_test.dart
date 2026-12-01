@@ -140,7 +140,7 @@ void main() {
       final route = result.config['route'] as Map<String, dynamic>;
       // 0.1.35：不传 geoipDbPath 时 final=Proxy（fail-closed：没库可查
       // 中国 IP，宁可多走代理、也不静默回 direct）；规则仍是 9 条
-      // （没写 geoip-cn 规则）。
+      // （没写 geoip-cn rule_set 规则）。
       expect(route['final'], 'Proxy');
       expect(route['default_domain_resolver'], 'dns-direct');
       final rules = (route['rules'] as List).cast<Map<String, dynamic>>();
@@ -589,8 +589,8 @@ void main() {
     });
   });
 
-  group('规则模式 GEOIP（0.1.35：境外默认走代理）', () {
-    const geoipPath = '/data/geoip-cn.db';
+  group('规则模式 GEOIP（0.1.36：境外默认走代理，改走 rule_set）', () {
+    const geoipPath = '/data/geoip-cn.srs';
 
     List<Node> twoNodes() => [
       Node(
@@ -618,13 +618,20 @@ void main() {
       return (route['rules'] as List).cast<Map<String, dynamic>>();
     }
 
-    test('有节点＋传库路径：写 route.geoip，geoip-cn 规则在 .cn 之后，final=Proxy', () {
+    test('有节点＋传库路径：写 route.rule_set，geoip-cn 规则在 .cn 之后，final=Proxy', () {
       final result = SingboxConfigBuilder.build(
         twoNodes(),
         geoipDbPath: geoipPath,
       );
       final route = result.config['route'] as Map<String, dynamic>;
-      expect(route['geoip'], {'path': geoipPath});
+      expect(route['rule_set'], [
+        {
+          'tag': 'geoip-cn',
+          'type': 'local',
+          'format': 'binary',
+          'path': geoipPath,
+        },
+      ]);
       expect(route['final'], 'Proxy');
       final rules = routeRules(result.config);
       // sniff、私网旁路、六组白名单、.cn、geoip-cn，共 10 条。
@@ -640,7 +647,7 @@ void main() {
       expect(rules[8]['domain_suffix'], ['.cn']);
       expect(rules[8]['outbound'], 'direct');
       expect(rules[9], {
-        'geoip': ['cn'],
+        'rule_set': 'geoip-cn',
         'outbound': 'direct',
       });
     });
@@ -661,7 +668,7 @@ void main() {
       expect(suffixes.any((s) => s.contains('nodeseek.com')), isFalse);
     });
 
-    test('.cn 规则在 geoip 规则之前（域名直连优先于 IP 归属）', () {
+    test('.cn 规则在 geoip-cn 规则之前（域名直连优先于 IP 归属）', () {
       final result = SingboxConfigBuilder.build(
         twoNodes(),
         geoipDbPath: geoipPath,
@@ -670,13 +677,15 @@ void main() {
       final cnIndex = rules.indexWhere(
         (r) => (r['domain_suffix'] as List?)?.contains('.cn') ?? false,
       );
-      final geoIndex = rules.indexWhere((r) => r.containsKey('geoip'));
+      final geoIndex = rules.indexWhere(
+        (r) => r['rule_set'] == 'geoip-cn',
+      );
       expect(cnIndex, isNot(-1));
       expect(geoIndex, isNot(-1));
       expect(cnIndex, lessThan(geoIndex));
     });
 
-    test('自定义规则插在 geoip 规则前面（用户规则优先）', () {
+    test('自定义规则插在 geoip-cn 规则前面（用户规则优先）', () {
       final result = SingboxConfigBuilder.build(
         twoNodes(),
         geoipDbPath: geoipPath,
@@ -694,7 +703,9 @@ void main() {
         ],
       );
       final rules = routeRules(result.config);
-      final geoIndex = rules.indexWhere((r) => r.containsKey('geoip'));
+      final geoIndex = rules.indexWhere(
+        (r) => r['rule_set'] == 'geoip-cn',
+      );
       final proxyIndex = rules.indexWhere(
         (r) =>
             (r['domain_suffix'] as List?)?.contains('nodeseek.com') ??
@@ -710,26 +721,26 @@ void main() {
       expect(rules[directIndex]['outbound'], 'direct');
     });
 
-    test('无节点：不写 geoip 段、final 回落 direct', () {
+    test('无节点：不写 rule_set 段、final 回落 direct', () {
       final result = SingboxConfigBuilder.build([], geoipDbPath: geoipPath);
       final route = result.config['route'] as Map<String, dynamic>;
-      expect(route.containsKey('geoip'), isFalse);
+      expect(route.containsKey('rule_set'), isFalse);
       expect(route['final'], 'direct');
       final rules = routeRules(result.config);
-      expect(rules.any((r) => r.containsKey('geoip')), isFalse);
+      expect(rules.any((r) => r.containsKey('rule_set')), isFalse);
     });
 
-    test('不传库路径：不写 geoip 段、final 仍是 Proxy（fail-closed）', () {
+    test('不传库路径：不写 rule_set 段、final 仍是 Proxy（fail-closed）', () {
       final result = SingboxConfigBuilder.build(twoNodes());
       final route = result.config['route'] as Map<String, dynamic>;
-      expect(route.containsKey('geoip'), isFalse);
+      expect(route.containsKey('rule_set'), isFalse);
       // 缺库也不静默回 direct：中国 IP 会多走代理，不会直连撞墙；
       // 真正缺库时 applyNodes 那层 loud 失败（见 core_service_test）。
       expect(route['final'], 'Proxy');
       expect(routeRules(result.config).length, 9);
     });
 
-    test('全局／直连模式不写 geoip 段', () {
+    test('全局／直连模式不写 rule_set 段', () {
       for (final mode in [RoutingMode.global, RoutingMode.direct]) {
         final result = SingboxConfigBuilder.build(
           twoNodes(),
@@ -737,7 +748,41 @@ void main() {
           geoipDbPath: geoipPath,
         );
         final route = result.config['route'] as Map<String, dynamic>;
-        expect(route.containsKey('geoip'), isFalse);
+        expect(route.containsKey('rule_set'), isFalse);
+      }
+    });
+
+    test('回归（0.1.36）：规则模式配置里任何地方都不含 geoip/source_geoip 键', () {
+      // 0.1.35 的内联 geoip 规则在 sing-box 1.12+ 直接作废，真机
+      // Windows 与安卓都起不来；改走 rule_set 后，生成的配置里不许
+      // 再出现 geoip/source_geoip 这两个键（route 与全部 rules 递归查）。
+      bool hasGeoipKey(Object? node) {
+        if (node is Map) {
+          return node.keys.any(
+                (k) => k == 'geoip' || k == 'source_geoip',
+              ) ||
+              node.values.any(hasGeoipKey);
+        }
+        if (node is List) return node.any(hasGeoipKey);
+        return false;
+      }
+
+      for (final result in [
+        SingboxConfigBuilder.build(twoNodes(), geoipDbPath: geoipPath),
+        SingboxConfigBuilder.build(twoNodes()),
+        SingboxConfigBuilder.build(
+          twoNodes(),
+          mode: RoutingMode.global,
+          geoipDbPath: geoipPath,
+        ),
+        SingboxConfigBuilder.build(
+          twoNodes(),
+          mode: RoutingMode.direct,
+          geoipDbPath: geoipPath,
+        ),
+      ]) {
+        final route = result.config['route'] as Map<String, dynamic>;
+        expect(hasGeoipKey(route), isFalse);
       }
     });
   });

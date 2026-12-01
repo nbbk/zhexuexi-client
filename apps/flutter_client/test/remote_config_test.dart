@@ -132,10 +132,10 @@ Dio _configDio(Map<String, ({int status, String body})> byUrl) {
 /// path_provider（测试里没有这两个通道）。
 class _FakeGeoipDatabase implements GeoipDatabase {
   @override
-  Future<String> ensure() async => '/tmp/fake/geoip-cn.db';
+  Future<String> ensure() async => '/tmp/fake/geoip-cn.srs';
 
   @override
-  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.db';
+  Future<String?> existingPath() async => '/tmp/fake/geoip-cn.srs';
 }
 
 class _FakeCorePlugin extends FlutterSingBox {
