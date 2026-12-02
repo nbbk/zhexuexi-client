@@ -354,9 +354,9 @@ function Invoke-GenerateFreshValues {
     if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) { $missingTools += 'openssl' }
     if (-not (Get-Command keytool -ErrorAction SilentlyContinue)) { $missingTools += 'keytool' }
     if ($missingTools.Count -gt 0) {
-        $msg = "还不能生成，缺了这些工具：$($missingTools -join '、')。"
-        if ($missingTools -contains 'openssl') { $msg += ' openssl 需要另外装一个（官网 https://www.openssl.org/ ，或用 Chocolatey：choco install openssl），装完关掉重开这个窗口再跑。' }
-        if ($missingTools -contains 'keytool') { $msg += ' keytool 随 JDK 来，先装 JDK 17 或更新版（注意不要只装 JRE，JRE 里没有 keytool），装完关掉重开这个窗口再跑。' }
+        $msg = "还不能生成，缺了这些工具：$($missingTools -join '、')。先双击同文件夹的 install-tools.bat 一键安装（自动装 openssl 和 JDK 17），装完关掉重开这个窗口再跑。"
+        if ($missingTools -contains 'openssl') { $msg += ' 手动装也可以：openssl 官网 https://www.openssl.org/ ，或用 Chocolatey：choco install openssl。' }
+        if ($missingTools -contains 'keytool') { $msg += ' 手动装也可以：先装 JDK 17 或更新版（注意不要只装 JRE，JRE 里没有 keytool）。' }
         throw $msg
     }
 

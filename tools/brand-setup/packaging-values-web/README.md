@@ -10,14 +10,23 @@
 
 ## 前置要求
 
-Windows 上需要这两个命令行工具，缺一个程序都会停下（生成一半之前就停，不会留半套密钥）：
+Windows 上需要这两个命令行工具（缺一个，打包工具都会停下，生成一半之前就停，不会留半套密钥）：
+
+- **openssl**：生成 Ed25519 密钥对用。
+- **keytool**：随 JDK 来，生成 Android keystore 用。
+
+### 一键安装（推荐）
+
+双击同文件夹的 **`install-tools.bat`**：脚本先查两样在不在，缺哪个装哪个（两样都有就直接退出）。安装要管理员权限，弹出的窗口点“是”就行；主路用 winget（Windows 10/11 自带）装 `ShiningLight.OpenSSL.Light` 和 `Microsoft.OpenJDK.17`，winget 没有或装失败就改走 Chocolatey（先装 Chocolatey，再装 `openssl` 与 `temurin17`）。装完关掉重开窗口，再双击 `run.bat` 跑打包工具。
+
+### 手动装（备选）
 
 - **openssl**：需要另外装一个（官网 https://www.openssl.org/ ，或用 Chocolatey：`choco install openssl`）。装完关掉重开窗口再跑。
 - **keytool**：随 JDK 来，先装 **JDK 17 或更新版**（注意不要只装 JRE，JRE 里没有 keytool）。装完关掉重开窗口再跑。
 
 ## 怎么运行
 
-解压后，把 `get-fresh-packaging-values.ps1`、`run.bat`、`README.md` 三个文件放在一个**空文件夹**里（文件夹里已有 keystore 或私钥时程序会停下，防止盖掉别人的密钥），双击 `run.bat`。
+解压后，把 `get-fresh-packaging-values.ps1`、`run.bat`、`README.md`、`install-tools.ps1`、`install-tools.bat` 五个文件放在一个**空文件夹**里（文件夹里已有 keystore 或私钥时程序会停下，防止盖掉别人的密钥），双击 `run.bat`。
 
 也可以在 PowerShell 里跑：
 

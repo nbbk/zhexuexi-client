@@ -11,14 +11,23 @@
 
 ## 前置要求
 
-Windows 上需要这两个命令行工具，缺一个程序都会停下（生成一半之前就停，不会留半套密钥）：
+Windows 上需要这两个命令行工具（缺一个，打包工具都会停下，生成一半之前就停，不会留半套密钥）：
+
+- **openssl**：生成 Ed25519 密钥对用。
+- **keytool**：随 JDK 来，生成 Android keystore 用。
+
+### 一键安装（推荐）
+
+双击同文件夹的 **`install-tools.bat`**：脚本先查两样在不在，缺哪个装哪个（两样都有就直接退出）。安装要管理员权限，弹出的窗口点“是”就行；主路用 winget（Windows 10/11 自带）装 `ShiningLight.OpenSSL.Light` 和 `Microsoft.OpenJDK.17`，winget 没有或装失败就改走 Chocolatey（先装 Chocolatey，再装 `openssl` 与 `temurin17`）。装完关掉重开窗口，再双击 `run.bat` 跑打包工具。
+
+### 手动装（备选）
 
 - **openssl**：需要另外装一个（官网 https://www.openssl.org/ ，或用 Chocolatey：`choco install openssl`）。装完关掉重开窗口再跑。
 - **keytool**：随 JDK 来，先装 **JDK 17 或更新版**（注意不要只装 JRE，JRE 里没有 keytool）。装完关掉重开窗口再跑。
 
 ## 下载与运行
 
-1. 把 `tools/brand-setup/packaging-values-web/` 里的三个文件（`get-fresh-packaging-values.ps1`、`run.bat`、`README.md`）拷到一个**空文件夹**里（文件夹里已有 keystore 或私钥时程序会停下，防止盖掉别人的密钥）。
+1. 把 `tools/brand-setup/packaging-values-web/` 里的五个文件（`get-fresh-packaging-values.ps1`、`run.bat`、`README.md`、`install-tools.ps1`、`install-tools.bat`）拷到一个**空文件夹**里（文件夹里已有 keystore 或私钥时程序会停下，防止盖掉别人的密钥）。
 2. 双击 `run.bat`（也可以在 PowerShell 里跑 `powershell -NoProfile -ExecutionPolicy Bypass -File .\get-fresh-packaging-values.ps1`）。
 3. 脚本启动一个只绑本机 127.0.0.1 的本地服务（端口自动取空闲的），自动打开浏览器；控制台上也会打印地址，浏览器没自动打开时手动粘贴过去。服务只听本机，别人连不上。
 4. 用完点页面上的「关闭工具」，或直接关掉黑窗口。
@@ -84,11 +93,11 @@ Windows 上需要这两个命令行工具，缺一个程序都会停下（生成
 
 **提示缺 openssl / keytool 怎么办？**
 
-页面会原样显示缺了哪个、怎么装：openssl 去官网或 `choco install openssl`；keytool 装 JDK 17+（不要只装 JRE）。装完关掉重开窗口再跑；工具不齐时不会先生成一半。
+先双击同文件夹的 `install-tools.bat` 一键安装（自动装 openssl 和 JDK 17），装完关掉重开窗口再跑打包工具。手动装也可以：openssl 去官网或 `choco install openssl`；keytool 装 JDK 17+（不要只装 JRE）。工具不齐时不会先生成一半。
 
 **提示“文件夹里已经有密钥文件了”怎么办？**
 
-说明这个文件夹里已经有 `zhexuexi-release.keystore` 或 `remote-config-private-key.pem`，程序为防止盖掉别人的密钥停下了。换一个空文件夹，把工具三个文件拷过去再运行，不要删别人的密钥。
+说明这个文件夹里已经有 `zhexuexi-release.keystore` 或 `remote-config-private-key.pem`，程序为防止盖掉别人的密钥停下了。换一个空文件夹，把工具五个文件拷过去再运行，不要删别人的密钥。
 
 **五项必填“要么全填要么全空”是什么意思？**
 
