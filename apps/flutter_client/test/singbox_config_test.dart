@@ -591,6 +591,7 @@ void main() {
 
   group('规则模式 GEOIP（0.1.36：境外默认走代理，改走 rule_set）', () {
     const geoipPath = '/data/geoip-cn.srs';
+    const geositePath = '/data/geosite-cn.srs';
 
     List<Node> twoNodes() => [
       Node(
@@ -752,37 +753,258 @@ void main() {
       }
     });
 
-    test('回归（0.1.36）：规则模式配置里任何地方都不含 geoip/source_geoip 键', () {
+    test('回归（0.1.36/0.1.37）：规则模式配置里任何地方都不含 geoip/source_geoip/geosite 键', () {
       // 0.1.35 的内联 geoip 规则在 sing-box 1.12+ 直接作废，真机
       // Windows 与安卓都起不来；改走 rule_set 后，生成的配置里不许
       // 再出现 geoip/source_geoip 这两个键（route 与全部 rules 递归查）。
-      bool hasGeoipKey(Object? node) {
+      // 0.1.37：内联 geosite 同样作废，一并禁掉（geosite-cn 只许以
+      // rule_set 引用的形式出现，键名是 `rule_set` 不是 `geosite`）。
+      bool hasInlineGeoKey(Object? node) {
         if (node is Map) {
           return node.keys.any(
-                (k) => k == 'geoip' || k == 'source_geoip',
+                (k) =>
+                    k == 'geoip' || k == 'source_geoip' || k == 'geosite',
               ) ||
-              node.values.any(hasGeoipKey);
+              node.values.any(hasInlineGeoKey);
         }
-        if (node is List) return node.any(hasGeoipKey);
+        if (node is List) return node.any(hasInlineGeoKey);
         return false;
       }
 
       for (final result in [
-        SingboxConfigBuilder.build(twoNodes(), geoipDbPath: geoipPath),
+        SingboxConfigBuilder.build(
+          twoNodes(),
+          geoipDbPath: geoipPath,
+          geositeDbPath: geositePath,
+        ),
         SingboxConfigBuilder.build(twoNodes()),
         SingboxConfigBuilder.build(
           twoNodes(),
           mode: RoutingMode.global,
           geoipDbPath: geoipPath,
+          geositeDbPath: geositePath,
         ),
         SingboxConfigBuilder.build(
           twoNodes(),
           mode: RoutingMode.direct,
           geoipDbPath: geoipPath,
+          geositeDbPath: geositePath,
         ),
       ]) {
         final route = result.config['route'] as Map<String, dynamic>;
-        expect(hasGeoipKey(route), isFalse);
+        expect(hasInlineGeoKey(route), isFalse);
+        final dns = result.config['dns'] as Map<String, dynamic>;
+        expect(hasInlineGeoKey(dns), isFalse);
+      }
+    });
+  });
+
+  group('规则模式 GEOSITE（0.1.37：中国域名直连，淘宝／京东慢的修法）', () {
+    const geositePath = '/data/geosite-cn.srs';
+    const geoipPath = '/data/geoip-cn.srs';
+
+    List<Node> twoNodes() => [
+      Node(
+        name: '甲-直连',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+      ),
+      Node(
+        name: '乙-中转',
+        protocol: NodeProtocol.trojan,
+        address: '203.0.113.2',
+        port: 443,
+        source: NodeSource.relay,
+        uuidOrPassword: 'example-password',
+        tls: true,
+      ),
+    ];
+
+    List<Map<String, dynamic>> routeRules(Map<String, dynamic> config) {
+      final route = config['route'] as Map<String, dynamic>;
+      return (route['rules'] as List).cast<Map<String, dynamic>>();
+    }
+
+    List<Map<String, dynamic>> dnsRules(Map<String, dynamic> config) {
+      final dns = config['dns'] as Map<String, dynamic>;
+      return (dns['rules'] as List).cast<Map<String, dynamic>>();
+    }
+
+    test('有节点＋两库路径：rule_set 两项（geosite 在前），geosite 规则在 .cn 之后、geoip 之前，final=Proxy', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+        geositeDbPath: geositePath,
+      );
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route['rule_set'], [
+        {
+          'tag': 'geosite-cn',
+          'type': 'local',
+          'format': 'binary',
+          'path': geositePath,
+        },
+        {
+          'tag': 'geoip-cn',
+          'type': 'local',
+          'format': 'binary',
+          'path': geoipPath,
+        },
+      ]);
+      expect(route['final'], 'Proxy');
+      final rules = routeRules(result.config);
+      // sniff、私网旁路、六组白名单、.cn、geosite-cn、geoip-cn，共 11 条。
+      expect(rules.length, 11);
+      expect(rules[8]['domain_suffix'], ['.cn']);
+      expect(rules[8]['outbound'], 'direct');
+      expect(rules[9], {
+        'rule_set': 'geosite-cn',
+        'outbound': 'direct',
+      });
+      expect(rules[10], {
+        'rule_set': 'geoip-cn',
+        'outbound': 'direct',
+      });
+      // DNS：geosite-cn 规则在六组之后，走 dns-direct。
+      final dns = dnsRules(result.config);
+      final geoDnsIndex = dns.indexWhere(
+        (r) => r['rule_set'] == 'geosite-cn',
+      );
+      expect(geoDnsIndex, isNot(-1));
+      expect(dns[geoDnsIndex]['server'], 'dns-direct');
+      final googleDnsIndex = dns.indexWhere(
+        (r) =>
+            (r['domain_suffix'] as List?)?.contains('google.com') ?? false,
+      );
+      expect(googleDnsIndex, lessThan(geoDnsIndex));
+    });
+
+    test('只给 geosite 路径：只写 geosite 一项，geoip 规则不出', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geositeDbPath: geositePath,
+      );
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route['rule_set'], [
+        {
+          'tag': 'geosite-cn',
+          'type': 'local',
+          'format': 'binary',
+          'path': geositePath,
+        },
+      ]);
+      final rules = routeRules(result.config);
+      expect(rules.any((r) => r['rule_set'] == 'geoip-cn'), isFalse);
+      expect(rules.any((r) => r['rule_set'] == 'geosite-cn'), isTrue);
+      expect(route['final'], 'Proxy');
+    });
+
+    test('只给 geoip 路径：只写 geoip 一项，geosite 规则不出（0.1.36 行为不变）', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+      );
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route['rule_set'], [
+        {
+          'tag': 'geoip-cn',
+          'type': 'local',
+          'format': 'binary',
+          'path': geoipPath,
+        },
+      ]);
+      final rules = routeRules(result.config);
+      expect(rules.any((r) => r['rule_set'] == 'geosite-cn'), isFalse);
+      final dns = dnsRules(result.config);
+      expect(dns.any((r) => r['rule_set'] == 'geosite-cn'), isFalse);
+    });
+
+    test('不传 geosite 路径：不写 geosite 规则、final 仍是 Proxy（fail-closed）', () {
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+      );
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route['final'], 'Proxy');
+      expect(routeRules(result.config).length, 10);
+    });
+
+    test('重叠域名代理优先：与 geosite-cn 重叠的代理组域名仍走代理（route 与 DNS 都是）', () {
+      // 覆盖检查（2026-12-02，真 geosite-cn.srs 导出表）：
+      // `dl.google.com`、`google-analytics.com` 字面就在 geosite-cn
+      // 表里，另有 9 处是 geosite 条目落在代理组后缀之下；顺序保证
+      // 它们先命中代理组规则。位置断言用规则下标，不靠域名本身在
+      // 不在表里（表的内容由 update_geosite_db.py 的导出步骤保证）。
+      final result = SingboxConfigBuilder.build(
+        twoNodes(),
+        geoipDbPath: geoipPath,
+        geositeDbPath: geositePath,
+      );
+      final rules = routeRules(result.config);
+      final googleIndex = rules.indexWhere(
+        (r) =>
+            (r['domain_suffix'] as List?)?.contains('google.com') ?? false,
+      );
+      final geositeIndex = rules.indexWhere(
+        (r) => r['rule_set'] == 'geosite-cn',
+      );
+      expect(googleIndex, isNot(-1));
+      expect(geositeIndex, isNot(-1));
+      expect(googleIndex, lessThan(geositeIndex));
+      expect(rules[googleIndex]['outbound'], 'Proxy');
+      final dns = dnsRules(result.config);
+      final googleDnsIndex = dns.indexWhere(
+        (r) =>
+            (r['domain_suffix'] as List?)?.contains('google.com') ?? false,
+      );
+      final geoDnsIndex = dns.indexWhere(
+        (r) => r['rule_set'] == 'geosite-cn',
+      );
+      expect(googleDnsIndex, lessThan(geoDnsIndex));
+      expect(dns[googleDnsIndex]['server'], 'dns-proxy');
+    });
+
+    test('无节点：不写 rule_set 段、不写 geosite 规则，final 回落 direct', () {
+      final result = SingboxConfigBuilder.build(
+        [],
+        geoipDbPath: geoipPath,
+        geositeDbPath: geositePath,
+      );
+      final route = result.config['route'] as Map<String, dynamic>;
+      expect(route.containsKey('rule_set'), isFalse);
+      expect(route['final'], 'direct');
+      expect(
+        routeRules(result.config).any((r) => r.containsKey('rule_set')),
+        isFalse,
+      );
+      expect(
+        dnsRules(result.config).any((r) => r.containsKey('rule_set')),
+        isFalse,
+      );
+    });
+
+    test('全局／直连模式不写 rule_set 段、不写 geosite 规则', () {
+      for (final mode in [RoutingMode.global, RoutingMode.direct]) {
+        final result = SingboxConfigBuilder.build(
+          twoNodes(),
+          mode: mode,
+          geoipDbPath: geoipPath,
+          geositeDbPath: geositePath,
+        );
+        final route = result.config['route'] as Map<String, dynamic>;
+        expect(route.containsKey('rule_set'), isFalse);
+        expect(
+          routeRules(result.config).any((r) => r.containsKey('rule_set')),
+          isFalse,
+        );
+        expect(
+          dnsRules(result.config).any((r) => r.containsKey('rule_set')),
+          isFalse,
+        );
       }
     });
   });

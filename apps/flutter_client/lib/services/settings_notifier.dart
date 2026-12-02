@@ -1,6 +1,32 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 更新通道（0.1.37：三通道更新源，设置里可固定选一个，默认自动）。
+/// - [auto]：按顺序试阿里云 OSS → GitHub → 自家服务器，前面失败
+///   自动换下一个；
+/// - 其余三项：只走固定那一个通道，失败不换通道、如实报错，
+///   方便定位是哪条通道出了问题。
+enum UpdateChannel {
+  auto('auto', '自动'),
+  oss('oss', '阿里云 OSS'),
+  github('github', 'GitHub'),
+  selfHosted('selfhosted', '自家服务器');
+
+  const UpdateChannel(this.key, this.label);
+
+  /// 持久化用的键。
+  final String key;
+
+  /// 设置页显示名。
+  final String label;
+
+  static UpdateChannel fromKey(String? key) =>
+      UpdateChannel.values.firstWhere(
+        (c) => c.key == key,
+        orElse: () => UpdateChannel.auto,
+      );
+}
+
 /// 设置页各项开关的状态（切片 6）。
 ///
 /// 全部存在 shared_preferences（只存布尔值，不含订阅与令牌）。
@@ -15,6 +41,7 @@ class SettingsState {
     this.autoStart = false,
     this.keepAlive = false,
     this.tun = true,
+    this.updateChannel = UpdateChannel.auto,
   });
 
   /// 订阅自动更新（切片 5）：每天一次、仅 Wi-Fi；关掉后 App 启动
@@ -41,12 +68,17 @@ class SettingsState {
   /// 明确关过的用户保持关（不强行改回）。
   final bool tun;
 
+  /// 应用内更新的通道选择（0.1.37）：默认自动（三通道按顺序兜底）；
+  /// 固定到某一通道后只走它。只存选择本身，通道地址走远程配置。
+  final UpdateChannel updateChannel;
+
   SettingsState copyWith({
     bool? autoUpdate,
     bool? notifications,
     bool? autoStart,
     bool? keepAlive,
     bool? tun,
+    UpdateChannel? updateChannel,
   }) {
     return SettingsState(
       autoUpdate: autoUpdate ?? this.autoUpdate,
@@ -54,6 +86,7 @@ class SettingsState {
       autoStart: autoStart ?? this.autoStart,
       keepAlive: keepAlive ?? this.keepAlive,
       tun: tun ?? this.tun,
+      updateChannel: updateChannel ?? this.updateChannel,
     );
   }
 }
@@ -69,6 +102,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const String _autoStartKey = 'settings_auto_start';
   static const String _keepAliveKey = 'settings_keep_alive';
   static const String _tunKey = 'settings_tun';
+  static const String _updateChannelKey = 'settings_update_channel';
 
   @override
   SettingsState build() {
@@ -80,6 +114,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
         autoStart: prefs.getBool(_autoStartKey) ?? false,
         keepAlive: prefs.getBool(_keepAliveKey) ?? false,
         tun: prefs.getBool(_tunKey) ?? true,
+        updateChannel:
+            UpdateChannel.fromKey(prefs.getString(_updateChannelKey)),
       );
     });
     return const SettingsState();
@@ -108,6 +144,18 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setTun(bool value) async {
     state = state.copyWith(tun: value);
     await _save(_tunKey, value);
+  }
+
+  /// 更新通道选择（0.1.37）：只存选择本身，通道地址走远程配置；
+  /// 存失败不影响本次选择（下次启动回落自动）。
+  Future<void> setUpdateChannel(UpdateChannel channel) async {
+    state = state.copyWith(updateChannel: channel);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_updateChannelKey, channel.key);
+    } catch (_) {
+      // 持久化失败不影响本次操作：下次启动回落默认值。
+    }
   }
 
   Future<void> _save(String key, bool value) async {

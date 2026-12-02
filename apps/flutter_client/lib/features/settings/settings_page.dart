@@ -22,6 +22,7 @@ import '../../features/update/app_update_dialog.dart';
 import '../../features/per_app_proxy/per_app_proxy_page.dart';
 import '../../services/app_update/app_update_provider.dart';
 import '../../services/app_update/app_updater.dart';
+import '../../services/app_update/github_update_source.dart';
 import '../../services/config_rebuild.dart';
 import '../../services/custom_rules_notifier.dart';
 import '../../services/diagnostics_service.dart';
@@ -354,6 +355,116 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  /// 更新通道的地址展示（0.1.37）：三个通道的地址都走远程配置，客户端
+  /// 不设覆盖输入框（换通道不发新版，改远程配置、下次启动生效）；这里
+  /// 只展示——配了显示实际地址，没配显示示例格式占位（写明填什么、
+  /// 必填还是可选、建议填什么）。GitHub 通道没有可配地址，显示仓库。
+  String _updateChannelAddressText(UpdateChannel channel) {
+    final config = ref.read(remoteConfigProvider).config;
+    switch (channel) {
+      case UpdateChannel.auto:
+        return '阿里云 OSS → GitHub → 自家服务器';
+      case UpdateChannel.oss:
+        final base = config.updateOssBaseUrl;
+        final path = config.updateOssVersionPath.isEmpty
+            ? '/version.json'
+            : config.updateOssVersionPath;
+        return base.isEmpty
+            ? '未配置，示例：https://<bucket>.oss-cn-guangzhou.aliyuncs.com$path'
+            : '$base$path';
+      case UpdateChannel.github:
+        return 'GitHub Release（${GitHubUpdateSource.repoOwner}/${GitHubUpdateSource.repoName}）';
+      case UpdateChannel.selfHosted:
+        final base = config.updateServerBaseUrl;
+        final path = config.updateVersionPath.isEmpty
+            ? '/version.json'
+            : config.updateVersionPath;
+        return base.isEmpty
+            ? '未配置，示例：https://update.example.com$path'
+            : '$base$path';
+    }
+  }
+
+  /// 更新通道选择弹窗（0.1.37）：四个选项各带地址／示例占位副标题；
+  /// 固定到某一通道后只走它（失败不换通道、如实报错，方便定位是哪条
+  /// 通道出了问题）；自动是默认，按 OSS → GitHub → 自家服务器兜底。
+  Future<void> _showUpdateChannelDialog() async {
+    final current = ref.read(settingsProvider).updateChannel;
+    final picked = await showAppDialog<UpdateChannel>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('更新通道'),
+        content: SingleChildScrollView(
+          child: RadioGroup<UpdateChannel>(
+            groupValue: current,
+            onChanged: (value) =>
+                Navigator.of(dialogContext).pop(value),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: UpdateChannel.values
+                  .map(
+                    (channel) => RadioListTile<UpdateChannel>(
+                      title: Text(channel.label),
+                      subtitle: Text(_updateChannelAddressText(channel)),
+                      value: channel,
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    if (picked != null && picked != current) {
+      await ref.read(settingsProvider.notifier).setUpdateChannel(picked);
+    }
+  }
+
+  /// 更新通道帮助弹窗（0.1.37）：标题旁感叹号按钮点开的教程。
+  /// 地址走远程配置（管理员改 client-config.json 重签发布，下次启动
+  /// 生效），用户这里只选通道、不填地址；三通道的配法见仓库 TUTORIAL.md。
+  Future<void> _showUpdateChannelHelpDialog() async {
+    await showAppDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('更新通道怎么用'),
+        content: const SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('检查应用更新时按通道找新版本，默认“自动”，按顺序试三条通道：'),
+              SizedBox(height: 8),
+              Text('1. 阿里云 OSS：最快，国内直连。地址由远程配置给，没配就跳过这条。'),
+              Text('2. GitHub：官方 Release。国内直连 GitHub 有时慢，自动兜底时会等它超时再换下一条。'),
+              Text('3. 自家服务器：运营方自己的服务器，前两条都拿不到时才试。'),
+              SizedBox(height: 12),
+              Text(
+                '固定选一个通道后只走它，失败不换通道、如实报错——更新查不到时用它定位是哪条通道出了问题，平时用默认的自动就行。',
+              ),
+              SizedBox(height: 12),
+              Text(
+                '通道地址不用在这里填：地址走远程配置，由管理员在 client-config.json 里配好重签发布，下次启动生效；换通道不用发新版。',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showLanPortDialog() async {
     final lan = ref.read(lanProxyProvider);
     await _showLanEditDialog(
@@ -413,10 +524,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // fake，不走 path_provider 与真实文件 IO（测试体是 fake-async
     // 区，裸 await 真实 IO 会死锁、弹窗出不来）。
     String? geoipDbPath;
+    String? geositeDbPath;
     try {
       geoipDbPath = await core.geoipDatabase.existingPath();
     } catch (_) {
       geoipDbPath = null;
+    }
+    try {
+      geositeDbPath = await core.geoipDatabase.existingGeositePath();
+    } catch (_) {
+      geositeDbPath = null;
     }
     final configResult = SingboxConfigBuilder.build(
         nodesState.nodes,
@@ -424,6 +541,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         selectedNodeName: nodesState.selectedNodeName,
         customRules: ref.read(customRulesProvider.notifier).activeRules,
         geoipDbPath: geoipDbPath,
+        geositeDbPath: geositeDbPath,
         tunEnabled: settings.tun,
       // 诊断快照要忠实于当前生成配置，局域网代理也带上。
       lanProxy: ref.read(lanProxyProvider).enabled,
@@ -663,8 +781,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  /// 检查应用更新：查 GitHub 最新 Release（主通道；失败走备通道
-  /// 自托管，本轮备通道未启用时如实报原因）。
+  /// 检查应用更新：按设置里的更新通道查最新版本（0.1.37：默认自动，
+  /// 阿里云 OSS → GitHub → 自家服务器顺序兜底；固定到某一通道后只走
+  /// 它，失败不换通道、如实报原因）。
   /// - 安卓：有新版弹更新弹窗（版本号＋Release 说明，点“立即更新”
   ///   下载安装）；同一版本已下载好时弹窗直接给“安装”入口，
   ///   不用重新下载；
@@ -1028,6 +1147,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         onTap: remoteState.checking ? null : _checkUpdate,
       ),
       ListTile(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('更新通道'),
+            IconButton(
+              icon: const AppIcon(
+                icon: AppIcons.help,
+                size: AppIconSize.sm,
+              ),
+              tooltip: '更新通道使用教程',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(
+                minWidth: 32,
+                minHeight: 32,
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: _showUpdateChannelHelpDialog,
+            ),
+          ],
+        ),
+        subtitle: Text(
+          '${settings.updateChannel.label}：${_updateChannelAddressText(settings.updateChannel)}',
+        ),
+        onTap: _showUpdateChannelDialog,
+      ),
+      ListTile(
         title: const Text('检查应用更新'),
         subtitle: Text(
           updateState.pendingReady && updateState.pendingVersion != null
@@ -1036,9 +1181,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ? Platform.isWindows
                   ? '已下载 v${updateState.pendingVersion}，点击更新并重启'
                   : '已下载 v${updateState.pendingVersion}，点击安装'
-              : Platform.isWindows
-                  ? '检查 Windows 新版本，有新版下载后自动替换重启'
-                  : '从 GitHub 检查新版本，可下载安装',
+              : settings.updateChannel == UpdateChannel.auto
+                  ? Platform.isWindows
+                      ? '按更新通道检查 Windows 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启'
+                      : '按更新通道检查新版本（阿里云 OSS → GitHub → 自家服务器）'
+                  : Platform.isWindows
+                      ? '从${settings.updateChannel.label}检查 Windows 新版本，有新版下载后自动替换重启'
+                      : '从${settings.updateChannel.label}检查新版本',
         ),
         // 0.1.29：点后检查中给进度提示（与上面“检查更新”同一套
         // 做法：行尾转圈＋检查中行不可点），避免用户以为没反应

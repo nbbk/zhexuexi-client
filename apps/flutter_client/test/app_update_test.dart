@@ -1,4 +1,4 @@
-// 应用内更新（双通道：GitHub 主通道＋自托管备通道）的单元测试。
+// 应用内更新（三通道：GitHub＋阿里云 OSS＋自托管，0.1.37）的单元测试。
 // 不碰真网络：GitHub 用拦截器 fake Dio，下载用本机回环 HttpServer。
 import 'dart:async';
 import 'dart:convert';
@@ -537,8 +537,26 @@ void main() {
     });
   });
 
-  group('自托管通道（本轮未启用）', () {
-    test('没配地址也报“尚未启用”，不崩、不发请求', () async {
+  group('自托管通道（0.1.37 已接线）', () {
+    Dio fakeDio(Map<String, dynamic> json, {int statusCode = 200}) {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: statusCode,
+                data: json,
+              ),
+            );
+          },
+        ),
+      );
+      return dio;
+    }
+
+    test('没配地址报“尚未启用”，不崩、不发请求', () async {
       final source = SelfHostedUpdateSource(baseUrl: '', versionPath: '');
       await expectLater(
         source.checkLatest(),
@@ -550,10 +568,30 @@ void main() {
       );
     });
 
-    test('配了地址也一样报“尚未启用”（只留配置位，不假装能用）', () async {
+    test('配了地址：拉 version.json 拿到新版（旧契约四字段原样可用）', () async {
       final source = SelfHostedUpdateSource(
         baseUrl: 'https://update.example.com',
         versionPath: '/api/v1/client/version',
+        dio: fakeDio({
+          'version': '1.2.3',
+          'download_url': 'https://update.example.com/app.apk',
+          'sha256': _apkSha256,
+          'release_notes': '新版说明',
+        }),
+      );
+      final info = await source.checkLatest();
+      expect(info.version, '1.2.3');
+      expect(info.downloadUrl, 'https://update.example.com/app.apk');
+      expect(info.sha256, _apkSha256);
+      expect(info.releaseNotes, '新版说明');
+      expect(info.sourceName, '自托管');
+    });
+
+    test('配了地址＋404：报 notFound，不说网络问题', () async {
+      final source = SelfHostedUpdateSource(
+        baseUrl: 'https://update.example.com',
+        versionPath: '/version.json',
+        dio: fakeDio({}, statusCode: 404),
       );
       await expectLater(
         source.checkLatest(),
@@ -561,14 +599,49 @@ void main() {
           isA<UpdateException>().having(
             (e) => e.kind,
             'kind',
-            UpdateFailureKind.notEnabled,
+            UpdateFailureKind.notFound,
           ),
         ),
       );
     });
+
+    test('Windows 分支：有 windows 对象时取它，没有时回落顶层', () async {
+      final withBranch = SelfHostedUpdateSource(
+        baseUrl: 'https://update.example.com',
+        versionPath: '/version.json',
+        windows: true,
+        dio: fakeDio({
+          'version': '1.2.3',
+          'download_url': 'https://update.example.com/app.apk',
+          'sha256': _apkSha256,
+          'windows': {
+            'download_url': 'https://update.example.com/win.zip',
+            'sha256': _apkSha256,
+          },
+        }),
+      );
+      expect(
+        (await withBranch.checkLatest()).downloadUrl,
+        'https://update.example.com/win.zip',
+      );
+      final noBranch = SelfHostedUpdateSource(
+        baseUrl: 'https://update.example.com',
+        versionPath: '/version.json',
+        windows: true,
+        dio: fakeDio({
+          'version': '1.2.3',
+          'download_url': 'https://update.example.com/app.apk',
+          'sha256': _apkSha256,
+        }),
+      );
+      expect(
+        (await noBranch.checkLatest()).downloadUrl,
+        'https://update.example.com/app.apk',
+      );
+    });
   });
 
-  group('更新器：双通道顺序', () {
+  group('更新器：三通道顺序', () {
     AppUpdater updaterWith({
       required List<UpdateSource> sources,
       String current = '1.0.0',
@@ -643,6 +716,52 @@ void main() {
       ).checkLatest();
       expect(result.status, AppUpdateCheckStatus.available);
       expect(result.latest!.sourceName, '自托管');
+    });
+
+    test('三通道：OSS 与 GitHub 都失败 → 走自托管（0.1.37）', () async {
+      final oss = _StubSource(
+        name: '阿里云 OSS',
+        error: const UpdateException.network('网络不通'),
+      );
+      final github = _StubSource(
+        name: 'GitHub',
+        error: const UpdateException.notFound('GitHub 上还没有 Release。'),
+      );
+      final selfHosted = _StubSource(
+        name: '自托管',
+        info: info('1.1.0', sourceName: '自托管'),
+      );
+      final result = await updaterWith(
+        sources: [oss, github, selfHosted],
+      ).checkLatest();
+      expect(result.status, AppUpdateCheckStatus.available);
+      expect(result.latest!.sourceName, '自托管');
+      expect(oss.calls, 1);
+      expect(github.calls, 1);
+      expect(selfHosted.calls, 1);
+    });
+
+    test('三通道全失败：三条原因都带上（0.1.37）', () async {
+      final oss = _StubSource(
+        name: '阿里云 OSS',
+        error: const UpdateException.notEnabled('阿里云 OSS 更新通道尚未启用'),
+      );
+      final github = _StubSource(
+        name: 'GitHub',
+        error: const UpdateException.network('网络不通'),
+      );
+      final selfHosted = _StubSource(
+        name: '自托管',
+        error: const UpdateException.notEnabled('自托管更新通道尚未启用'),
+      );
+      final result = await updaterWith(
+        sources: [oss, github, selfHosted],
+      ).checkLatest();
+      expect(result.status, AppUpdateCheckStatus.failed);
+      expect(result.failures, hasLength(3));
+      expect(result.failureMessage, contains('阿里云 OSS'));
+      expect(result.failureMessage, contains('GitHub'));
+      expect(result.failureMessage, contains('自托管'));
     });
   });
 
@@ -1962,7 +2081,7 @@ void main() {
     });
 
     test('buildLaunchCommand：cmd /c start /min＋空标题＋powershell', () {
-      const script = r'D:\Users\Documents\updates\updater-0.1.36.ps1';
+      const script = r'D:\Users\Documents\updates\updater-0.1.37.ps1';
       expect(
         PowerShellWindowsUpdateRunner.buildLaunchCommand(script),
         [
@@ -1982,7 +2101,7 @@ void main() {
     });
 
     test('buildLaunchCommand：带空格的脚本路径原样透传', () {
-      const script = r'C:\Users\John Doe\updates\updater-0.1.36.ps1';
+      const script = r'C:\Users\John Doe\updates\updater-0.1.37.ps1';
       final command =
           PowerShellWindowsUpdateRunner.buildLaunchCommand(script);
       expect(command.last, script);
@@ -1991,7 +2110,7 @@ void main() {
     });
 
     test('waitForLogFile：日志已在 → 立刻返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.36.log');
+      final log = File('${tmpDir.path}/update-0.1.37.log');
       await log.writeAsString('line1');
       final stopwatch = Stopwatch()..start();
       expect(
@@ -2003,7 +2122,7 @@ void main() {
     });
 
     test('waitForLogFile：日志中途出现 → 返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.36.log');
+      final log = File('${tmpDir.path}/update-0.1.37.log');
       final waiting = PowerShellWindowsUpdateRunner.waitForLogFile(
         log,
         timeout: const Duration(seconds: 2),
@@ -2014,7 +2133,7 @@ void main() {
     });
 
     test('waitForLogFile：日志一直不出现 → 超时返回 false', () async {
-      final log = File('${tmpDir.path}/update-0.1.36.log');
+      final log = File('${tmpDir.path}/update-0.1.37.log');
       final stopwatch = Stopwatch()..start();
       expect(
         await PowerShellWindowsUpdateRunner.waitForLogFile(
@@ -2029,8 +2148,8 @@ void main() {
 
     test('启动器：脚本跑起来（日志出现）→ 调起命令是 cmd/start、exit(0)',
         () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.36.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.36.log');
+      final scriptPath = '${tmpDir.path}/updater-0.1.37.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.37.log');
       List<String>? launched;
       int? exitCode;
       final runner = PowerShellWindowsUpdateRunner(
@@ -2051,8 +2170,8 @@ void main() {
     });
 
     test('启动器：脚本没跑起来（日志一直不出现）→ 抛错、不退出', () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.36.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.36.log');
+      final scriptPath = '${tmpDir.path}/updater-0.1.37.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.37.log');
       var exitCalled = false;
       final runner = PowerShellWindowsUpdateRunner(
         isWindows: true,
@@ -2087,8 +2206,8 @@ void main() {
       final runner = PowerShellWindowsUpdateRunner(isWindows: false);
       await expectLater(
         runner.launchUpdaterAndExit(
-          'updater-0.1.36.ps1',
-          logFile: File('${tmpDir.path}/update-0.1.36.log'),
+          'updater-0.1.37.ps1',
+          logFile: File('${tmpDir.path}/update-0.1.37.log'),
         ),
         throwsA(
           isA<UpdateException>().having(
@@ -2103,13 +2222,13 @@ void main() {
     test('脚本生成：拉起新版加 WorkingDirectory＋拉起后验进程', () {
       final script = WindowsSelfUpdater.buildUpdaterScript(
         pid: 12345,
-        stagingDir: '${tmpDir.path}/staging-0.1.36',
+        stagingDir: '${tmpDir.path}/staging-0.1.37',
         installDir: '${tmpDir.path}/install',
         exeName: '哲学系.exe',
-        backupDir: '${tmpDir.path}/backup-0.1.36',
-        logFile: '${tmpDir.path}/update-0.1.36.log',
-        failedFile: '${tmpDir.path}/update-0.1.36.failed',
-        version: '0.1.36',
+        backupDir: '${tmpDir.path}/backup-0.1.37',
+        logFile: '${tmpDir.path}/update-0.1.37.log',
+        failedFile: '${tmpDir.path}/update-0.1.37.failed',
+        version: '0.1.37',
       );
       // 三处 Start-Process 都带 -WorkingDirectory（拉起新版＋回滚两处）。
       expect('-WorkingDirectory \$installDir'.allMatches(script).length, 3);

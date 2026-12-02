@@ -110,7 +110,13 @@ class _FakeGeoipDatabase implements GeoipDatabase {
   /// 置了以后 ensure() 抛它。
   Object? throwError;
 
+  /// 置了以后 ensureGeosite() 抛它（0.1.37）。
+  Object? throwGeositeError;
+
   int calls = 0;
+
+  /// ensureGeosite() 调用次数（0.1.37）。
+  int geositeCalls = 0;
 
   @override
   Future<String> ensure() async {
@@ -120,7 +126,18 @@ class _FakeGeoipDatabase implements GeoipDatabase {
   }
 
   @override
+  Future<String> ensureGeosite() async {
+    geositeCalls++;
+    if (throwGeositeError != null) throw throwGeositeError!;
+    return '/tmp/fake/geosite-cn.srs';
+  }
+
+  @override
   Future<String?> existingPath() async => '/tmp/fake/geoip-cn.srs';
+
+  @override
+  Future<String?> existingGeositePath() async =>
+      '/tmp/fake/geosite-cn.srs';
 }
 
 /// Clash API fake：trafficSample 按开关成功或抛错，不碰真网络；
@@ -321,17 +338,24 @@ void main() {
       service.dispose();
     });
 
-    test('规则模式有节点：配置里写 route.rule_set 与 geoip-cn 规则（0.1.36）', () async {
+    test('规则模式有节点：配置里写 route.rule_set 与 geosite-cn／geoip-cn 规则（0.1.36/0.1.37）', () async {
       final service = makeService();
       await service.init();
       final result = await service.applyNodes([_node('甲-直连')]);
       expect(result.ok, isTrue);
       expect(fakeGeoip.calls, 1);
+      expect(fakeGeoip.geositeCalls, 1);
       final decoded =
           jsonDecode(await File(configPath).readAsString())
               as Map<String, dynamic>;
       final route = decoded['route'] as Map<String, dynamic>;
       expect(route['rule_set'], [
+        {
+          'tag': 'geosite-cn',
+          'type': 'local',
+          'format': 'binary',
+          'path': '/tmp/fake/geosite-cn.srs',
+        },
         {
           'tag': 'geoip-cn',
           'type': 'local',
@@ -343,6 +367,10 @@ void main() {
       final rules = (route['rules'] as List).cast<Map<String, dynamic>>();
       expect(rules.last, {
         'rule_set': 'geoip-cn',
+        'outbound': 'direct',
+      });
+      expect(rules[rules.length - 2], {
+        'rule_set': 'geosite-cn',
         'outbound': 'direct',
       });
       service.dispose();
@@ -361,7 +389,20 @@ void main() {
       service.dispose();
     });
 
-    test('无节点与全局模式不碰 geoip 库', () async {
+    test('geosite 规则集拷不出来：loud 失败、不写盘、不重载（0.1.37）', () async {
+      fakeGeoip.throwGeositeError = Exception('资产缺失');
+      final service = makeService();
+      await service.init();
+      final result = await service.applyNodes([_node('甲-直连')]);
+      expect(result.ok, isFalse);
+      expect(result.errors.first, contains('geosite-cn.srs'));
+      expect(await File(configPath).exists(), isFalse);
+      expect(plugin.reloadCalls, 0);
+      expect(service.currentConfigJson, isNull);
+      service.dispose();
+    });
+
+    test('无节点与全局模式不碰 geoip／geosite 库', () async {
       final service = makeService();
       await service.init();
       final empty = await service.applyNodes([]);
@@ -372,6 +413,7 @@ void main() {
       );
       expect(global.ok, isTrue);
       expect(fakeGeoip.calls, 0);
+      expect(fakeGeoip.geositeCalls, 0);
       service.dispose();
     });
   });

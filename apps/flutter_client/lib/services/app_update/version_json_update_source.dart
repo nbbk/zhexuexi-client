@@ -1,0 +1,168 @@
+import 'package:dio/dio.dart';
+
+import 'semver.dart';
+import 'update_http.dart';
+import 'update_source.dart';
+
+/// 版本描述 JSON 通道（0.1.37：三通道更新的阿里云 OSS 与自托管共用）。
+///
+/// 服务端只须静态托管（OSS）或简单接口（自托管服务器）回一份 JSON：
+/// ```json
+/// {
+///   "version": "0.1.37",
+///   "release_notes": "...",
+///   "download_url": "https://.../app-arm64-v8a-release.apk",
+///   "sha256": "<64 位小写 hex>",
+///   "android": {"download_url": "...", "sha256": "..."},
+///   "windows": {"download_url": "...", "sha256": "..."}
+/// }
+/// ```
+/// - 顶层 `download_url` / `sha256` 是安卓默认（自托管旧契约
+///   `{version, download_url, sha256, release_notes}` 原样可用）；
+/// - `android` / `windows` 对象按平台覆盖（Windows 优先取
+///   `windows`，没有时回落顶层；安卓同理）；
+/// - `sha256` 须是 64 位 hex 才认，不合规当作没给（下载后走
+///   “无校验值”确认，不拿脏值比对；与 GitHub 的 parseSha256Text
+///   同口径）。
+///
+/// 查版只做 GET（10 秒超时），不发任何写请求。
+class VersionJsonUpdateSource implements UpdateSource {
+  VersionJsonUpdateSource({
+    required this.sourceName,
+    required this.baseUrl,
+    required this.versionPath,
+    UpdateHttp? http,
+    Dio? dio,
+    this.windows = false,
+  }) : _http = http ?? UpdateHttp(coreRunning: () => false, directDio: dio);
+
+  /// 通道名（`阿里云 OSS` / `自托管`）。
+  final String sourceName;
+
+  /// 基地址（如 OSS 的 `https://<bucket>.oss-cn-guangzhou.aliyuncs.com`
+  /// 或自托管的 `https://update.example.com`）；为空表示未配置。
+  final String baseUrl;
+
+  /// 版本描述路径（如 `/version.json` 或 `/api/v1/client/version`）。
+  final String versionPath;
+
+  /// Windows 分支开关（provider 按 Platform.isWindows 传；测试注入）。
+  final bool windows;
+
+  final UpdateHttp _http;
+
+  static const Duration requestTimeout = Duration(seconds: 10);
+
+  /// 配了地址才算启用；没配时查版直接报“尚未启用”，不发请求。
+  bool get enabled => baseUrl.isNotEmpty && versionPath.isNotEmpty;
+
+  @override
+  String get name => sourceName;
+
+  @override
+  Future<UpdateReleaseInfo> checkLatest() async {
+    if (!enabled) {
+      throw UpdateException.notEnabled(
+        '$sourceName 更新通道尚未启用（远程配置里没填地址），不影响其他通道。',
+      );
+    }
+    final url = _join(baseUrl, versionPath);
+    final Map<String, dynamic> json;
+    try {
+      final response = await _http.get<Map<String, dynamic>>(
+        url,
+        options: Options(
+          sendTimeout: requestTimeout,
+          receiveTimeout: requestTimeout,
+        ),
+      );
+      if (response.statusCode == 404) {
+        throw UpdateException.notFound(
+          '$sourceName 上还没有版本信息（$url 回 404）。',
+        );
+      }
+      if (response.statusCode != 200 || response.data == null) {
+        throw UpdateException.network(
+          '$sourceName 返回 ${response.statusCode ?? '未知状态'}。',
+        );
+      }
+      json = response.data!;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) {
+        throw UpdateException.notFound(
+          '$sourceName 上还没有版本信息（$url 回 404）。',
+        );
+      }
+      throw UpdateException.network('连不上 $sourceName：${_dioErrorReason(e)}');
+    } on UpdateException {
+      rethrow;
+    } catch (e) {
+      throw UpdateException.network('连不上 $sourceName：$e');
+    }
+    final info = parseVersionJson(
+      json,
+      windows: windows,
+      sourceName: sourceName,
+    );
+    if (info == null) {
+      throw const UpdateException.parse(
+        '版本信息解析不了（字段缺失或格式不对）。',
+      );
+    }
+    return info;
+  }
+
+  /// 拼地址：base 末尾的 `/` 与 path 开头的 `/` 不重复。
+  static String _join(String base, String path) {
+    final b = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    final p = path.startsWith('/') ? path : '/$path';
+    return '$b$p';
+  }
+
+  /// 从版本描述 JSON 解析出版本信息（纯函数，可单测，不碰网络）。
+  /// 顶层无 `version` 或无下载地址时返回 null。
+  static UpdateReleaseInfo? parseVersionJson(
+    Map<String, dynamic> json, {
+    required bool windows,
+    required String sourceName,
+  }) {
+    final version = json['version'] as String?;
+    if (version == null || version.trim().isEmpty) return null;
+    Map<String, dynamic>? branch;
+    final rawBranch = json[windows ? 'windows' : 'android'];
+    if (rawBranch is Map<String, dynamic>) branch = rawBranch;
+    final downloadUrl = branch?['download_url'] as String? ??
+        json['download_url'] as String?;
+    if (downloadUrl == null || downloadUrl.isEmpty) return null;
+    final sha = branch?['sha256'] as String? ?? json['sha256'] as String?;
+    return UpdateReleaseInfo(
+      version: normalizeSemver(version),
+      downloadUrl: downloadUrl,
+      sha256: _validSha256(sha),
+      releaseNotes: json['release_notes'] as String? ?? '',
+      sourceName: sourceName,
+    );
+  }
+
+  /// 64 位 hex 才认，否则当作没给校验值。
+  static String? _validSha256(String? sha) {
+    if (sha == null) return null;
+    final hex = sha.trim().toLowerCase();
+    if (hex.length != 64 || !RegExp(r'^[0-9a-f]{64}$').hasMatch(hex)) {
+      return null;
+    }
+    return hex;
+  }
+
+  static String _dioErrorReason(DioException e) {
+    if (e.type == DioExceptionType.connectionTimeout ||
+        e.type == DioExceptionType.sendTimeout ||
+        e.type == DioExceptionType.receiveTimeout) {
+      return '连接超时';
+    }
+    if (e.type == DioExceptionType.connectionError) return '网络不通';
+    final code = e.response?.statusCode;
+    if (code != null) return '服务器返回 $code';
+    return e.message ?? e.toString();
+  }
+}

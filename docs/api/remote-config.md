@@ -44,7 +44,9 @@
   },
   "update": {
     "server_base_url": "https://update.example.com",
-    "version_path": "/api/v1/client/version"
+    "version_path": "/version.json",
+    "oss_base_url": "https://example-oss-bucket.oss-cn-guangzhou.aliyuncs.com",
+    "oss_version_path": "/version.json"
   },
   "signature": "BASE64_ED25519_SIGNATURE_OVER_CANONICAL_JSON"
 }
@@ -60,7 +62,8 @@
 | `panel.panel_domain` / `panel_api_base` | 面板域名与接口地址 | 面板换域名后改这里，客户端不用重装 |
 | `announcement.*` | 公告（带唯一 id，去重用） | 远程配置公告优先于面板 public-info 的公告 |
 | `features.*` | 功能开关（自动选节点、TUN 默认开、流量显示） | 可远程关掉出问题的功能，不用发版 |
-| `update.server_base_url` / `update.version_path` | 自托管更新通道的两个配置位：更新服务器基地址 / 版本描述接口路径（应用内更新，双通道设计；本轮只加字段与读法、不接线，自托管通道尚未启用，见客户端 `SelfHostedUpdateSource`） | 以后服务端就绪后填上再接线；两字段都空时自托管通道报“尚未启用”，不影响 GitHub 主通道 |
+| `update.server_base_url` / `update.version_path` | 自托管更新通道的两个配置位：更新服务器基地址 / 版本描述接口路径（应用内更新；0.1.37 已接线，走版本描述 JSON `{version, download_url, sha256, release_notes}`，见仓库 `TUTORIAL.md`） | 换自家服务器时改这里，重签发布、下次启动生效；两字段都空时自托管通道报“尚未启用”，不影响其他通道 |
+| `update.oss_base_url` / `update.oss_version_path` | 阿里云 OSS 更新通道的两个配置位：OSS 桶地址 / version.json 路径（0.1.37 新增；三通道里顺序第一） | 桶地址形如 `https://<bucket>.oss-cn-<地域>.aliyuncs.com`；不填 `oss_base_url` 时 OSS 通道跳过，不影响其他通道 |
 | `signature` | Ed25519 签名 | 验签失败的配置一律不用 |
 
 注意：

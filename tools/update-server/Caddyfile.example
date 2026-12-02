@@ -1,0 +1,22 @@
+# 自家服务器更新通道的 Caddy 配置示例（0.1.37）。
+#
+# 用法（在服务器 root 下跑）：
+#   mkdir -p /var/www/update
+#   cp Caddyfile.example /etc/caddy/Caddyfile
+#   systemctl reload caddy
+#
+# 域名换成自己的（A 记录先指到这台机器，Caddy 自动申请证书要域名
+# 先解析过来；80/443 被占时 Caddy 起不来，先确认空闲再起）。
+# 目录换了就改 root 那行；远程配置里的 update.server_base_url 要与
+# 这里的域名一致（https://<域名>）。
+
+update.jiankong.cf {
+    root * /var/www/update
+
+    # version.json 必须每次都取最新的（客户端靠它发现新版），不缓存；
+    # 安装包文件可以缓存，更新时文件名带版本号、不会撞旧缓存。
+    @versionJson path /version.json
+    header @versionJson Cache-Control "no-cache"
+
+    file_server
+}

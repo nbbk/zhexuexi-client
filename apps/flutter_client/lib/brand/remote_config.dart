@@ -12,7 +12,7 @@ import 'remote_config_keys.dart';
 /// 关于页与诊断包显示的都是 [resolveAppVersion] 读到的真实安装版本；
 /// 这个常量必须与 pubspec 一致，test/app_version_test.dart 会断言，
 /// 0.1.10–0.1.13 就是只升 pubspec 没升它，关于页才一直显示 0.1.10。
-const String appVersion = '0.1.36';
+const String appVersion = '0.1.37';
 
 /// 远程配置（切片 7：远程配置中心＋品牌远程替换）。
 ///
@@ -40,6 +40,8 @@ class RemoteConfig {
     required this.features,
     this.updateServerBaseUrl = '',
     this.updateVersionPath = '',
+    this.updateOssBaseUrl = '',
+    this.updateOssVersionPath = '',
   });
 
   /// 包内默认值（全新安装、本地无缓存、远程也拉不到时用）：
@@ -94,6 +96,8 @@ class RemoteConfig {
           : RemoteConfigFeatures.fromJson(featuresJson),
       updateServerBaseUrl: update['server_base_url'] as String? ?? '',
       updateVersionPath: update['version_path'] as String? ?? '',
+      updateOssBaseUrl: update['oss_base_url'] as String? ?? '',
+      updateOssVersionPath: update['oss_version_path'] as String? ?? '',
     );
   }
 
@@ -149,10 +153,21 @@ class RemoteConfig {
   ///   如 `https://update.example.com`；为空表示没配。
   /// - [updateVersionPath]：版本描述接口路径，
   ///   如 `/api/v1/client/version`。
-  /// 本轮只加字段与读法、不接线：自托管通道未启用（见
-  /// `SelfHostedUpdateSource`），以后服务端就绪后再接线。
+  /// 0.1.37 起自托管通道已接线（见 `SelfHostedUpdateSource`），
+  /// 服务端回版本描述 JSON（见 `VersionJsonUpdateSource`）。
   final String updateServerBaseUrl;
   final String updateVersionPath;
+
+  /// 阿里云 OSS 更新通道的两个配置位（0.1.37，三通道更新）：
+  /// - [updateOssBaseUrl]：OSS 桶基地址，
+  ///   如 `https://<bucket>.oss-cn-guangzhou.aliyuncs.com`；
+  ///   为空表示没配（通道报“尚未启用”）。
+  /// - [updateOssVersionPath]：桶里版本描述文件的路径，
+  ///   如 `/version.json`；没填时客户端默认用 `/version.json`。
+  /// OSS 通道与自托管通道共用同一份版本描述 JSON 格式
+  /// （见 `VersionJsonUpdateSource`）。
+  final String updateOssBaseUrl;
+  final String updateOssVersionPath;
 
   /// 面板接口地址：填了就用，没填由面板域名派生。
   String get panelApiBaseOrDerived =>
@@ -191,10 +206,15 @@ class RemoteConfig {
         },
         if (announcement != null) 'announcement': announcement!.toJson(),
         'features': features.toJson(),
-        if (updateServerBaseUrl.isNotEmpty || updateVersionPath.isNotEmpty)
+        if (updateServerBaseUrl.isNotEmpty ||
+            updateVersionPath.isNotEmpty ||
+            updateOssBaseUrl.isNotEmpty ||
+            updateOssVersionPath.isNotEmpty)
           'update': {
             'server_base_url': updateServerBaseUrl,
             'version_path': updateVersionPath,
+            'oss_base_url': updateOssBaseUrl,
+            'oss_version_path': updateOssVersionPath,
           },
       };
 

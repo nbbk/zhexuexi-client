@@ -353,13 +353,16 @@ class CoreService {
     String? lanProxyUsername,
     String? lanProxyPassword,
   }) async {
-    // 规则模式有节点时先确保 geoip 规则集落盘（0.1.36）：库拷不出来就
-    // loud 失败——返回 ok:false（不写文件、不重载，旧配置继续跑，
-    // 界面显示原因），绝不拿缺库的降级配置去跑（那会让中国 IP 多走
-    // 代理还不吱声，更不能静默回 direct）。没节点时不确保（用不上
-    // 库）；全局／直连模式也不确保（全局 final=Proxy 已兜底一切，
-    // 直连不分流，库坏了也能切过去）。
+    // 规则模式有节点时先确保 geoip 与 geosite 规则集落盘（0.1.36
+    // geoip、0.1.37 geosite）：任一库拷不出来就 loud 失败——返回
+    // ok:false（不写文件、不重载，旧配置继续跑，界面显示原因），绝不
+    // 拿缺库的降级配置去跑（那会让中国域名／IP 多走代理还不吱声，更
+    // 不能静默回 direct）。没节点时不确保（用不上库）；全局／直连模式
+    // 也不确保（全局 final=Proxy 已兜底一切，直连不分流，库坏了也能
+    // 切过去）。两个库各自独立确保：geoip 拷出来了、geosite 失败时
+    // 仍整体失败（不拿半套配置去跑）。
     String? geoipDbPath;
+    String? geositeDbPath;
     if (mode == RoutingMode.rule && nodes.isNotEmpty) {
       try {
         geoipDbPath = await _geoipDatabase.ensure();
@@ -369,6 +372,14 @@ class CoreService {
           errors: ['规则库 geoip-cn.srs 未就绪：$e；规则模式无法分流，已保留旧配置'],
         );
       }
+      try {
+        geositeDbPath = await _geoipDatabase.ensureGeosite();
+      } catch (e) {
+        return ConfigApplyResult(
+          ok: false,
+          errors: ['规则库 geosite-cn.srs 未就绪：$e；规则模式无法分流，已保留旧配置'],
+        );
+      }
     }
     final built = SingboxConfigBuilder.build(
       nodes,
@@ -376,6 +387,7 @@ class CoreService {
       selectedNodeName: selectedNodeName,
       customRules: customRules,
       geoipDbPath: geoipDbPath,
+      geositeDbPath: geositeDbPath,
       tunEnabled: tunEnabled,
       lanProxy: lanProxy,
       lanProxyPort: lanProxyPort,

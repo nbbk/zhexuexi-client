@@ -73,15 +73,25 @@ Secrets 页面能看到 4 个名字都在，就行。值看不到、改不了，
 2. 左边的工作流列表里点 **build**。
 3. 右边点 **Run workflow**（如果看不到这个按钮，说明你没登录或不是
    仓库成员，先登录 GitHub）。
-4. 弹出的表单里填 5 个输入：
+4. 弹出的表单里填 8 个输入：
 
-| 输入 | 填什么 | 留空会怎样 |
+| 输入 | 填什么 | 必填还是可选 |
 |---|---|---|
-| 应用名 `brand_name` | 想显示的应用名，一般就用默认的 `哲学系` | 用默认的 `哲学系` |
-| 版本号 `version` | 比如 `0.1.1` | 不填也行，产物名用分支名代替；**注意：这个版本号只用来给产物起名，不会改应用里显示的版本号** |
-| Logo 图片地址 `logo_url` | Logo 图片直链（PNG/JPG/WebP/BMP/GIF 等） | 用仓里自带的 Logo（哲人侧脸 v1） |
-| 远程配置域名 `remote_config_domain` | 比如 `update.example.com`，只填域名 | 用仓里默认值 |
-| 打包平台 `platform` | 下拉选一个：`all`（Windows＋安卓一起打）、`windows`（只打 Windows 版，zip，解压即用）、`android`（只打安卓 APK） | 默认 `all`，两个一起打 |
+| 应用名 `brand_name` | 想显示的应用名，如 `哲学系` | **必填，每次运行都要填** |
+| 版本号 `version` | 比如 `0.1.1` | 选填；不填也行，产物名用分支名代替；**注意：这个版本号只用来给产物起名，不会改应用里显示的版本号** |
+| Logo 图片地址 `logo_url` | Logo 图片直链（PNG/JPG/WebP/BMP/GIF 等） | 选填；空着用仓里自带的 Logo（哲人侧脸 v1） |
+| 远程配置域名 `remote_config_domain` | 比如 `update.example.com`，只填域名 | **必填，每次运行都要填** |
+| 面板 API 地址 `panel_api_base` | 比如 `https://ccpanel.jiankong.cf:11111`，只要 `https://host[:port]`，不要带路径 | **必填，每次运行都要填** |
+| 配置仓库 `config_repo` | `owner/repo`，比如 `nbbk/zhexuexi-client` | **必填，每次运行都要填** |
+| 验签公钥 `verify_public_key` | 远程配置 Ed25519 公钥 base64（44 字符，末尾一个 `=`） | **必填，每次运行都要填** |
+| 打包平台 `platform` | 下拉选一个：`all`（Windows＋安卓一起打）、`windows`（只打 Windows 版，zip，解压即用）、`android`（只打安卓 APK） | 选填；默认 `all`，两个一起打 |
+
+   0.1.37 起五项必填（`brand_name`、`remote_config_domain`、
+   `panel_api_base`、`config_repo`、`verify_public_key`）：不填表单
+   跑不起来，免得漏填打出别人的品牌。只填 remote_config_domain
+   不够：包内还写死三处——面板地址、GitHub Raw 地址、验签公钥
+   （另有更新通道查的仓库，与 `config_repo` 一起换），五项要么全填、
+   要么全空（push tag 发版时全空，用包内默认值）；填一半构建直接报错。
 
    只打一个平台时，另一个任务会显示“已跳过”（Skipped），这是正常的，
    不是失败：你没选它，它就不跑，Artifacts 里也只有你选的那个平台的包。
@@ -245,11 +255,87 @@ Get-FileHash .\哲学系.exe -Algorithm SHA256
 
 ---
 
+## 6. 换品牌：从零部署一套自己的（0.1.37）
+
+这套客户端是“品牌可替换”的：换个名字、Logo、面板、配置仓库与验签
+公钥，就能打出一套完全属于自己的客户端，不用改代码。步骤如下
+（每一步做完再做下一步，别跳步）：
+
+### 6.1 生成一套全新的密钥
+
+```bash
+python3 tools/brand-setup/generate-brand-keys.py --out brand-keys
+```
+
+生成五样东西（都在 `brand-keys/` 里，说明见
+`tools/brand-setup/README.md`）：
+
+- Ed25519 私钥（`remote-config-private-key.pem`，只放离线处，绝不进仓库）；
+- Ed25519 公钥 base64（`remote-config-public-key.txt`，44 字符）；
+- Android release keystore（`zhexuexi-release.keystore`，别名 `zhexuexi`）；
+- keystore 密码（`keystore-password.txt`，store 密码与 key 密码是同一个）。
+
+需要本机有 `openssl` 与 JDK 17+（`keytool` 随 JDK 来）。**已有部署不要
+跑这个工具换 keystore**：换了签名，老用户在客户端里升不了级，只能手动
+重装；这个工具只给第一次部署的新人。
+
+### 6.2 填 Secrets（只做一次）
+
+按 §1 的办法，把新 keystore 与密码填进仓库 Secrets：
+
+- `ANDROID_KEYSTORE_BASE64`：新 keystore 文件的 base64；
+- `ANDROID_KEYSTORE_PASSWORD` 与 `ANDROID_KEY_PASSWORD`：两项填同一个密码
+  （`keystore-password.txt` 里的值）；
+- `ANDROID_KEY_ALIAS`：填 `zhexuexi`。
+
+### 6.3 打包表单五项必填怎么填
+
+跑一次打包（§2），五项必填这样填：
+
+| 表单项 | 填什么 |
+| --- | --- |
+| `brand_name` | 自己的应用名，如 `哲学系` |
+| `remote_config_domain` | 自己的远程配置域名，如 `update.example.com` |
+| `panel_api_base` | 自己的面板地址，如 `https://ccpanel.jiankong.cf:11111`（只要 `https://host[:port]`，不要带路径） |
+| `config_repo` | 自己的配置仓库，`owner/repo`，如 `nbbk/zhexuexi-client`（远程配置 GitHub Raw 地址与更新通道查的仓库一起换） |
+| `verify_public_key` | `remote-config-public-key.txt` 里的公钥 base64，原样复制 |
+
+三项格式不对构建直接报错：`panel_api_base` 不是 `https://host[:port]`、
+`config_repo` 不是 `owner/repo`、公钥 base64 解出来不是 32 字节。
+替换没找到源码里的旧值时也直接报错，不静默出包。
+
+### 6.4 用新私钥签远程配置并发布
+
+1. 按 `docs/api/remote-config.md` 写自己的 `client-config.json`
+  （`brand.app_name`、`panel.panel_api_base`、`panel.panel_domain`、
+   `update` 三通道地址都要换成自己的；`panel.subscription_url` 填自己
+   面板的订阅地址）；
+2. 用新私钥签名（不要用别人的私钥签，不然客户端验签失败）：
+   ```bash
+   python3 tools/remote-config/sign.py sign \
+     --key brand-keys/remote-config-private-key.pem \
+     --config payload.json --out client-config.json
+   ```
+   签名办法见 `tools/remote-config/README.md`；改配置必升
+   `config_version`（`--bump` 沿用上一份 +1），不然客户端不认新配置；
+3. 把签好的 `client-config.json` 推到三个发布地址（面板／Worker／
+   GitHub Raw，见 `docs/api/remote-config.md` §2），客户端下次启动
+   拉到新配置就换成新品牌了。
+
+### 6.5 怎么确认换成功了
+
+- 装上新包，设置页显示的版本号是新版，顶栏应用名是新名字；
+- 设置 → 检查更新：拉一次远程配置，不报验签失败；
+- 设置 → 更新通道：GitHub 那行显示的是自己的仓库名；
+- 订阅能拉到、节点能连上（面板地址与订阅地址都换对了才行）。
+
+---
+
 ## 附：一次完整操作清单（照着打勾）
 
 - [ ] 第 1.1 步：keystore 转 base64，复制到剪贴板
 - [ ] 第 1.2 步：4 个 Android Secrets 建好
-- [ ] 第 2 步：Actions → build → Run workflow，填好 5 个输入，点运行
+- [ ] 第 2 步：Actions → build → Run workflow，填好 8 个输入，点运行
 - [ ] 等你选的方块变绿勾（只打一个平台时另一个是“已跳过”，不用等它）
 - [ ] 第 3 步：Artifacts 下载 `android-*`（和/或 `windows-*`），解压，校验 SHA-256
 - [ ] 第 5 步：传到小米手机上安装，确认是新版

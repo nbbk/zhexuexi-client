@@ -6,26 +6,32 @@ import '../../core/core_provider.dart';
 import '../../core/singbox_core.dart';
 import '../lan_proxy_notifier.dart';
 import '../remote_config_notifier.dart';
+import '../settings_notifier.dart';
 import 'app_updater.dart';
 import 'github_update_source.dart';
+import 'oss_update_source.dart';
 import 'self_hosted_update_source.dart';
 import 'update_http.dart';
 import 'update_source.dart';
 import 'windows_self_update.dart';
 
-/// 更新器（可注入 fake 做测试）：主通道 GitHub，备通道自托管。
-/// 自托管的两个配置位读远程配置（见 `RemoteConfig` 的
+/// 更新器（可注入 fake 做测试）：三通道按顺序兜底——阿里云 OSS →
+/// GitHub → 自家服务器；设置里可固定选一个（默认自动）。
+/// 通道地址都走远程配置（见 `RemoteConfig` 的
+/// `updateOssBaseUrl` / `updateOssVersionPath` /
 /// `updateServerBaseUrl` / `updateVersionPath`）；远程配置更新后
-/// 更新器跟着重建，不用重启客户端。
+/// 更新器跟着重建，不用重启客户端；改地址不用发版。
 ///
 /// 更新下载走代理（0.1.16）：GitHub 查版与 APK 下载共用一个
 /// [UpdateHttp]——核心开着先走本机 127.0.0.1:2080 代理，代理不通
 /// 回落直连，核心没开直接直连。端口与鉴权从局域网代理设置取
 /// （端口可改；鉴权开着时 mixed 入站要账号密码），设置变了更新
-/// 器跟着重建。备通道自托管不走这个（它的服务器地址是运营方配
-/// 的，不一定在公网），仍直连。
+/// 器跟着重建。OSS 通道同款（公网地址，走代理与直连都通）；
+/// 自托管通道不走这个（它的服务器地址是运营方配的，不一定在公网），
+/// 仍直连。
 final appUpdaterProvider = Provider<AppUpdater>((ref) {
   final config = ref.watch(remoteConfigProvider).config;
+  final channel = ref.watch(settingsProvider).updateChannel;
   final lan = ref.watch(lanProxyProvider);
   final http = UpdateHttp(
     coreRunning: () =>
@@ -33,17 +39,31 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
     proxyPort: lan.port,
     proxyCredentials: lan.authCredentials,
   );
+  final oss = OssUpdateSource(
+    http: http,
+    baseUrl: config.updateOssBaseUrl,
+    versionPath: config.updateOssVersionPath,
+    windows: Platform.isWindows,
+  );
+  // Windows 上 GitHub 通道走 Windows 分支：0.1.26 起取 Windows zip
+  // 应用内下载（下载 → 解压 → 脚本替换重启），不再只给下载链接；
+  // 安卓流程不动。
+  final github = GitHubUpdateSource(http: http, windows: Platform.isWindows);
+  final selfHosted = SelfHostedUpdateSource(
+    baseUrl: config.updateServerBaseUrl,
+    versionPath: config.updateVersionPath,
+    windows: Platform.isWindows,
+  );
+  // 固定到某一通道后只走它（失败不换通道、如实报错，方便定位问题）；
+  // 自动时按 OSS → GitHub → 自托管顺序兜底。
+  final sources = switch (channel) {
+    UpdateChannel.oss => <UpdateSource>[oss],
+    UpdateChannel.github => <UpdateSource>[github],
+    UpdateChannel.selfHosted => <UpdateSource>[selfHosted],
+    UpdateChannel.auto => <UpdateSource>[oss, github, selfHosted],
+  };
   return AppUpdater(
-    sources: [
-      // Windows 上 GitHub 通道走 Windows 分支：0.1.26 起取 Windows zip
-      // 应用内下载（下载 → 解压 → 脚本替换重启），不再只给下载链接；
-      // 安卓流程不动。
-      GitHubUpdateSource(http: http, windows: Platform.isWindows),
-      SelfHostedUpdateSource(
-        baseUrl: config.updateServerBaseUrl,
-        versionPath: config.updateVersionPath,
-      ),
-    ],
+    sources: sources,
     http: http,
     // Windows 自更新（0.1.26）：只在 Windows 上接；其余平台传 null，
     // zip 安装直接报不支持。

@@ -58,6 +58,36 @@ void main() {
       supportDir: () async => tmp,
     );
     await expectLater(db.ensure(), throwsException);
+    await expectLater(db.ensureGeosite(), throwsException);
     expect(await File('${tmp.path}/geoip-cn.srs').exists(), isFalse);
+  });
+
+  test('geosite：首次 ensureGeosite 写盘并返回路径，内容与资产一致', () async {
+    final db = dbWith([5, 6, 7, 8]);
+    final path = await db.ensureGeosite();
+    expect(path, '${tmp.path}/geosite-cn.srs');
+    expect(await File(path).readAsBytes(), [5, 6, 7, 8]);
+    // geoip 与 geosite 各管各的文件，不互相覆盖。
+    expect(await File('${tmp.path}/geoip-cn.srs').exists(), isFalse);
+  });
+
+  test('geosite：内容一致时不重写；被改坏后 ensureGeosite 重写回资产内容', () async {
+    final db = dbWith([5, 6, 7, 8]);
+    final path = await db.ensureGeosite();
+    final firstStat = await File(path).stat();
+    final again = await db.ensureGeosite();
+    expect(again, path);
+    expect((await File(path).stat()).modified, firstStat.modified);
+    await File(path).writeAsBytes([9, 9, 9]);
+    expect(await db.ensureGeosite(), path);
+    expect(await File(path).readAsBytes(), [5, 6, 7, 8]);
+  });
+
+  test('existingGeositePath：有文件给路径，没文件给 null（只读，不写盘）', () async {
+    final db = dbWith([5, 6, 7, 8]);
+    expect(await db.existingGeositePath(), isNull);
+    expect(await File('${tmp.path}/geosite-cn.srs').exists(), isFalse);
+    await db.ensureGeosite();
+    expect(await db.existingGeositePath(), '${tmp.path}/geosite-cn.srs');
   });
 }

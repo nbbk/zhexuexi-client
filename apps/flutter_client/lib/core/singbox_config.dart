@@ -193,12 +193,14 @@ class SingboxConfigBuilder {
 ///
 /// [mode] 只改 route 段与 DNS 规则的解析路径，不改节点出站：
 /// - 规则模式：TikTok / 社交 / 流媒体 / 测 IP / Google 基础域 / GitHub 基础域 → Proxy，
-///   `.cn` → direct，中国 IP（geoip-cn 规则集）→ direct，其余境外落
+///   `.cn` → direct，中国域名（geosite-cn 规则集，0.1.37）→ direct，中国 IP
+///   （geoip-cn 规则集）→ direct，其余境外落
 ///   final=Proxy（0.1.35：境外默认走代理，nodeseek.com 这类没进白名单
 ///   的境外站不再直连撞墙；以前是 final=direct，漏一个域名坏一个，
 ///   Google 0.1.2、GitHub 0.1.33 都是这么补的）；DNS 规则：
 ///   `.cn` 直连解析，TikTok 与测 IP / 社交 / 流媒体 / Google 基础域
-///   走代理 DNS（GitHub 不单列：未列入规则的域名走 DNS final，有节点时本来就是 dns-proxy）；
+///   走代理 DNS（GitHub 不单列：未列入规则的域名走 DNS final，有节点时本来就是 dns-proxy），
+///   中国域名（geosite-cn 规则集，0.1.37）走直连解析；
 /// - 全局模式：route 无规则，final = 有节点时 `Proxy`、无节点时 `direct`
 ///   （无节点时没有 Proxy 组，final 不能指不存在的出站）；DNS 规则
 ///   全部走代理 DNS（有节点时经 detour Proxy，无节点时 dns-proxy 无
@@ -249,7 +251,29 @@ class SingboxConfigBuilder {
 /// 跟 `route.geoip.path` 配没配、库文件对不对都无关；1.12+ 的正途
 /// 是 rule_set。
 ///
-/// [tunEnabled]（切片 6）：为 true 时加一条 `tun` 入站（系统级
+/// [geositeDbPath]（0.1.37）：规则模式 geosite 规则集的磁盘绝对路径（见
+/// [GeoipDatabase.ensureGeosite] 拷出来的 `geosite-cn.srs`，二进制规则集），
+/// 写进配置的 `route.rule_set`（geosite-cn 一项，`type: local` +
+/// `format: binary` + `path`）。规则模式有节点时必须给：给了才写
+/// rule_set 段与 geosite-cn 规则（中国域名 → direct）与 DNS 的
+/// geosite-cn 解析规则；没给时不写这两条，但 final 仍是 Proxy——
+/// 中国域名会多走代理，不会静默回 direct（fail-closed，与 geoip
+/// 同口径；真正缺库时 CoreService.applyNodes 那层会 loud 失败）。
+/// 没节点时不用给；全局／直连模式不用给（理由同 geoip）。
+///
+/// geosite-cn 的位置（0.1.37）：route 规则里放在 `.cn` 规则之后、
+/// geoip-cn 规则之前——六组白名单域名先按域名走 Proxy（代理优先；
+/// geosite-cn 表里有 11 处与六组重叠，都是 geosite 条目落在代理组
+/// 后缀之下的情形，如 `dl.google.com`、`google-analytics.com`，
+/// 顺序保证它们仍走代理），`.cn` 域名先按域名直连，剩下的中国域名
+/// 再按 geosite-cn 直连，最后剩下的才按 IP（geoip-cn）分。DNS 规则
+/// 同样放在六组之后：中国域名走 dns-direct 解析，不再经代理 DNS
+/// 拿境外 CDN IP（这正是淘宝／京东慢的根因：之前 DNS 走代理拿到
+/// 境外 IP，geoip-cn 按 IP 认不出，整站绕美国一圈）。
+///
+/// 注意（0.1.37）：不要写内联 `geosite` 规则——与内联 `geoip` 一样，
+/// sing-box 1.12 起已作废，改走本地二进制 rule_set。
+///
 /// TUN 接管流量，gvisor 栈 + 自动路由，0.1.10 起写 `stack: gvisor`）；
 /// 为 false 时不写 tun 入站。TUN 只改入站，不改出站与规则。
 ///
@@ -271,6 +295,7 @@ static SingboxConfigResult build(
   String? selectedNodeName,
   List<CustomRule> customRules = const [],
   String? geoipDbPath,
+  String? geositeDbPath,
   bool tunEnabled = false,
   bool lanProxy = false,
   int lanProxyPort = mixedPort,
@@ -455,10 +480,11 @@ static SingboxConfigResult build(
       });
     }
     final String routeFinal;
-    // 规则模式的 geoip rule_set 段（0.1.36）：有节点且给了库路径时
-    // 才写；没给路径时不写（builder 是纯函数，不读盘），final 仍按
-    // fail-closed 走 Proxy（见规则模式分支），绝不静默回 direct。
-    List<Map<String, dynamic>>? geoipRuleSet;
+    // 规则模式的 rule_set 段（0.1.36 geoip-cn、0.1.37 geosite-cn）：
+    // 有节点且给了库路径时才写；没给路径时不写（builder 是纯函数，
+    // 不读盘），final 仍按 fail-closed 走 Proxy（见规则模式分支），
+    // 绝不静默回 direct。两项各自独立：只给其中一个路径时只写那一项。
+    List<Map<String, dynamic>>? ruleSets;
     switch (mode) {
       case RoutingMode.rule:
         if (nodeTags.isNotEmpty) {
@@ -491,7 +517,27 @@ static SingboxConfigResult build(
           'domain_suffix': ['.cn'],
           'outbound': 'direct',
         });
-        // geoip-cn 规则集（0.1.36）：放在 .cn 域名规则之后——.cn 域名
+        // geosite-cn 规则集（0.1.37）：放在 .cn 域名规则之后、
+        // geoip-cn 规则之前（见 [geositeDbPath] 的注释）——.cn 域名
+        // 先按域名直连，六组白名单域名也先按域名走 Proxy（代理优先，
+        // 与 geosite-cn 重叠的 11 处都落在这里），剩下的中国域名再
+        // 按 geosite-cn 直连。只在有节点且给了库路径时写，与 geoip
+        // 各自独立。
+        if (nodeTags.isNotEmpty &&
+            geositeDbPath != null &&
+            geositeDbPath.isNotEmpty) {
+          (ruleSets ??= []).add({
+            'tag': 'geosite-cn',
+            'type': 'local',
+            'format': 'binary',
+            'path': geositeDbPath,
+          });
+          routeRules.add({
+            'rule_set': 'geosite-cn',
+            'outbound': 'direct',
+          });
+        }
+        // geoip-cn 规则集（0.1.36）：放在 geosite-cn 之后——中国域名
         // 先按域名直连（哪怕解析到境外 IP），六组白名单域名也先按域名
         // 走 Proxy（哪怕解析到国内 IP）；剩下的才按 IP 归属分：中国
         // IP → direct，其余落 final=Proxy（境外默认走代理，
@@ -506,14 +552,12 @@ static SingboxConfigResult build(
         if (nodeTags.isNotEmpty &&
             geoipDbPath != null &&
             geoipDbPath.isNotEmpty) {
-          geoipRuleSet = [
-            {
-              'tag': 'geoip-cn',
-              'type': 'local',
-              'format': 'binary',
-              'path': geoipDbPath,
-            },
-          ];
+          (ruleSets ??= []).add({
+            'tag': 'geoip-cn',
+            'type': 'local',
+            'format': 'binary',
+            'path': geoipDbPath,
+          });
           routeRules.add({
             'rule_set': 'geoip-cn',
             'outbound': 'direct',
@@ -592,6 +636,22 @@ static SingboxConfigResult build(
         'server': proxyDnsServer,
       },
     ]);
+
+    // geosite-cn 的 DNS 规则（0.1.37）：放在六组之后（代理组优先，
+    // 与 route 同序），中国域名走 dns-direct 解析，不再经代理 DNS
+    // 拿境外 CDN IP（见 [geositeDbPath] 的注释——淘宝／京东慢的根因）。
+    // 只在规则模式有节点且给了库路径时写（与 route 的 geosite-cn
+    // 规则同条件：rule_set 没声明时 DNS 里也不能引用它）；全局／直连
+    // 模式不写（全局的 DNS final 已是 dns-proxy，直连全部 dns-direct）。
+    if (mode == RoutingMode.rule &&
+        nodeTags.isNotEmpty &&
+        geositeDbPath != null &&
+        geositeDbPath.isNotEmpty) {
+      dnsRules.add({
+        'rule_set': 'geosite-cn',
+        'server': 'dns-direct',
+      });
+    }
 
     return SingboxConfigResult(
       skipped: skipped,
@@ -762,11 +822,11 @@ static SingboxConfigResult build(
         //   netlink 被禁会直接报 `ErrNetlinkBanned`；libbox 路径下
         //   走不到它，记在这里防以后有人换路径时踩坑。
         'route': {
-          // geoip rule_set 段（0.1.36）：只在规则模式有节点且给了库
-          // 路径时写（见上文 geoipRuleSet）；本地二进制规则集，不写
-          // download_url / download_detour——库由应用自己打包与更新，
-          // 核心不下载。
-          'rule_set': ?geoipRuleSet,
+          // geoip 与 geosite 的 rule_set 段（0.1.36/0.1.37）：只在规则
+          // 模式有节点且给了库路径时写（见上文 ruleSets）；本地二进制
+          // 规则集，不写 download_url / download_detour——库由应用自己
+          // 打包与更新，核心不下载。
+          'rule_set': ?ruleSets,
           'auto_detect_interface': true,
           'rules': routeRules,
           'final': routeFinal,

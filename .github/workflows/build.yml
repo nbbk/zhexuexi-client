@@ -1,11 +1,11 @@
 # 哲学系客户端 — GitHub 免费 CI
 #
 # 手动打包入口（不用等 tag，不用本地编）：
-#   仓库 → Actions → build → Run workflow，填下面五个输入，点运行。
+#   仓库 → Actions → build → Run workflow，填下面八个输入，点运行。
 #   产物在那次运行页面的底部 Artifacts 里下载，保留 90 天。
 #
-# 五个输入（workflow_dispatch）：
-#   brand_name：应用名（默认“哲学系”），改包内 brand.json 的 app_name，
+# 八个输入（workflow_dispatch）：
+#   brand_name：应用名（必填，每次运行都要填，如：哲学系），改包内 brand.json 的 app_name，
 #     并同步 Windows 原生窗口标题（main.cpp）与版本信息串
 #     （Runner.rc 的 FileDescription/ProductName）；exe 文件名
 #     （哲学系.exe）不随品牌改——CMake 的 target 名只能是 ASCII，
@@ -22,10 +22,28 @@
 #     图标就是什么底色，不再贴到墨蓝底上。最好传方形图（含底色），
 #     如 1024×1024；非方形按 cover 居中裁切填满，不拉伸
 #     （见 apps/flutter_client/tool/regen_launcher_icons.py）。
-#   remote_config_domain：远程配置域名（选填，如 update.example.com）。
-#     空着用仓里默认值；填了只换远程配置默认地址
+#   remote_config_domain：远程配置域名（必填，每次运行都要填，如 update.example.com）。
+#     填了只换远程配置默认地址
 #     （lib/services/remote_config_service.dart 的 workerConfigUrl）
 #     里的域名，其他代码不动。填完整 URL 也行，只取 host。
+#   panel_api_base：面板 API 地址（必填，每次运行都要填，如 https://ccpanel.jiankong.cf:11111）。
+#     换包内默认面板地址（remote_config_service.dart 的 bundledPanelApiBase），
+#     只填 https://host[:port]，不要带路径；登录页与订阅都走这个地址。
+#   config_repo：配置仓库（必填，每次运行都要填，owner/repo，如 nbbk/zhexuexi-client）。
+#     换远程配置 GitHub Raw 地址（remote_config_service.dart 的 rawConfigUrl）
+#     与更新通道查的仓库（github_update_source.dart 的 repoOwner/repoName），
+#     两个地方一起换，缺一个换品牌后还指着旧仓。
+#   verify_public_key：远程配置验签公钥 base64（必填，每次运行都要填）。
+#     Ed25519 公钥 32 字节的 base64（44 字符，末尾一个 =），换
+#     lib/brand/remote_config_keys.dart 的 remoteConfigPublicKeyBase64；
+#     用 tools/brand-setup/generate-brand-keys.py 生成的新密钥对里的公钥，
+#     不要填别人的。公钥不保密，但填错了客户端验签全失败、远程配置拉不到。
+#
+#   注意（0.1.37）：五项必填（brand_name、remote_config_domain、
+#   panel_api_base、config_repo、verify_public_key）只约束手动表单——
+#   push tag 发版时 inputs 为空，步骤里空值跳过分支保留，用包内默认值
+#   构建。五项里只要填了一个、其余没填，构建直接报错（不出一半换了
+#   品牌、一半还指着旧仓的包）。
 #
 # 自动触发：push tag v* 时也跑（version 取 tag 名；platform 为空时两个任务都跑）。
 #
@@ -69,9 +87,8 @@ on:
   workflow_dispatch:
     inputs:
       brand_name:
-        description: "应用名（默认：哲学系）"
-        required: false
-        default: "哲学系"
+        description: "应用名（必填；每次运行都要填，如：哲学系）"
+        required: true
         type: string
       version:
         description: "版本号 x.y.z（留空自动用最新 tag +1，见 §11.5）"
@@ -84,9 +101,20 @@ on:
         default: ""
         type: string
       remote_config_domain:
-        description: "远程配置域名（选填，如 update.example.com；空着用仓里默认值）"
-        required: false
-        default: ""
+        description: "远程配置域名（必填；每次运行都要填，如 update.example.com）"
+        required: true
+        type: string
+      panel_api_base:
+        description: "面板 API 地址（必填；每次运行都要填，如 https://ccpanel.jiankong.cf:11111）"
+        required: true
+        type: string
+      config_repo:
+        description: "配置仓库（必填；每次运行都要填，owner/repo，如 nbbk/zhexuexi-client）"
+        required: true
+        type: string
+      verify_public_key:
+        description: "远程配置验签公钥 base64（必填；每次运行都要填，Ed25519 公钥 32 字节的 base64）"
+        required: true
         type: string
       platform:
         description: "打包平台（all：Windows＋安卓一起打；windows：只打 Windows 版（zip 便携版＋安装包）；android：只打安卓 APK）。打 tag 发版时此项为空，按全部处理，两个任务都跑。"
@@ -212,6 +240,60 @@ jobs:
             Write-Host "远程配置默认地址已换成：https://$domain/client-config.json"
           } else {
             Write-Host "远程配置域名跳过：用仓里默认值"
+          }
+
+      - name: 换品牌：面板地址／配置仓库／验签公钥注入（0.1.37）
+        # 只填 remote_config_domain 不够：包内还写死三处——面板地址
+        # bundledPanelApiBase、GitHub Raw 地址 rawConfigUrl、验签公钥
+        # remoteConfigPublicKeyBase64（另有更新通道的 repoOwner/repoName，
+        # 与 config_repo 一起换）。五项必填只约束手动表单；push tag 时
+        # inputs 全空，整步跳过、用包内默认值构建。五项里只要填了一个、
+        # 其余没填，直接报错（不出一半换了品牌、一半还指着旧仓的包）。
+        # 三项格式校验：panel_api_base 须是 https://host[:port]（不要带
+        # 路径）；config_repo 须是 owner/repo；verify_public_key 须是
+        # base64 解出 32 字节。替换没找到就 throw，不静默跳过。
+        run: |
+          $panelApiBase = "${{ inputs.panel_api_base }}".Trim().TrimEnd('/')
+          $configRepo = "${{ inputs.config_repo }}".Trim()
+          $verifyKey = "${{ inputs.verify_public_key }}".Trim()
+          $filled = @("${{ inputs.brand_name }}", "${{ inputs.remote_config_domain }}", $panelApiBase, $configRepo, $verifyKey) | Where-Object { $_ -ne '' }
+          if ($filled.Count -eq 0) {
+            Write-Host "换品牌跳过：五项全空（push tag 发版），用包内默认值"
+          } else {
+            if ($filled.Count -ne 5) { throw "换品牌五项（brand_name、remote_config_domain、panel_api_base、config_repo、verify_public_key）要么全填、要么全空，只填了 $($filled.Count) 项" }
+            if ($panelApiBase -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?$') { throw "panel_api_base 不合法（只要 https://host[:port]，不要带路径，如 https://ccpanel.jiankong.cf:11111）" }
+            if ($configRepo -match '^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$') {
+              $repoOwner = $Matches[1]; $repoName = $Matches[2]
+            } else { throw "config_repo 不合法（只要 owner/repo，如 nbbk/zhexuexi-client）" }
+            try { $keyBytes = [Convert]::FromBase64String($verifyKey) } catch { throw "verify_public_key 不是合法 base64" }
+            if ($keyBytes.Length -ne 32) { throw "verify_public_key 解出来不是 32 字节（Ed25519 公钥应为 32 字节），现在是 $($keyBytes.Length) 字节" }
+            $utf8NoBom = [Text.UTF8Encoding]::new($false)
+            # ① 面板地址
+            $configFile = "lib/services/remote_config_service.dart"
+            $content = Get-Content $configFile -Raw
+            $new = $content -replace "(bundledPanelApiBase =\s*')https://ccpanel\.jiankong\.cf:11111(')", "`$1$panelApiBase`$2"
+            if ($new -eq $content) { throw "面板地址替换失败（没找到 bundledPanelApiBase）" }
+            # ② GitHub Raw 地址（与 config_repo 一起换）
+            $new2 = $new -replace "(rawConfigUrl =\s*')https://raw\.githubusercontent\.com/nbbk/zhexuexi-client(/main/client-config\.json')", "`$1https://raw.githubusercontent.com/$repoOwner/$repoName`$2"
+            if ($new2 -eq $new) { throw "GitHub Raw 地址替换失败（没找到 rawConfigUrl）" }
+            [IO.File]::WriteAllText((Resolve-Path $configFile).Path, $new2, $utf8NoBom)
+            Write-Host "面板地址已换成：$panelApiBase"
+            Write-Host "GitHub Raw 地址已换成：https://raw.githubusercontent.com/$repoOwner/$repoName/main/client-config.json"
+            # ③ 更新通道查的仓库（与 config_repo 一起换）
+            $ghFile = "lib/services/app_update/github_update_source.dart"
+            $gh = Get-Content $ghFile -Raw
+            $ghNew = $gh -replace "(repoOwner =\s*')nbbk(')", "`$1$repoOwner`$2"
+            $ghNew = $ghNew -replace "(repoName =\s*')zhexuexi-client(')", "`$1$repoName`$2"
+            if ($ghNew -eq $gh) { throw "更新通道仓库替换失败（没找到 repoOwner/repoName）" }
+            [IO.File]::WriteAllText((Resolve-Path $ghFile).Path, $ghNew, $utf8NoBom)
+            Write-Host "更新通道仓库已换成：$repoOwner/$repoName"
+            # ④ 验签公钥
+            $keyFile = "lib/brand/remote_config_keys.dart"
+            $keyContent = Get-Content $keyFile -Raw
+            $keyNew = $keyContent -replace "(remoteConfigPublicKeyBase64 =\s*')[A-Za-z0-9+/=]{44}(')", "`$1$verifyKey`$2"
+            if ($keyNew -eq $keyContent) { throw "验签公钥替换失败（没找到 remoteConfigPublicKeyBase64）" }
+            [IO.File]::WriteAllText((Resolve-Path $keyFile).Path, $keyNew, $utf8NoBom)
+            Write-Host "验签公钥已换（新公钥前 8 位：$($verifyKey.Substring(0, 8))…）"
           }
 
       - name: 装 Go 1.26.10（编打补丁的 sing-box 内核）
@@ -477,6 +559,54 @@ jobs:
             Write-Host "远程配置默认地址已换成：https://$domain/client-config.json"
           } else {
             Write-Host "远程配置域名跳过：用仓里默认值"
+          }
+
+      - name: 换品牌：面板地址／配置仓库／验签公钥注入（0.1.37，与 Windows job 相同）
+        # 见 Windows job 里同名步骤的注释：三处写死项＋更新通道仓库，
+        # 五项全空跳过（push tag）、填一半报错、三项格式校验、替换
+        # 没找到就 throw。
+        run: |
+          $panelApiBase = "${{ inputs.panel_api_base }}".Trim().TrimEnd('/')
+          $configRepo = "${{ inputs.config_repo }}".Trim()
+          $verifyKey = "${{ inputs.verify_public_key }}".Trim()
+          $filled = @("${{ inputs.brand_name }}", "${{ inputs.remote_config_domain }}", $panelApiBase, $configRepo, $verifyKey) | Where-Object { $_ -ne '' }
+          if ($filled.Count -eq 0) {
+            Write-Host "换品牌跳过：五项全空（push tag 发版），用包内默认值"
+          } else {
+            if ($filled.Count -ne 5) { throw "换品牌五项（brand_name、remote_config_domain、panel_api_base、config_repo、verify_public_key）要么全填、要么全空，只填了 $($filled.Count) 项" }
+            if ($panelApiBase -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?$') { throw "panel_api_base 不合法（只要 https://host[:port]，不要带路径，如 https://ccpanel.jiankong.cf:11111）" }
+            if ($configRepo -match '^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$') {
+              $repoOwner = $Matches[1]; $repoName = $Matches[2]
+            } else { throw "config_repo 不合法（只要 owner/repo，如 nbbk/zhexuexi-client）" }
+            try { $keyBytes = [Convert]::FromBase64String($verifyKey) } catch { throw "verify_public_key 不是合法 base64" }
+            if ($keyBytes.Length -ne 32) { throw "verify_public_key 解出来不是 32 字节（Ed25519 公钥应为 32 字节），现在是 $($keyBytes.Length) 字节" }
+            $utf8NoBom = [Text.UTF8Encoding]::new($false)
+            # ① 面板地址
+            $configFile = "lib/services/remote_config_service.dart"
+            $content = Get-Content $configFile -Raw
+            $new = $content -replace "(bundledPanelApiBase =\s*')https://ccpanel\.jiankong\.cf:11111(')", "`$1$panelApiBase`$2"
+            if ($new -eq $content) { throw "面板地址替换失败（没找到 bundledPanelApiBase）" }
+            # ② GitHub Raw 地址（与 config_repo 一起换）
+            $new2 = $new -replace "(rawConfigUrl =\s*')https://raw\.githubusercontent\.com/nbbk/zhexuexi-client(/main/client-config\.json')", "`$1https://raw.githubusercontent.com/$repoOwner/$repoName`$2"
+            if ($new2 -eq $new) { throw "GitHub Raw 地址替换失败（没找到 rawConfigUrl）" }
+            [IO.File]::WriteAllText((Resolve-Path $configFile).Path, $new2, $utf8NoBom)
+            Write-Host "面板地址已换成：$panelApiBase"
+            Write-Host "GitHub Raw 地址已换成：https://raw.githubusercontent.com/$repoOwner/$repoName/main/client-config.json"
+            # ③ 更新通道查的仓库（与 config_repo 一起换）
+            $ghFile = "lib/services/app_update/github_update_source.dart"
+            $gh = Get-Content $ghFile -Raw
+            $ghNew = $gh -replace "(repoOwner =\s*')nbbk(')", "`$1$repoOwner`$2"
+            $ghNew = $ghNew -replace "(repoName =\s*')zhexuexi-client(')", "`$1$repoName`$2"
+            if ($ghNew -eq $gh) { throw "更新通道仓库替换失败（没找到 repoOwner/repoName）" }
+            [IO.File]::WriteAllText((Resolve-Path $ghFile).Path, $ghNew, $utf8NoBom)
+            Write-Host "更新通道仓库已换成：$repoOwner/$repoName"
+            # ④ 验签公钥
+            $keyFile = "lib/brand/remote_config_keys.dart"
+            $keyContent = Get-Content $keyFile -Raw
+            $keyNew = $keyContent -replace "(remoteConfigPublicKeyBase64 =\s*')[A-Za-z0-9+/=]{44}(')", "`$1$verifyKey`$2"
+            if ($keyNew -eq $keyContent) { throw "验签公钥替换失败（没找到 remoteConfigPublicKeyBase64）" }
+            [IO.File]::WriteAllText((Resolve-Path $keyFile).Path, $keyNew, $utf8NoBom)
+            Write-Host "验签公钥已换（新公钥前 8 位：$($verifyKey.Substring(0, 8))…）"
           }
 
       - name: 编 Android APK

@@ -136,6 +136,12 @@ class _FakeGeoipDatabase implements GeoipDatabase {
 
   @override
   Future<String?> existingPath() async => '/tmp/fake/geoip-cn.srs';
+
+  @override
+  Future<String> ensureGeosite() async => '/tmp/fake/geosite-cn.srs';
+
+  @override
+  Future<String?> existingGeositePath() async => '/tmp/fake/geosite-cn.srs';
 }
 
 class _FakeCorePlugin extends FlutterSingBox {
