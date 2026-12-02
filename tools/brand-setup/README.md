@@ -42,3 +42,11 @@ python3 tools/brand-setup/generate-brand-keys.py --out brand-keys
 1. 按 `brand-keys/README.txt` 把五项填进 Secrets 与打包表单；
 2. 用这把私钥签远程配置：`tools/remote-config/sign.py sign --key brand-keys/remote-config-private-key.pem --config payload.json --out client-config.json`（用法见 `tools/remote-config/README.md`）；
 3. 换品牌完整流程见 `docs/github-manual-build.md` 的换品牌一节。
+
+## 网页版：打包信息一键生成＋复制
+
+不喜欢命令行的，用 `packaging-values-web/` 里的本地网页版工具：双击 `run.bat` 就在本机打开浏览器页面，填 4 个自己的值，程序现场生成同一套全新密钥（Ed25519 密钥对＋keystore＋随机密码），再在页面上一键复制 12 个要填的值、下载生成的文件。工具本身不含任何密钥。
+
+- 工具文件：`packaging-values-web/`（`get-fresh-packaging-values.ps1`、`run.bat`、`README.md`）。
+- 专门教程：[`PACKAGING-VALUES-WEB.md`](PACKAGING-VALUES-WEB.md)（给谁用、前置要求、每项填什么、12 个值填到哪里、常见问题）。
+- 同样只给第一次部署的新人；已有部署绝不能用它换 keystore。
