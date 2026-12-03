@@ -23,6 +23,7 @@ import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
 import 'package:zhexuexi_client/services/direct_latency_probe.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
+import 'package:zhexuexi_client/services/selected_node_store.dart';
 import 'package:zhexuexi_client/services/speed_result_store.dart';
 import 'package:zhexuexi_client/services/speed_test_core.dart';
 import 'package:zhexuexi_client/services/subscription_parser.dart';
@@ -430,6 +431,10 @@ void main() {
     // 0.1.25：测速结果落盘走同一个 mock 偏好，各用例开始前清掉，
     // 不然上一个用例存的值会被下一个用例的 refresh() 恢复回来。
     await SpeedResultStore(prefs: testPrefs).clear();
+    // 0.1.38：上次选中落盘走同一个 mock 偏好，同理清掉，不然上一个
+    // 用例选的节点会被下一个用例的 refresh() 恢复回来（默认选中就
+    // 不再是第一个直连节点）。
+    await SelectedNodeStore(prefs: testPrefs).clear();
     core = _StubCoreService()
       ..currentConfigJsonValue = _measurementSourceConfig;
     measurementOps = _FakeMeasurementOps()..apiBaseUrl = baseUrl;

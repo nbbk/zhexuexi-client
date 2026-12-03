@@ -12,6 +12,7 @@ import '../core/userinfo.dart';
 import 'direct_latency_probe.dart';
 import 'remote_config_notifier.dart';
 import 'node_override_store.dart';
+import 'selected_node_store.dart';
 import 'single_node_store.dart';
 import 'speed_result_store.dart';
 import 'speed_test_core.dart';
@@ -644,12 +645,17 @@ class NodesNotifier extends Notifier<NodesState> {
     // 上次测速结果恢复回来（见 [_restoreSpeedResults]）。
     await _restoreSpeedResults(nodes);
     // 刷新后选中名字还在就保留，不在了回落默认规则；自动选择开关保持。
+    // 0.1.38：内存里没有选中（重启后第一轮刷新）时读落盘的上次选中
+    // 恢复——以前这里直接回落默认规则，重启永远回到第一个节点
+    // （用户 2026-12-03 报）。自动选择开着时内存里已有选中的节点，
+    // 优先认它，不拿落盘的手动选择去盖自动选择的结果。
     final prevSelected = state.selectedNodeName;
     final stillThere =
         prevSelected != null && nodes.any((n) => n.name == prevSelected);
     final selected = stillThere
         ? prevSelected
-        : SingboxConfigBuilder.defaultNodeName(nodes);
+        : await _restoreSelectedNodeName(nodes) ??
+            SingboxConfigBuilder.defaultNodeName(nodes);
     if (anySuccess || singles.isNotEmpty) {
       state = NodesState(
         nodes: nodes,
@@ -713,6 +719,58 @@ class NodesNotifier extends Notifier<NodesState> {
       if (result == null) continue;
       node.latencyMs = result.latencyMs;
       node.latencyAt = result.measuredAt;
+    }
+  }
+
+  /// 把落盘的上次选中恢复到刚重建的节点上（0.1.38）。
+  ///
+  /// 匹配顺序（从严到宽）：同一去重键（内容键，与订阅无关——多订阅
+  /// 合并去重后同一内容只留第一条，选中的那条被去重掉时凭内容还能
+  /// 找回同一台；本地改动过的节点凭 [Node.originDedupKey] 也认）
+  /// → 同一订阅＋同名（改地址/端口后去重键变了，名字多半还在）
+  /// → 任意订阅＋同名（订阅删了重加后 id 变了，如手动加的订阅
+  /// id 是时间戳）。都对不上返回 null，调用方回落默认规则。
+  /// 读盘失败按没有记录算，不拖垮刷新。
+  Future<String?> _restoreSelectedNodeName(List<Node> nodes) async {
+    SelectedNode? saved;
+    try {
+      saved = await ref.read(selectedNodeStoreProvider).load();
+    } catch (_) {
+      return null;
+    }
+    if (saved == null) return null;
+    for (final node in nodes) {
+      if (node.dedupKey == saved.dedupKey ||
+          node.originDedupKey == saved.dedupKey) {
+        return node.name;
+      }
+    }
+    for (final node in nodes) {
+      if (node.subscriptionId == saved.subscriptionId &&
+          node.name == saved.name) {
+        return node.name;
+      }
+    }
+    for (final node in nodes) {
+      if (node.name == saved.name) return node.name;
+    }
+    return null;
+  }
+
+  /// 把一次选中落盘（选节点成功时调；失败不调，上次的好记录留着）。
+  ///
+  /// 落盘失败不影响选中本身（内存里的选中照常显示，下次选节点再写）。
+  Future<void> _persistSelection(Node node) async {
+    try {
+      await ref.read(selectedNodeStoreProvider).save(
+        SelectedNode(
+          subscriptionId: node.subscriptionId,
+          dedupKey: node.dedupKey,
+          name: node.name,
+        ),
+      );
+    } catch (_) {
+      // 落盘失败不影响选中本身（见上）。
     }
   }
 
@@ -896,6 +954,11 @@ class NodesNotifier extends Notifier<NodesState> {
     // （核心配置里的默认选择仍是旧名对应的 tag，见回报里的边界。）
     if (wasSelected && newName != node.name) {
       state = state.copyWith(selectedNodeName: newName);
+      // 0.1.38：落盘的选中也跟着新名字走，不然下次启动恢复时按旧名
+      // 字对不上、回落默认节点。去重键没变（名字不进键）时恢复本来
+      // 就能按去重键找回，这里补的是名字字段与改了地址/端口的情形。
+      final renamed = state.selectedNode;
+      if (renamed != null) await _persistSelection(renamed);
     }
     return null;
   }
@@ -986,10 +1049,16 @@ class NodesNotifier extends Notifier<NodesState> {
 
   /// 退出登录 / 换绑时清除绑定与列表（只清主订阅绑定，
   /// 手动加的订阅不动；缓存一起清掉）。
+  /// 0.1.38：落盘的选中一起清掉，别让新账号继承旧账号的选中。
   Future<void> clear() async {
     final service = ref.read(subscriptionServiceProvider);
     await service.clearBinding();
     _cachedResults.clear();
+    try {
+      await ref.read(selectedNodeStoreProvider).clear();
+    } catch (_) {
+      // 清不掉也不影响退出登录本身。
+    }
     state = const NodesState();
   }
 
@@ -1494,14 +1563,22 @@ class NodesNotifier extends Notifier<NodesState> {
         return false;
       }
     }
-    final persisted = await core.updateSelectorDefault(tag);
-    var finalReason = reason ?? '已选择 ${node.name}';
-    if (!persisted) finalReason += '（下次启动的默认选择未保存）';
+    // 磁盘配置里的 selector `default` 也跟着改（只改这一字段、不重载）：
+    // 核心若从已写盘的配置直接拉起，用的是这份默认。重启后界面选中
+    // 的恢复不靠它，靠下面落盘的选中记录（见 _persistSelection）——
+    // 重启时配置是重新生成的，生成器拿内存里的 selectedNodeName，
+    // 光改磁盘配置重启后还是会被盖回第一个节点。
+    await core.updateSelectorDefault(tag);
     state = state.copyWith(
       selectedNodeName: node.name,
       autoSelectEnabled: auto,
-      selectionReason: finalReason,
+      selectionReason: reason ?? '已选择 ${node.name}',
     );
+    // 0.1.38：这次选中落盘，下次启动/刷新时恢复——只写磁盘配置的
+    // selector `default` 不够，重启后配置重生成时会把它盖回第一个
+    // 节点（见 SelectedNodeStore）。自动选择选中的也存，不然重启后
+    // 恢复的会是更早的手动选择，等于在自动模式下硬塞回手动节点。
+    await _persistSelection(node);
     return true;
   }
 }
