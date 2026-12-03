@@ -6,7 +6,7 @@
     "primary_color": "#082E63",
     "support_url": ""
   },
-  "config_version": 2,
+  "config_version": 3,
   "features": {
     "auto_select": true,
     "show_traffic": true,
@@ -22,9 +22,10 @@
     "subscription_format": "singbox",
     "subscription_url": "https://cc.jiankong.cf/x9f2/sub_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   },
-  "updated_at": "2026-12-03T17:30:00+08:00",
+  "updated_at": "2026-12-03T17:55:00+08:00",
   "update": {
-    "server_base_url": "https://update.jiankong.cf"
+    "server_base_url": "https://update.jiankong.cf",
+    "oss_base_url": "https://zhexuexi-update.oss-cn-guangzhou.aliyuncs.com"
   },
-  "signature": "hCIffIM8AUpIwkXVj0y7zOCszlxUbCjxRP3fyN6gIiaeFh3MdEl9LS7Bv+IpwhktN0Bm5AHZnICGdKrxscBXAw=="
+  "signature": "AlYO1LizCCmZo708db1fM8G/nZxxAsRRuTr4NPykI87AVZFGxCzuzOVy1nF+GNPW1CKgIvBGIVwzuDomMbYOBA=="
 }
