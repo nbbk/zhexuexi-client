@@ -39,6 +39,8 @@ B 线：哲学系客户端（apps/flutter_client，Flutter + sing-box）
 
 - [DEV-PLAN.md](DEV-PLAN.md) —— 完整开发流程与方案（先读这份）
 - [docs/zhexuexi-client-plan.md](docs/zhexuexi-client-plan.md) —— 客户端落地方案（产品定义、技术选型、界面、远程配置）
+- [TUTORIAL.md](TUTORIAL.md) —— 应用内更新三通道教程（OSS／GitHub／自家服务器）
+- 第一次部署生成打包信息：网页版工具在 [tools/brand-setup/packaging-values-web/](tools/brand-setup/packaging-values-web/)（双击 `run.bat`），使用教程见 [tools/brand-setup/PACKAGING-VALUES-WEB.md](tools/brand-setup/PACKAGING-VALUES-WEB.md)
 - 更新日志：[CHANGELOG.md](CHANGELOG.md)
 
 ## 状态
