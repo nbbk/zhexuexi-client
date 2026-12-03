@@ -134,3 +134,17 @@ curl -fsSL https://update.jiankong.cf/version.json
    - GitHub：Release 建好没有、仓库名是不是打包时的 `config_repo`；
    - 自家服务器：`curl https://update.jiankong.cf/version.json`
      能不能拿到、版本号是不是新的、Caddy 在不在跑。
+
+## 8. 第一次部署：生成打包信息
+
+第一次部署（全新品牌）要先拿到打包表单要填的值：应用名、远程配置域名
+（订阅链接里的域名，不是更新通道域名）、面板 API 地址、配置仓库、
+Ed25519 密钥对（远程配置验签用）、Android keystore。不要手工编这些值，
+用本仓的网页版工具现场生成：`tools/brand-setup/packaging-values-web/`，
+双击 `run.bat` 起本机网页，按表填 4 项自己的值，点生成就现场生成全新
+Ed25519 密钥对＋keystore＋随机密码，页面上一键复制 12 个值（打包表单
+8 项＋签名 Secrets 4 项），可下载生成的文件。工具本身不含任何密钥；
+缺 openssl 或 JDK 17 时先跑同目录下的 `install-tools.bat` 一键装齐。
+完整步骤见 `tools/brand-setup/PACKAGING-VALUES-WEB.md`。已有部署
+（已有 keystore 和签名）不要用这个工具换 keystore（换了签名，老用户
+升不了级），用个人版打包信息输出程序（见 `tools/brand-setup/README.md`）。
