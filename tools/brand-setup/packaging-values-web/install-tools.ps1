@@ -116,14 +116,30 @@ function Install-Chocolatey {
 }
 
 # ---------- Chocolatey 装一个（退出码不全信，装完靠复查说话） ----------
+# 中途关过窗口可能留下一个“Chocolatey 说装好了、实际不能用”的半截安装：
+# choco 认这个包已装、再跑 choco install 只会回“already installed”不重装，
+# 须 --force 才肯重装。所以装完复查不到就强制重装一次。
 function Install-WithChoco {
-    param([string]$Package, [string]$What)
+    param([string]$Package, [string]$What, [string]$Tool)
     Write-Host "正在用 Chocolatey 安装 $What（包：$Package），要下载一阵子，别关窗口…"
     choco install $Package -y
     if ($LASTEXITCODE -eq 0) {
         Write-Host "$What：Chocolatey 说装好了。"
     } else {
         Write-Host "$What：Chocolatey 返回了 exit $LASTEXITCODE，稍后复查是不是真的装上了。"
+    }
+    Update-SessionPath
+    Add-KnownToolDirToPath
+    if (($Tool) -and (-not (Test-ToolPresent $Tool))) {
+        Write-Host "$What：Chocolatey 说装好了，但复查没找到（可能是上次中途关窗口留下的半截安装），强制重装一次…"
+        choco install $Package --force -y
+        Update-SessionPath
+        Add-KnownToolDirToPath
+        if (Test-ToolPresent $Tool) {
+            Write-Host "$What：强制重装后复查到了。"
+        } else {
+            Write-Host "$What：强制重装后还是找不到，见最后的手动装法（先 choco uninstall $Package 再重装）。"
+        }
     }
 }
 
@@ -173,8 +189,8 @@ if (-not $hasOpenSSL -or -not $hasKeytool) {
         $chocoOk = Install-Chocolatey
     }
     if ($chocoOk) {
-        if (-not $hasOpenSSL) { Install-WithChoco -Package 'openssl' -What 'openssl' }
-        if (-not $hasKeytool) { Install-WithChoco -Package 'temurin17' -What 'JDK 17' }
+        if (-not $hasOpenSSL) { Install-WithChoco -Package 'openssl' -What 'openssl' -Tool 'openssl' }
+        if (-not $hasKeytool) { Install-WithChoco -Package 'temurin17' -What 'JDK 17' -Tool 'keytool' }
         Update-SessionPath
         Add-KnownToolDirToPath
         $hasOpenSSL = Test-ToolPresent 'openssl'
@@ -202,7 +218,7 @@ if (-not $hasOpenSSL) { Write-Host '  - openssl：没装上' }
 if (-not $hasKeytool) { Write-Host '  - keytool（JDK 17）：没装上' }
 Write-Host ''
 Write-Host '手动装法（两路自动安装都失败了才需要）：'
-Write-Host '  openssl：去官网 https://www.openssl.org/ 找 Windows 二进制下载安装；或装好 Chocolatey 后跑 choco install openssl；装完把 openssl 所在目录加进 PATH。'
+Write-Host '  openssl：去官网 https://www.openssl.org/ 找 Windows 二进制下载安装；或装好 Chocolatey 后跑 choco install openssl；如果 Chocolatey 说已装好但复查找不到（中途关窗口留下的半截安装），先跑 choco uninstall openssl 再重装；装完把 openssl 所在目录加进 PATH。'
 Write-Host '  JDK 17：去 Microsoft 官网下载 Microsoft Build of OpenJDK 17（或 Adoptium Temurin 17），装 JDK，不要只装 JRE（JRE 里没有 keytool）。'
 Write-Host '装完关掉重开窗口，再双击 run.bat 跑打包工具。'
 Stop-Script -Code 1
