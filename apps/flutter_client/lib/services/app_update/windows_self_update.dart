@@ -18,6 +18,28 @@ import 'update_source.dart';
 /// 两例真机实证：detached 的 PowerShell 子进程根本没执行脚本）；
 /// 脚本等主进程退出后再动手复制覆盖、最后把新版拉起来。
 ///
+/// 0.1.39（0.1.37→0.1.38 真机：更新本身全程成功，但更新后留下一个
+/// 黑窗口、关掉它客户端也跟着关；Documents\updates 里 updater-0.1.36/
+/// 0.1.37/0.1.38.ps1 三个脚本全在，一个都没自删）：
+/// - 成因是客户端 main.cpp 的 AttachConsole(ATTACH_PARENT_PROCESS)：
+///   脚本经 Start-Process 拉起的新版是更新脚本 PowerShell 的子进程，
+///   启动时挂到了父控制台上；PowerShell 退出后控制台本该关掉，但客
+///   户端还挂在上面、控制台就一直留着，用户一关窗口，CTRL_CLOSE_EVENT
+///   把客户端一起杀掉。修法两层：脚本经 `cmd /c start` 脱离控制台拉
+///   起新版（父进程 cmd.exe 退出得比客户端初始化快），且拉起时带
+///   `--no-console`、新版 main.cpp 见到标记跳过 AttachConsole（确定
+///   性保险，Dart 层看不到这个标记）；回滚拉起旧版同款走 cmd /c
+///   start（不带标记——旧版不认它）。
+/// - 更新脚本的 PowerShell 窗口彻底隐藏：`cmd /c start /min` 只最小
+///   化、任务栏里还看得见，powershell 再加 `-WindowStyle Hidden`；
+///   cmd /c start 这条路本身不动（0.1.32/0.1.33 的教训），拉起后等
+///   日志出现才退出的逻辑也不动。
+/// - 脚本自删本来就靠不住：执行中的脚本文件被锁着，finally 里
+///   SilentlyContinue 白跑了；且 _cleanStale 在下次更新准备时删旧
+///   脚本也会撞上同一把锁（旧更新脚本的 PowerShell 进程还活着）。
+///   改成应用侧兜底：每次启动时清掉 Documents\updates 里残留的
+///   updater-*.ps1 与 staging-*（见 cleanStaleUpdateFiles）。
+///
 /// 不碰的东西：
 /// - 核心与 helper 服务不动：sing-box.exe / clash_sing_helper.exe 跑
 ///   在应用缓存目录（`ProfileStorage.getStorageDirectory()`），不在安
@@ -227,6 +249,42 @@ class WindowsSelfUpdater {
     } catch (_) {}
   }
 
+  /// 启动时清掉上次 Windows 自更新残留的 updater 脚本与 staging
+  /// 目录（0.1.39；main.dart 启动时调一次，best-effort、不阻断启动）。
+  ///
+  /// 为什么要启动时清：脚本自己删自己靠不住——执行中的脚本文件被
+  /// 锁着，finally 里 SilentlyContinue 白跑了（0.1.38 真机：
+  /// updater-0.1.36/0.1.37/0.1.38.ps1 全堆在 Documents\updates
+  /// 里）；下次更新准备时的 _cleanStale 也会撞上同一把锁（旧更新
+  /// 脚本的 PowerShell 进程还活着）。启动时更新脚本早已跑完、锁已
+  /// 经放掉，这里删得掉。只清 updater-*.ps1 与 staging-*：失败标
+  /// 记 update-*.failed 与日志 update-*.log 留着（启动时还要读标
+  /// 记弹原因），backup-* 留给下次更新准备时的 _cleanStale（它要
+  /// 留最新一份，本次更新的备份目标目录不动）。
+  static Future<void> cleanStaleUpdateFiles({
+    Directory? updatesDir,
+  }) async {
+    try {
+      final dir = updatesDir ?? await _defaultDownloadDir();
+      // 非 Windows 且没传目录时不碰磁盘（测试传显式目录时放行）。
+      if (updatesDir == null && !Platform.isWindows) return;
+      if (!await dir.exists()) return;
+      await for (final entity in dir.list()) {
+        final name = entity.path.split(RegExp(r'[\\/]')).last;
+        final isStaleScript = entity is File &&
+            name.startsWith('updater-') &&
+            name.endsWith('.ps1');
+        final isStaleStaging =
+            entity is Directory && name.startsWith('staging-');
+        if (isStaleScript || isStaleStaging) {
+          try {
+            await entity.delete(recursive: true);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
   /// 清掉上次更新残留的 staging 与 updater 脚本，以及比本次旧的
   /// backup（各步 best-effort，一步失败不拦另一步、不阻断更新）。
   /// 本次的 backup 目标目录不动（脚本里要写它）。
@@ -234,18 +292,14 @@ class WindowsSelfUpdater {
     Directory updatesDir, {
     required String keepBackupDirName,
   }) async {
+    await cleanStaleUpdateFiles(updatesDir: updatesDir);
     try {
       await for (final entity in updatesDir.list()) {
         final name = entity.path.split(RegExp(r'[\\/]')).last;
-        final isStaleStaging = entity is Directory &&
-            name.startsWith('staging-');
-        final isStaleScript =
-            entity is File && name.startsWith('updater-') &&
-                name.endsWith('.ps1');
         final isOldBackup = entity is Directory &&
             name.startsWith('backup-') &&
             name != keepBackupDirName;
-        if (isStaleStaging || isStaleScript || isOldBackup) {
+        if (isOldBackup) {
           try {
             await entity.delete(recursive: true);
           } catch (_) {}
@@ -322,10 +376,26 @@ class WindowsSelfUpdater {
   /// 发、不是稳定复现；工作目录已排除——启动那几步都不依赖工作目录，
   /// 原因仍未定。这里的验进程只是诊断手段，不是主修）：
   /// - “拉起新版”那步 Start-Process 加 `-WorkingDirectory $installDir`
-  ///  （脚本从 updates 目录起，子进程默认继承它的工作目录）；
+  /// （脚本从 updates 目录起，子进程默认继承它的工作目录）；
   /// - 拉起后等 2 秒、验一下新进程在不在（Get-Process），结果写进
-  ///   日志——拉起失败在日志里可见，不再静默；回滚拉起旧版那两处也
-  ///   同款加 -WorkingDirectory。
+  /// 日志——拉起失败在日志里可见，不再静默；回滚拉起旧版那两处也
+  /// 同款加 -WorkingDirectory。
+  ///
+  /// 0.1.39（0.1.37→0.1.38 真机：更新成功后留下一个黑窗口，关掉它
+  /// 客户端也跟着关）：
+  /// - “拉起新版”与两处回滚改走 `cmd /c start`：Start-Process 拉起
+  /// 的新进程是脚本 PowerShell 的子进程，客户端 main.cpp 的
+  /// AttachConsole(ATTACH_PARENT_PROCESS) 会挂到父控制台上，控制台
+  /// 一关客户端跟着死；`cmd /c start` 起的新进程父进程是随即退出
+  /// 的 cmd.exe，跟更新脚本的控制台、进程树彻底没关系。start 的标
+  /// 题不能留空：PowerShell 5.1 调原生命令时会丢掉空字符串参数，
+  /// 空标题会被当成程序名、exe 路径被误读成标题，所以标题写死
+  /// `zhexuexi-update`。
+  /// - 新版拉起时带 `--no-console`：新版 main.cpp 见到标记跳过
+  /// AttachConsole（确定性保险，Dart 层看不到这个标记）；回滚拉起
+  /// 的是旧版、不认这个标记，所以回滚那两处不带它。
+  /// - `cmd /c start` 不回进程对象，拉起后等 2 秒、按 exe 路径查
+  /// Get-Process 验进程在不在（不只认 PID），结果写进日志。
   /// 注意：脚本是运行中的版本生成的，0.1.34 里的脚本改动只在从
   /// 0.1.34 往后更新时才生效；0.1.33→0.1.34 这一跳用的是新启动方式
   ///（cmd /c start＋拉起后验日志），不在脚本里。
@@ -447,17 +517,24 @@ try {
     throw "复制新版失败，已恢复旧版：\$_"
   }
   Write-UpdateLog '拉起新版'
-  # 0.1.34：-WorkingDirectory 指到安装目录（脚本从 updates 目录起，
-  # 子进程默认继承它的工作目录）；-PassThru 拿进程对象，2 秒后验一
-  # 下在不在——0.1.32 手动跑时文件换了、日志写成功，但窗口没拉起来
-  # （只出现过一次，0.1.33 手动跑正常拉起）；拉起失败要写进日志、
-  # 不再静默（这里是诊断手段，不是主修）。
-  \$newProc = Start-Process -FilePath (Join-Path \$installDir \$exeName) -WorkingDirectory \$installDir -PassThru
+  # 0.1.39：经 cmd /c start 脱离控制台拉起（0.1.34 的 Start-Process
+  # 拉起的新进程是脚本 PowerShell 的子进程，客户端 main.cpp 的
+  # AttachConsole(ATTACH_PARENT_PROCESS) 会挂到父控制台上——控制台
+  # 一关客户端跟着死；0.1.38 真机实证）。start 的父进程 cmd.exe
+  # 退出得比客户端初始化快，且新版 main.cpp 见到 --no-console 会
+  # 跳过 AttachConsole，两层保险。/d 指到安装目录（0.1.34 的
+  # -WorkingDirectory 同款作用）；标题不能留空（PowerShell 5.1
+  # 调原生命令时会丢掉空字符串参数，空标题会被当成程序名）。
+  # start 不回进程对象，拉起后按 exe 路径验进程在不在——拉起失败
+  # 要写进日志、不再静默（这里是诊断手段，不是主修）。
+  cmd /c start "zhexuexi-update" /d "\$installDir" "\$exePath" --no-console
   Start-Sleep -Seconds 2
-  if (\$newProc -and (Get-Process -Id \$newProc.Id -ErrorAction SilentlyContinue)) {
+  \$procName = [System.IO.Path]::GetFileNameWithoutExtension(\$exeName)
+  \$newProc = Get-Process -Name \$procName -ErrorAction SilentlyContinue | Where-Object { \$_.Path -eq \$exePath } | Select-Object -First 1
+  if (\$newProc) {
     Write-UpdateLog "新版已拉起（PID \$(\$newProc.Id)）"
   } else {
-    Write-UpdateLog "新版拉起后进程不在（PID \$(\$newProc.Id)），请手动双击 \$exePath 启动"
+    Write-UpdateLog "新版拉起后进程不在，请手动双击 \$exePath 启动"
   }
   Write-UpdateLog "更新成功：已替换为 v\$version"
 } catch {
@@ -465,15 +542,16 @@ try {
   Write-FailedMarker "\$_"
   # 失败也要把旧版拉起来（0.1.31：以前失败就静默收场，用户只看到
   # 应用没了、重开还是旧版，不知道失败了；现在旧版拉起来后应用
-  # 读到失败标记、把原因弹给用户）。
+  # 读到失败标记、把原因弹给用户）。回滚也走 cmd /c start（0.1.39：
+  # 同款脱离控制台；不带 --no-console——旧版不认这个标记）。
   \$oldExe = Join-Path \$installDir \$exeName
   if (Test-Path -LiteralPath \$oldExe) {
-    Start-Process -FilePath \$oldExe -WorkingDirectory \$installDir
+    cmd /c start "zhexuexi-update" /d "\$installDir" "\$oldExe"
   } elseif (Test-Path -LiteralPath (Join-Path \$backupDir \$exeName)) {
     # 安装目录已空（备份搬走了、复制没成）：先把备份搬回来再拉起。
     Get-ChildItem -LiteralPath \$backupDir -Force |
       Move-Item -Destination \$installDir -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath \$oldExe) { Start-Process -FilePath \$oldExe -WorkingDirectory \$installDir }
+    if (Test-Path -LiteralPath \$oldExe) { cmd /c start "zhexuexi-update" /d "\$installDir" "\$oldExe" }
   }
 } finally {
   Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue
@@ -571,7 +649,11 @@ class PowerShellWindowsUpdateRunner implements WindowsUpdateRunner {
   /// cmd /c start 的完整 argv（纯函数，可单测）：空字符串是 start
   /// 的窗口标题占位——start 会把第一个带引号的参数当成标题，不占
   /// 位的话带空格的脚本路径可能被误读；powershell 本身不带引号、
-  /// 从 PATH 解析。/min 让 PowerShell 窗口最小化起，不闪黑框。
+  /// 从 PATH 解析。/min 让 PowerShell 窗口最小化起，不闪黑框；
+  /// 0.1.39 再加 `-WindowStyle Hidden`——/min 只最小化、任务栏里
+  /// 还看得见，Hidden 才让更新全程一个窗口都不出现。cmd /c start
+  /// 这条路本身不动（0.1.32/0.1.33 的教训：detached 起 PowerShell
+  /// 曾静默失败），拉起后等日志出现才退出的逻辑也不动。
   static List<String> buildLaunchCommand(String scriptPath) => [
         'cmd.exe',
         '/c',
@@ -579,6 +661,8 @@ class PowerShellWindowsUpdateRunner implements WindowsUpdateRunner {
         '/min',
         '',
         'powershell',
+        '-WindowStyle',
+        'Hidden',
         '-NoProfile',
         '-ExecutionPolicy',
         'Bypass',

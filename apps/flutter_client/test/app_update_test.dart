@@ -1816,7 +1816,13 @@ void main() {
       expect(script, contains(r'Copy-Item -LiteralPath $item.FullName'));
       expect(script, contains(r'-Destination $installDir'));
       expect(script, contains('已恢复旧版'));
-      expect(script, contains('Start-Process'));
+      // 0.1.39：拉起改走 cmd /c start（Start-Process 的新进程是脚本
+      // PowerShell 的子进程，客户端会 AttachConsole 挂到父控制台上，
+      // 控制台一关客户端跟着死；0.1.38 真机实证）。注释里还会提到
+      // Start-Process，所以按可执行行的完整形态断言。
+      expect(script, contains('cmd /c start'));
+      expect(script, contains('--no-console'));
+      expect(script, isNot(contains('Start-Process -FilePath')));
       expect(
         script,
         contains(r'Remove-Item -LiteralPath $PSCommandPath'),
@@ -2080,8 +2086,8 @@ void main() {
       if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
     });
 
-    test('buildLaunchCommand：cmd /c start /min＋空标题＋powershell', () {
-      const script = r'D:\Users\Documents\updates\updater-0.1.38.ps1';
+    test('buildLaunchCommand：cmd /c start /min＋空标题＋powershell（0.1.39 加 -WindowStyle Hidden）', () {
+      const script = r'D:\Users\Documents\updates\updater-0.1.39.ps1';
       expect(
         PowerShellWindowsUpdateRunner.buildLaunchCommand(script),
         [
@@ -2091,6 +2097,8 @@ void main() {
           '/min',
           '',
           'powershell',
+          '-WindowStyle',
+          'Hidden',
           '-NoProfile',
           '-ExecutionPolicy',
           'Bypass',
@@ -2101,7 +2109,7 @@ void main() {
     });
 
     test('buildLaunchCommand：带空格的脚本路径原样透传', () {
-      const script = r'C:\Users\John Doe\updates\updater-0.1.38.ps1';
+      const script = r'C:\Users\John Doe\updates\updater-0.1.39.ps1';
       final command =
           PowerShellWindowsUpdateRunner.buildLaunchCommand(script);
       expect(command.last, script);
@@ -2110,7 +2118,7 @@ void main() {
     });
 
     test('waitForLogFile：日志已在 → 立刻返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.38.log');
+      final log = File('${tmpDir.path}/update-0.1.39.log');
       await log.writeAsString('line1');
       final stopwatch = Stopwatch()..start();
       expect(
@@ -2122,7 +2130,7 @@ void main() {
     });
 
     test('waitForLogFile：日志中途出现 → 返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.38.log');
+      final log = File('${tmpDir.path}/update-0.1.39.log');
       final waiting = PowerShellWindowsUpdateRunner.waitForLogFile(
         log,
         timeout: const Duration(seconds: 2),
@@ -2133,7 +2141,7 @@ void main() {
     });
 
     test('waitForLogFile：日志一直不出现 → 超时返回 false', () async {
-      final log = File('${tmpDir.path}/update-0.1.38.log');
+      final log = File('${tmpDir.path}/update-0.1.39.log');
       final stopwatch = Stopwatch()..start();
       expect(
         await PowerShellWindowsUpdateRunner.waitForLogFile(
@@ -2148,8 +2156,8 @@ void main() {
 
     test('启动器：脚本跑起来（日志出现）→ 调起命令是 cmd/start、exit(0)',
         () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.38.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.38.log');
+      final scriptPath = '${tmpDir.path}/updater-0.1.39.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.39.log');
       List<String>? launched;
       int? exitCode;
       final runner = PowerShellWindowsUpdateRunner(
@@ -2170,8 +2178,8 @@ void main() {
     });
 
     test('启动器：脚本没跑起来（日志一直不出现）→ 抛错、不退出', () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.38.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.38.log');
+      final scriptPath = '${tmpDir.path}/updater-0.1.39.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.39.log');
       var exitCalled = false;
       final runner = PowerShellWindowsUpdateRunner(
         isWindows: true,
@@ -2206,8 +2214,8 @@ void main() {
       final runner = PowerShellWindowsUpdateRunner(isWindows: false);
       await expectLater(
         runner.launchUpdaterAndExit(
-          'updater-0.1.38.ps1',
-          logFile: File('${tmpDir.path}/update-0.1.38.log'),
+          'updater-0.1.39.ps1',
+          logFile: File('${tmpDir.path}/update-0.1.39.log'),
         ),
         throwsA(
           isA<UpdateException>().having(
@@ -2219,23 +2227,37 @@ void main() {
       );
     });
 
-    test('脚本生成：拉起新版加 WorkingDirectory＋拉起后验进程', () {
+    test('脚本生成：拉起新版走 cmd /c start＋--no-console＋按路径验进程（0.1.39）', () {
       final script = WindowsSelfUpdater.buildUpdaterScript(
         pid: 12345,
-        stagingDir: '${tmpDir.path}/staging-0.1.38',
+        stagingDir: '${tmpDir.path}/staging-0.1.39',
         installDir: '${tmpDir.path}/install',
         exeName: '哲学系.exe',
-        backupDir: '${tmpDir.path}/backup-0.1.38',
-        logFile: '${tmpDir.path}/update-0.1.38.log',
-        failedFile: '${tmpDir.path}/update-0.1.38.failed',
-        version: '0.1.38',
+        backupDir: '${tmpDir.path}/backup-0.1.39',
+        logFile: '${tmpDir.path}/update-0.1.39.log',
+        failedFile: '${tmpDir.path}/update-0.1.39.failed',
+        version: '0.1.39',
       );
-      // 三处 Start-Process 都带 -WorkingDirectory（拉起新版＋回滚两处）。
-      expect('-WorkingDirectory \$installDir'.allMatches(script).length, 3);
-      expect(script, contains('-PassThru'));
-      expect(script, contains('Get-Process -Id \$newProc.Id'));
+      // 三处拉起都走 cmd /c start（拉起新版＋回滚两处），都不再用
+      // Start-Process；标题写死 zhexuexi-update（不能留空：PowerShell
+      // 5.1 调原生命令时会丢掉空字符串参数）。注释里也会提到这些词，
+      // 所以按可执行行的完整形态断言。
+      expect(
+        'cmd /c start "zhexuexi-update"'.allMatches(script).length,
+        3,
+      );
+      expect(script, isNot(contains('Start-Process -FilePath')));
+      expect(script, isNot(contains('-WorkingDirectory \$installDir')));
+      // 新版拉起带 --no-console（main.cpp 见到跳过 AttachConsole），
+      // 回滚拉起旧版不带（旧版不认这个标记）。
+      expect(r'"$exePath" --no-console'.allMatches(script).length, 1);
+      // 拉起后按 exe 路径验进程在不在（start 不回进程对象）。
+      expect(script, contains(r'Get-Process -Name $procName'));
+      expect(script, contains(r'$_.Path -eq $exePath'));
       expect(script, contains('新版已拉起'));
       expect(script, contains('新版拉起后进程不在'));
+      // 工作目录仍指到安装目录（0.1.34 的 -WorkingDirectory 同款作用）。
+      expect(script, contains(r'/d "$installDir"'));
     });
 
     test('applyUpdate：旧日志先清掉、调起器拿到日志路径', () async {
@@ -2256,6 +2278,55 @@ void main() {
       expect(await staleLog.exists(), isFalse);
       expect(runner.calls, 1);
       expect(runner.lastLogFile?.path, '${tmpDir.path}/update-1.2.3.log');
+    });
+
+    test('启动清理（0.1.39）：只清旧 updater 脚本与 staging，标记/日志/备份不动', () async {
+      // 0.1.38 真机：updater-0.1.36/0.1.37/0.1.38.ps1 全堆在
+      // Documents\updates 里——脚本自己删自己靠不住（执行中的脚本
+      // 文件被锁着），下次更新准备时的 _cleanStale 也撞同一把锁。
+      await File('${tmpDir.path}/updater-0.1.36.ps1')
+          .writeAsString('old script');
+      await File('${tmpDir.path}/updater-0.1.37.ps1')
+          .writeAsString('old script');
+      await File('${tmpDir.path}/updater-0.1.38.ps1')
+          .writeAsString('old script');
+      await Directory('${tmpDir.path}/staging-0.1.37').create();
+      // 这些不动：失败标记与日志（启动时还要读标记弹原因）、backup
+      // （留给下次更新准备时的 _cleanStale，它要留最新一份）。
+      await File('${tmpDir.path}/update-0.1.37.failed')
+          .writeAsString('failed');
+      await File('${tmpDir.path}/update-0.1.37.log')
+          .writeAsString('log');
+      await Directory('${tmpDir.path}/backup-0.1.37').create();
+      await WindowsSelfUpdater.cleanStaleUpdateFiles(updatesDir: tmpDir);
+      expect(
+        await File('${tmpDir.path}/updater-0.1.36.ps1').exists(),
+        isFalse,
+      );
+      expect(
+        await File('${tmpDir.path}/updater-0.1.37.ps1').exists(),
+        isFalse,
+      );
+      expect(
+        await File('${tmpDir.path}/updater-0.1.38.ps1').exists(),
+        isFalse,
+      );
+      expect(
+        await Directory('${tmpDir.path}/staging-0.1.37').exists(),
+        isFalse,
+      );
+      expect(
+        await File('${tmpDir.path}/update-0.1.37.failed').exists(),
+        isTrue,
+      );
+      expect(
+        await File('${tmpDir.path}/update-0.1.37.log').exists(),
+        isTrue,
+      );
+      expect(
+        await Directory('${tmpDir.path}/backup-0.1.37').exists(),
+        isTrue,
+      );
     });
   });
 

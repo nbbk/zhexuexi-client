@@ -2,14 +2,38 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <string>
+
 #include "flutter_window.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // 0.1.39：更新脚本拉起新版时带 --no-console（见
+  // windows_self_update.dart）：别挂到更新脚本的控制台上——挂上去
+  // 之后控制台一关，CTRL_CLOSE_EVENT 会把客户端一起杀掉（0.1.38
+  // 真机实证：更新后留下一个黑窗口，关掉它客户端也跟着关）。
+  // 标记从传给 Dart 的参数里去掉，Dart 层看不到它；正常启动
+  // （双击、flutter run、从终端跑）不带标记，行为不变。
+  std::vector<std::string> command_line_arguments =
+      GetCommandLineArguments();
+  bool no_console = false;
+  command_line_arguments.erase(
+      std::remove_if(
+          command_line_arguments.begin(), command_line_arguments.end(),
+          [&no_console](const std::string& arg) {
+            if (arg == "--no-console") {
+              no_console = true;
+              return true;
+            }
+            return false;
+          }),
+      command_line_arguments.end());
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
-  if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
+  if (!no_console && !::AttachConsole(ATTACH_PARENT_PROCESS) &&
+      ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
 
@@ -18,9 +42,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
-
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

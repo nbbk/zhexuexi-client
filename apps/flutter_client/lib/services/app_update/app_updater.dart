@@ -337,6 +337,14 @@ class AppUpdater {
   Future<void> clearUpdateFailure(UpdateFailure failure) =>
       WindowsSelfUpdater.clearUpdateFailure(failure);
 
+  /// 启动时清掉上次 Windows 自更新残留的 updater 脚本与 staging
+  /// 目录（0.1.39；main.dart 启动时调一次；非 Windows 时什么都不做）。
+  Future<void> cleanStaleUpdateFiles() async {
+    final windowsSelfUpdater = _windowsSelfUpdater;
+    if (windowsSelfUpdater == null) return;
+    await WindowsSelfUpdater.cleanStaleUpdateFiles();
+  }
+
   /// 校验通过的待安装包（可直接调安装，不用重下）：
   /// - 没有记录 → null；
   /// - 版本已追上（已装上，或装了更新的版）→ 删包清记录，返回 null；

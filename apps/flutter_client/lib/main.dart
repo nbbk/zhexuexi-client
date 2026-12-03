@@ -109,6 +109,13 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_showLastUpdateFailure());
     });
+    // Windows 自更新残留清理（0.1.39）：启动时清掉 Documents\updates
+    // 里上次更新留下的 updater-*.ps1 与 staging-*（0.1.38 真机：
+    // 更新成功的脚本自己删不掉——执行中的脚本文件被锁着，finally
+    // 白跑了；0.1.36/37 的脚本也堆在那里）。best-effort，不阻断启动。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(ref.read(appUpdaterProvider).cleanStaleUpdateFiles());
+    });
     // 核心初始化（订阅插件状态流、把磁盘上最后一份配置读回内存）：
     // 切片 3 首页大开关靠它推状态；失败不阻断界面，大开关点开时
     // 会再报具体原因。
