@@ -118,14 +118,17 @@ jobs:
           openssl version
 
           # 2. 版本号：填了就用填的；留空就查 config_repo 的最新 Release 算 +1，查不到就留空
+          # 用 curl 直接问公开 API（跟本地工具的 Invoke-RestMethod 同款做法，不依赖 gh 登录态）
           next_version="$typed_version"
           if [ -z "$next_version" ]; then
-            latest_tag="$(gh api "repos/$config_repo/releases/latest" --jq '.tag_name' 2>/dev/null || true)"
+            latest_tag="$(curl -fsSL --max-time 10 "https://api.github.com/repos/$config_repo/releases/latest" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name", ""))' 2>/dev/null || true)"
             if printf '%s' "$latest_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
               major="$(printf '%s' "$latest_tag" | cut -d. -f1 | tr -dc '0-9')"
               minor="$(printf '%s' "$latest_tag" | cut -d. -f2)"
               patch="$(printf '%s' "$latest_tag" | cut -d. -f3)"
               next_version="$major.$minor.$((patch + 1))"
+            else
+              echo "查不到 $config_repo 的最新 Release，版本号留空（CI 会自动取最新 tag +1）"
             fi
           fi
 
