@@ -4,6 +4,17 @@
 
 跟 `generate-brand-keys.py` 的关系：两个工具做的密钥生成是同一套（openssl Ed25519＋keytool keystore＋32 位随机密码），区别是这个网页版多做了填表、复制、下载的界面；命令行用得惯的直接跑 `generate-brand-keys.py` 也行，效果一样。
 
+## 在线版：直接在 GitHub 上生成（不用装 openssl / JDK）
+
+不想在本机装工具的，直接用仓库里的 **Actions → 生成全新打包信息 → Run workflow**：
+
+1. 打开仓库 → Actions → 左侧选「生成全新打包信息」→ 点 Run workflow（选 `main` 分支）。
+2. 按页面上的表填 4 个必填（`remote_config_domain` 只填域名，不要带 `https://`，带了也会自动去掉）＋选填，点 Run workflow。
+3. 等跑完（1 分钟左右），去本次运行页面上方的 **Artifacts** 下载 `packaging-values`（zip，保留 30 天），解压得 4 个文件：`zhexuexi-release.keystore`、`remote-config-private-key.pem`、`keystore-password.txt`、`packaging-values.txt`。
+4. `packaging-values.txt` 里的 12 个值按下面「12 个值分别填到哪里」那张表填；keystore 和私钥文件自己留好。
+
+在线版和本地版生成的东西完全一样（同一套 openssl＋keytool 做法）。私钥、密码、keystore base64 绝不进运行日志，汇总里只显示不保密的值；Artifacts 只有仓库有权限的人能下载。
+
 ## 这是给谁用的（先看这节）
 
 - **第一次部署、还没有发过版的新人**：用这个工具生成一套全新的密钥，再去打包。

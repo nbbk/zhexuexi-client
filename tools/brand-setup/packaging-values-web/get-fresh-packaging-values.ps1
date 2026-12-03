@@ -336,6 +336,12 @@ function Invoke-GenerateFreshValues {
     if ($missing.Count -gt 0) {
         throw "以下必填项还没填：$($missing -join '、')"
     }
+    # 域名只填裸域名：顺手去掉前面误带的 http(s):// 与后面误带的路径和斜杠
+    $remoteDomain = $remoteDomain -replace '^https?://', ''
+    $remoteDomain = ($remoteDomain -split '/')[0].TrimEnd('/')
+    if ($remoteDomain -notmatch '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') {
+        throw 'remote_config_domain 只填域名，如 sub.example.com，不要带 https://'
+    }
     if ($panelApiBase -notmatch '^https://[^/\s]+$') {
         throw 'panel_api_base 必须是 https:// 开头、只到主机和端口，不要带路径'
     }

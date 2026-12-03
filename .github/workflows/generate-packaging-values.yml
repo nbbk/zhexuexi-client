@@ -1,0 +1,203 @@
+# 生成全新打包信息（在线版，给第一次部署的新人用）
+#
+# 用途：跟 tools/brand-setup/packaging-values-web/ 那个本地网页版同一套做法，
+# 但直接在 GitHub Actions 里跑——跑者自带 openssl 和 JDK 17，本机什么都不用装。
+# 填 4 个自己的值 → 跑完去本次运行的 Artifacts 下载 packaging-values.zip，
+# 里面 4 个文件：keystore、私钥、密码、全部 12 个值。
+#
+# 安全：私钥、密码、keystore base64 绝不进日志（生成后立刻 add-mask，汇总里
+# 只写不保密的值）；产物只留 Artifacts，保留 30 天，下载后请自己存好并删掉
+# 不再需要的旧产物。
+#
+# 重要：已有部署绝不能用这个换 keystore——换了签名，老用户在客户端里就升
+# 不了级。这个工作流只给第一次部署的新人用。
+#
+# 用法：仓库 → Actions → 生成全新打包信息 → Run workflow，填表 → Run workflow。
+
+name: 生成全新打包信息
+
+on:
+  workflow_dispatch:
+    inputs:
+      brand_name:
+        description: '应用名（必填），如：哲学系'
+        required: true
+        type: string
+      remote_config_domain:
+        description: '远程配置域名（必填），订阅链接里的域名，不是更新通道域名；只填域名，不要带 https://'
+        required: true
+        type: string
+      panel_api_base:
+        description: '面板 API 地址（必填），如：https://ccpanel.example.com:11111（只到主机和端口，不要带路径）'
+        required: true
+        type: string
+      config_repo:
+        description: '配置仓库（必填），owner/repo 格式，如：yourname/zhexuexi-client'
+        required: true
+        type: string
+      logo_url:
+        description: 'Logo 图片地址（选填），空着用仓里自带的 Logo'
+        required: false
+        type: string
+      version:
+        description: '版本号 x.y.z（选填），留空自动取最新 tag +1'
+        required: false
+        type: string
+      platform:
+        description: '打包平台'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - windows
+          - android
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    env:
+      BRAND_NAME: ${{ inputs.brand_name }}
+      REMOTE_CONFIG_DOMAIN: ${{ inputs.remote_config_domain }}
+      PANEL_API_BASE: ${{ inputs.panel_api_base }}
+      CONFIG_REPO: ${{ inputs.config_repo }}
+      LOGO_URL: ${{ inputs.logo_url }}
+      TYPED_VERSION: ${{ inputs.version }}
+      PLATFORM: ${{ inputs.platform }}
+    steps:
+      - name: 安装 JDK 17（keytool 用）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 生成全新打包信息
+        run: |
+          set -euo pipefail
+          brand_name="$BRAND_NAME"
+          remote_domain="$REMOTE_CONFIG_DOMAIN"
+          panel_api_base="$PANEL_API_BASE"
+          config_repo="$CONFIG_REPO"
+          logo_url="$LOGO_URL"
+          typed_version="$TYPED_VERSION"
+          platform="${PLATFORM:-all}"
+
+          # 1. 校验与归一化
+          [ -n "$brand_name" ] || { echo "::error::brand_name（应用名）没填"; exit 1; }
+          [ -n "$remote_domain" ] || { echo "::error::remote_config_domain（远程配置域名）没填"; exit 1; }
+          [ -n "$panel_api_base" ] || { echo "::error::panel_api_base（面板 API 地址）没填"; exit 1; }
+          [ -n "$config_repo" ] || { echo "::error::config_repo（配置仓库）没填"; exit 1; }
+          # 域名只填裸域名：顺手去掉前面误带的 http(s):// 与后面误带的路径和斜杠
+          remote_domain="${remote_domain#http://}"
+          remote_domain="${remote_domain#https://}"
+          remote_domain="${remote_domain%%/*}"
+          remote_domain="${remote_domain%/}"
+          if ! printf '%s' "$remote_domain" | grep -Eq '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+            echo "::error::remote_config_domain 只填域名，如 sub.example.com，不要带 https://"
+            exit 1
+          fi
+          if ! printf '%s' "$panel_api_base" | grep -Eq '^https://[^/[:space:]]+$'; then
+            echo "::error::panel_api_base 必须是 https:// 开头、只到主机和端口，不要带路径"
+            exit 1
+          fi
+          if ! printf '%s' "$config_repo" | grep -Eq '^[^/[:space:]]+/[^/[:space:]]+$'; then
+            echo "::error::config_repo 必须是 owner/repo 格式"
+            exit 1
+          fi
+          if [ -n "$typed_version" ] && ! printf '%s' "$typed_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::version 必须是 x.y.z 格式，不填就留空自动 +1"
+            exit 1
+          fi
+          case "$platform" in
+            all|windows|android) ;;
+            *) echo "::error::platform 只能是 all、windows 或 android"; exit 1 ;;
+          esac
+          openssl version
+
+          # 2. 版本号：填了就用填的；留空就查 config_repo 的最新 Release 算 +1，查不到就留空
+          next_version="$typed_version"
+          if [ -z "$next_version" ]; then
+            latest_tag="$(gh api "repos/$config_repo/releases/latest" --jq '.tag_name' 2>/dev/null || true)"
+            if printf '%s' "$latest_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              major="$(printf '%s' "$latest_tag" | cut -d. -f1 | tr -dc '0-9')"
+              minor="$(printf '%s' "$latest_tag" | cut -d. -f2)"
+              patch="$(printf '%s' "$latest_tag" | cut -d. -f3)"
+              next_version="$major.$minor.$((patch + 1))"
+            fi
+          fi
+
+          # 3. Ed25519 密钥对（与本地工具同一套做法）
+          openssl genpkey -algorithm ed25519 -out remote-config-private-key.pem
+          openssl pkey -in remote-config-private-key.pem -pubout -outform DER -out pub.der
+          der_size="$(wc -c < pub.der | tr -d ' ')"
+          [ "$der_size" = "44" ] || { echo "::error::openssl 导出的公钥 DER 不是 44 字节"; exit 1; }
+          der_prefix="$(od -An -tx1 -N 12 pub.der | tr -d ' \n')"
+          [ "$der_prefix" = "302a300506032b6570032100" ] || { echo "::error::openssl 导出的公钥 DER 前缀不对"; exit 1; }
+          verify_public_key="$(tail -c 32 pub.der | base64 -w0)"
+          rm -f pub.der
+
+          # 4. keystore（32 位随机密码，store 密码与 key 密码同一个）
+          keystore_password="$(python3 -c "import secrets,string;print(''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(32)))")"
+          echo "::add-mask::$keystore_password"
+          keytool -genkeypair -keystore zhexuexi-release.keystore -alias zhexuexi \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$keystore_password" -keypass "$keystore_password" \
+            -dname 'CN=zhexuexi, OU=zhexuexi, O=zhexuexi, L=Unknown, ST=Unknown, C=CN' \
+            -storetype PKCS12
+          keystore_base64="$(base64 -w0 zhexuexi-release.keystore)"
+          echo "::add-mask::$keystore_base64"
+          printf '%s\n' "$keystore_password" > keystore-password.txt
+
+          # 5. packaging-values.txt（与本地工具同一版式）
+          {
+            echo '# 打包表单（GitHub → Actions → build → Run workflow）'
+            echo "brand_name=$brand_name"
+            echo "version=$next_version"
+            echo '# version 提示：留空时 CI 自动取最新 tag +1'
+            echo "logo_url=$logo_url"
+            echo '# logo_url 提示：选填，空着用仓里自带的 Logo'
+            echo "remote_config_domain=$remote_domain"
+            echo "platform=$platform"
+            echo ''
+            echo '# 0.1.37 新增的表单项'
+            echo "panel_api_base=$panel_api_base"
+            echo "config_repo=$config_repo"
+            echo "verify_public_key=$verify_public_key"
+            echo ''
+            echo '# GitHub Secrets（GitHub → Settings → Secrets and variables → Actions → New repository secret）'
+            echo "ANDROID_KEYSTORE_BASE64=$keystore_base64"
+            echo "ANDROID_KEYSTORE_PASSWORD=$keystore_password"
+            echo "ANDROID_KEY_PASSWORD=$keystore_password"
+            echo "ANDROID_KEY_ALIAS=zhexuexi"
+          } > packaging-values.txt
+
+          # 6. 汇总（只写不保密的值，密钥绝不进日志）
+          {
+            echo "## 生成完成"
+            echo ""
+            echo "- 应用名：$brand_name"
+            echo "- 远程配置域名：$remote_domain"
+            echo "- 面板 API 地址：$panel_api_base"
+            echo "- 配置仓库：$config_repo"
+            echo "- 版本号：${next_version:-（留空，CI 自动取最新 tag +1）}"
+            echo "- 打包平台：$platform"
+            echo "- verify_public_key：\`$verify_public_key\`"
+            echo ""
+            echo "去本页上方的 **Artifacts** 下载 \`packaging-values\`（4 个文件：keystore、私钥、密码、全部值）。私钥与密码只留你自己手里，绝不要传到 GitHub、不要发给别人。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "已生成：packaging-values.txt、zhexuexi-release.keystore、remote-config-private-key.pem、keystore-password.txt"
+
+      - name: 上传生成的文件
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaging-values
+          path: |
+            packaging-values.txt
+            zhexuexi-release.keystore
+            remote-config-private-key.pem
+            keystore-password.txt
+          retention-days: 30
+          if-no-files-found: error
