@@ -26,7 +26,7 @@
 #     填了只换远程配置默认地址
 #     （lib/services/remote_config_service.dart 的 workerConfigUrl）
 #     里的域名，其他代码不动。填完整 URL 也行，只取 host。
-#   panel_api_base：面板 API 地址（必填，每次运行都要填，如 https://ccpanel.jiankong.cf:11111）。
+#   panel_api_base：面板 API 地址（必填，每次运行都要填，如 https://ccpanel.example.com:11111）。
 #     换包内默认面板地址（remote_config_service.dart 的 bundledPanelApiBase），
 #     只填 https://host[:port]，不要带路径；登录页与订阅都走这个地址。
 #   config_repo：配置仓库（必填，每次运行都要填，owner/repo，如 nbbk/zhexuexi-client）。
@@ -105,7 +105,7 @@ on:
         required: true
         type: string
       panel_api_base:
-        description: "面板 API 地址（必填；每次运行都要填，如 https://ccpanel.jiankong.cf:11111）"
+        description: "面板 API 地址（必填；每次运行都要填，如 https://ccpanel.example.com:11111）"
         required: true
         type: string
       config_repo:
@@ -261,7 +261,7 @@ jobs:
             Write-Host "换品牌跳过：五项全空（push tag 发版），用包内默认值"
           } else {
             if ($filled.Count -ne 5) { throw "换品牌五项（brand_name、remote_config_domain、panel_api_base、config_repo、verify_public_key）要么全填、要么全空，只填了 $($filled.Count) 项" }
-            if ($panelApiBase -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?$') { throw "panel_api_base 不合法（只要 https://host[:port]，不要带路径，如 https://ccpanel.jiankong.cf:11111）" }
+            if ($panelApiBase -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?$') { throw "panel_api_base 不合法（只要 https://host[:port]，不要带路径，如 https://ccpanel.example.com:11111）" }
             if ($configRepo -match '^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$') {
               $repoOwner = $Matches[1]; $repoName = $Matches[2]
             } else { throw "config_repo 不合法（只要 owner/repo，如 nbbk/zhexuexi-client）" }
@@ -574,7 +574,7 @@ jobs:
             Write-Host "换品牌跳过：五项全空（push tag 发版），用包内默认值"
           } else {
             if ($filled.Count -ne 5) { throw "换品牌五项（brand_name、remote_config_domain、panel_api_base、config_repo、verify_public_key）要么全填、要么全空，只填了 $($filled.Count) 项" }
-            if ($panelApiBase -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?$') { throw "panel_api_base 不合法（只要 https://host[:port]，不要带路径，如 https://ccpanel.jiankong.cf:11111）" }
+            if ($panelApiBase -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]+)?$') { throw "panel_api_base 不合法（只要 https://host[:port]，不要带路径，如 https://ccpanel.example.com:11111）" }
             if ($configRepo -match '^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$') {
               $repoOwner = $Matches[1]; $repoName = $Matches[2]
             } else { throw "config_repo 不合法（只要 owner/repo，如 nbbk/zhexuexi-client）" }

@@ -81,7 +81,7 @@ Secrets 页面能看到 4 个名字都在，就行。值看不到、改不了，
 | 版本号 `version` | 比如 `0.1.1` | 选填；不填也行，产物名用分支名代替；**注意：这个版本号只用来给产物起名，不会改应用里显示的版本号** |
 | Logo 图片地址 `logo_url` | Logo 图片直链（PNG/JPG/WebP/BMP/GIF 等） | 选填；空着用仓里自带的 Logo（哲人侧脸 v1） |
 | 远程配置域名 `remote_config_domain` | 比如 `sub.example.com`，只填域名；填订阅链接里的域名（订阅链接和远程配置都走它，不是更新通道域名） | **必填，每次运行都要填** |
-| 面板 API 地址 `panel_api_base` | 比如 `https://ccpanel.jiankong.cf:11111`，只要 `https://host[:port]`，不要带路径 | **必填，每次运行都要填** |
+| 面板 API 地址 `panel_api_base` | 比如 `https://ccpanel.example.com:11111`，只要 `https://host[:port]`，不要带路径 | **必填，每次运行都要填** |
 | 配置仓库 `config_repo` | `owner/repo`，比如 `nbbk/zhexuexi-client` | **必填，每次运行都要填** |
 | 验签公钥 `verify_public_key` | 远程配置 Ed25519 公钥 base64（44 字符，末尾一个 `=`） | **必填，每次运行都要填** |
 | 打包平台 `platform` | 下拉选一个：`all`（Windows＋安卓一起打）、`windows`（只打 Windows 版，zip，解压即用）、`android`（只打安卓 APK） | 选填；默认 `all`，两个一起打 |
@@ -296,7 +296,7 @@ python3 tools/brand-setup/generate-brand-keys.py --out brand-keys
 | --- | --- |
 | `brand_name` | 自己的应用名，如 `哲学系` |
 | `remote_config_domain` | 自己的远程配置域名，如 `sub.example.com`（订阅链接里的域名） |
-| `panel_api_base` | 自己的面板地址，如 `https://ccpanel.jiankong.cf:11111`（只要 `https://host[:port]`，不要带路径） |
+| `panel_api_base` | 自己的面板地址，如 `https://ccpanel.example.com:11111`（只要 `https://host[:port]`，不要带路径） |
 | `config_repo` | 自己的配置仓库，`owner/repo`，如 `nbbk/zhexuexi-client`（远程配置 GitHub Raw 地址与更新通道查的仓库一起换） |
 | `verify_public_key` | `remote-config-public-key.txt` 里的公钥 base64，原样复制 |
 
