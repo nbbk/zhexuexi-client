@@ -92,7 +92,7 @@ a.dl { display: inline-block; margin: 6px 12px 6px 0; }
 <h2>1. 输入</h2>
 <div id="inputArea">
   <label>应用名（必填）<span class="hint">如：哲学系</span><input type="text" id="brand_name"></label>
-  <label>远程配置域名（必填）<span class="hint">如：update.example.com（只填域名，不要带 https://）</span><input type="text" id="remote_config_domain"></label>
+  <label>远程配置域名（必填）<span class="hint">如：sub.example.com（订阅链接里的域名，不是更新通道域名；只填域名，不要带 https://）</span><input type="text" id="remote_config_domain"></label>
   <label>面板 API 地址（必填）<span class="hint">如：https://ccpanel.example.com:11111（只到主机和端口，不要带路径）</span><input type="text" id="panel_api_base"></label>
   <label>配置仓库（必填）<span class="hint">如：owner/repo</span><input type="text" id="config_repo"></label>
   <label>Logo 图片地址（选填）<span class="hint">空着用仓里自带的 Logo</span><input type="text" id="logo_url"></label>

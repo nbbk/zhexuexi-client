@@ -38,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\get-fresh-packaging-values
 
 ## 页面上怎么用
 
-1. **输入**：填 4 个必填项——`brand_name`（应用名，如：哲学系）、`remote_config_domain`（远程配置域名，只填域名，如：update.example.com）、`panel_api_base`（面板 API 地址，`https://` 开头、只到主机和端口，如：https://ccpanel.example.com:11111）、`config_repo`（配置仓库，`owner/repo` 格式）；另有 2 个选填项：`logo_url`（空着用仓里自带的 Logo）、`version`（留空自动取最新 tag +1）；`platform` 默认 `all`。点「生成全新密钥」。有一项没填对，页面会明确告诉你缺了哪项、哪项格式不对，不会直接生成。
+1. **输入**：填 4 个必填项——`brand_name`（应用名，如：哲学系）、`remote_config_domain`（远程配置域名（订阅链接里的域名，不是更新通道域名），只填域名，如：sub.example.com）、`panel_api_base`（面板 API 地址，`https://` 开头、只到主机和端口，如：https://ccpanel.example.com:11111）、`config_repo`（配置仓库，`owner/repo` 格式）；另有 2 个选填项：`logo_url`（空着用仓里自带的 Logo）、`version`（留空自动取最新 tag +1）；`platform` 默认 `all`。点「生成全新密钥」。有一项没填对，页面会明确告诉你缺了哪项、哪项格式不对，不会直接生成。
 2. **结果**：页面分两组——打包表单 8 项＋GitHub Secrets 4 项，每行后面有个**复制**按钮；密钥 4 项默认用圆点遮住，勾选「显示密钥内容」才明文；**复制全部**把所有非空值按 `name=value` 各一行复制。
 3. **下载**：keystore、私钥 pem、密码 txt、packaging-values.txt 四个下载链接，点开即下载。
 

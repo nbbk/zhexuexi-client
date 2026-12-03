@@ -37,7 +37,7 @@ Windows 上需要这两个命令行工具（缺一个，打包工具都会停下
 | 字段 | 必填 | 示例 | 说明 |
 | --- | --- | --- | --- |
 | `brand_name` | 是 | 哲学系 | 应用名，打包表单里显示的名字 |
-| `remote_config_domain` | 是 | `update.example.com` | 远程配置域名，**只填域名**，不要带 `https://` |
+| `remote_config_domain` | 是 | `sub.example.com` | 远程配置域名（订阅链接里的域名，不是更新通道域名），**只填域名**，不要带 `https://` |
 | `panel_api_base` | 是 | `https://ccpanel.example.com:11111` | 面板 API 地址，`https://` 开头、**只到主机和端口，不要带路径** |
 | `config_repo` | 是 | `yourname/zhexuexi-client` | 配置仓库，`owner/repo` 格式；`yourname` 换成你自己的 GitHub 用户名 |
 | `logo_url` | 否 | 留空 | 空着用仓库里自带的 Logo；有自己的 Logo 就填图片地址（PNG/JPG/WebP） |
