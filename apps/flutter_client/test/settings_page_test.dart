@@ -11,6 +11,7 @@ import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zhexuexi_client/brand/remote_config.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
 import 'package:zhexuexi_client/core/geoip_database.dart';
@@ -126,6 +127,21 @@ Node _node(String name, {NodeSource source = NodeSource.direct}) => Node(
   sni: 'example.com',
 );
 
+/// 远程配置桩：只返回给定的配置，不拉网络、不读缓存（home_page_test 同款）。
+class _StubRemoteConfigNotifier extends RemoteConfigNotifier {
+  _StubRemoteConfigNotifier(this._config);
+
+  final RemoteConfig _config;
+
+  @override
+  RemoteConfigState build() =>
+      RemoteConfigState(config: _config, source: RemoteConfigSource.fresh);
+}
+
+/// 只给 update 段的远程配置，其余字段走 fromJson 默认值。
+RemoteConfig _configWithUpdate(Map<String, dynamic> update) =>
+    RemoteConfig.fromJson({'config_version': 5, 'update': update});
+
 void main() {
   late Directory tmpDir;
   late String configPath;
@@ -214,7 +230,7 @@ void main() {
     expect(find.text('订阅自动更新'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.39'), findsOneWidget);
+    expect(find.text('0.1.40'), findsOneWidget);
     // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
     expect(find.text('TUN 模式'), findsNothing);
     expect(find.text('导出诊断包'), findsNothing);
@@ -417,7 +433,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.39'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.40'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -450,7 +466,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.39'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.40'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -488,8 +504,104 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.39'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.40'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
+  });
+
+  testWidgets('更新通道选择器（0.1.40）：全配好时只显示通道名＋状态，无 URL', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final config = _configWithUpdate({
+      'server_base_url': 'https://update.example.com',
+      'version_path': '/version.json',
+      'oss_base_url': 'https://my-bucket.oss-cn-guangzhou.aliyuncs.com',
+      'oss_version_path': '/version.json',
+    });
+    await pumpSettings(
+      tester,
+      extraOverrides: [
+        remoteConfigProvider.overrideWith(
+          () => _StubRemoteConfigNotifier(config),
+        ),
+      ],
+    );
+    // 设置行：当前通道是默认的自动，副标题仍是三通道顺序（无 URL）。
+    expect(find.text('自动：阿里云 OSS → GitHub → 自家服务器'), findsOneWidget);
+    await tapAsync(tester, find.text('更新通道'));
+    // 四行标题都在。
+    expect(find.text('自动'), findsOneWidget);
+    expect(find.text('阿里云 OSS'), findsOneWidget);
+    expect(find.text('GitHub'), findsOneWidget);
+    expect(find.text('自家服务器'), findsOneWidget);
+    // 副标题：自动是顺序，OSS 与自家服务器已配置，GitHub 可用。
+    expect(find.text('阿里云 OSS → GitHub → 自家服务器'), findsOneWidget);
+    expect(find.text('已配置'), findsNWidgets(2));
+    expect(find.text('可用'), findsOneWidget);
+    expect(find.text('未配置'), findsNothing);
+    // 找不到任何 URL/域名。
+    expect(find.textContaining('http'), findsNothing);
+    expect(find.textContaining('oss-cn-'), findsNothing);
+    expect(find.textContaining('example.com'), findsNothing);
+  });
+
+  testWidgets('更新通道选择器（0.1.40）：全没配时 OSS 与自家服务器显示未配置', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await pumpSettings(
+      tester,
+      extraOverrides: [
+        remoteConfigProvider.overrideWith(
+          () => _StubRemoteConfigNotifier(_configWithUpdate({})),
+        ),
+      ],
+    );
+    await tapAsync(tester, find.text('更新通道'));
+    expect(find.text('阿里云 OSS → GitHub → 自家服务器'), findsOneWidget);
+    expect(find.text('未配置'), findsNWidgets(2));
+    expect(find.text('已配置'), findsNothing);
+    expect(find.text('可用'), findsOneWidget);
+    expect(find.textContaining('http'), findsNothing);
+  });
+
+  testWidgets('更新通道选择器（0.1.40）：只缺 version_path 时自家服务器仍未配置', (tester) async {
+    // v4 回归：只配了 server_base_url、缺 version_path 时，自托管
+    // 通道不启用——状态必须跟更新源的 enabled 条件一致，不能只看地址。
+    SharedPreferences.setMockInitialValues({});
+    final config = _configWithUpdate({
+      'server_base_url': 'https://update.example.com',
+      'oss_base_url': 'https://my-bucket.oss-cn-guangzhou.aliyuncs.com',
+    });
+    await pumpSettings(
+      tester,
+      extraOverrides: [
+        remoteConfigProvider.overrideWith(
+          () => _StubRemoteConfigNotifier(config),
+        ),
+      ],
+    );
+    await tapAsync(tester, find.text('更新通道'));
+    expect(find.text('已配置'), findsOneWidget);
+    expect(find.text('未配置'), findsOneWidget);
+  });
+
+  testWidgets('更新通道选择器（0.1.40）：选 GitHub 后设置行变成“GitHub：可用”', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final config = _configWithUpdate({
+      'server_base_url': 'https://update.example.com',
+      'version_path': '/version.json',
+      'oss_base_url': 'https://my-bucket.oss-cn-guangzhou.aliyuncs.com',
+      'oss_version_path': '/version.json',
+    });
+    await pumpSettings(
+      tester,
+      extraOverrides: [
+        remoteConfigProvider.overrideWith(
+          () => _StubRemoteConfigNotifier(config),
+        ),
+      ],
+    );
+    await tapAsync(tester, find.text('更新通道'));
+    await tapAsync(tester, find.text('GitHub'));
+    expect(find.text('GitHub：可用'), findsOneWidget);
+    expect(find.text('自动：阿里云 OSS → GitHub → 自家服务器'), findsNothing);
   });
 
   test('清除测速缓存（Notifier 层）：延迟与上次测速时间清零，节点不动', () {

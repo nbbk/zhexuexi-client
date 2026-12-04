@@ -351,3 +351,11 @@
 - 升版：`pubspec.yaml` `0.1.38+39` → `0.1.39+40`、`lib/brand/remote_config.dart` `appVersion` → `0.1.39`、`test/settings_page_test.dart` 4 处版本号同步改；`test/app_update_test.dart` 里 0.1.38 的夹具串同步改成 0.1.39（组名“自托管通道（0.1.37 已接线）”是功能引入版本的标注，不动）。
 - 测试：新增启动清理测试 1 项（只清旧 updater 脚本与 staging，标记/日志/备份不动）；更新相关测试按新行为改（buildLaunchCommand 加 -WindowStyle Hidden、脚本生成断言改 cmd /c start＋--no-console＋按路径验进程）。`flutter test` **904/904 全过，EXIT=0**（0.1.38 基线 903＋本版净新增 1 项；日志 `~/workspace/031-invest/flutter-test-039.log`）；`flutter analyze lib test` **No issues found**。全量第一遍 2 项败在脚本生成测试：断言按 `Start-Process`／`-WorkingDirectory`／`cmd /c start`／`--no-console` 这些词全串匹配，但它们在脚本注释里也有——改成按可执行行的完整形态断言后全过（不是产品代码的问题）。环境插曲（沙箱又被重置过，libgtk-3-dev／libxi-dev／clang 没了、/tmp/debs 也没了）：apt-get update 直接能跑（36 秒拉完 72MB），装包卡在 libzstd1 的 +hatch2 定制版与 libzstd-dev 的精确版本依赖冲突——按 0.1.35 的先例把 libzstd1 降级到 stock `1.5.5+dfsg2-2build1.1` 再装，pkg-config 通了。
 - 未核实：真机（下次更新时全程看不到黑窗口；更新完关掉任何窗口客户端都不受影响；Documents\updates 里旧 updater-*.ps1 应被清掉；Windows 与安卓各一次 0.1.38→0.1.39 应用内更新）。
+
+### v0.1.40 更新通道列表只显示通道名＋配置状态（2026-12-04）
+
+- 设置页“更新通道”选择弹窗与设置行不再显示任何 URL/域名（用户 2026-12-04 拍板）：每行只显示通道名，副标题改成配置状态——阿里云 OSS 与自家服务器显示“已配置/未配置”，GitHub 显示“可用”，自动仍是三通道顺序副标题。选择行为、固定通道查版流程、更新下载逻辑一律不动；未配置的通道照旧可选，选中后查版失败时按现有 notEnabled 文案报错。
+- 状态判定直接复用更新源自己的启用条件，不另发明一套（远程配置 v4 的教训）：OSS 只看 `updateOssBaseUrl`（`OssUpdateSource` 里 versionPath 为空默认 `/version.json`）；自家服务器看 `updateServerBaseUrl` 与 `updateVersionPath` 同时非空（`VersionJsonUpdateSource.enabled` 的原条件）。
+- 升版：`pubspec.yaml` `0.1.39+40` → `0.1.40+41`、`lib/brand/remote_config.dart` `appVersion` → `0.1.40`、`test/settings_page_test.dart` 4 处版本号同步改；`test/app_update_test.dart` 里 updater 脚本夹具文件名同步改成 0.1.40（引入版本标注不动）。
+- 测试：新增设置页 widget 测试 4 项（全配好／全没配／只缺 version_path 时自家服务器仍“未配置”——v4 回归用例／选 GitHub 后设置行变成“GitHub：可用”）与通道启用条件单元测试 2 项；`flutter test` 全过、`flutter analyze lib test` 零问题（结果见 `~/workspace/031-invest/040-changes.md`）。
+- 未核实：真机（设置页更新通道弹窗四行只显示通道名＋状态、无 URL；三种配置下状态文案对得上；选通道后查更新行为不变）。

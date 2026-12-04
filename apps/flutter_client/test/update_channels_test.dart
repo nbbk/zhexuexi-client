@@ -237,6 +237,44 @@ void main() {
     });
   });
 
+  group('通道启用条件（0.1.40：设置页状态复用同一条件）', () {
+    test('OSS：只配 baseUrl 即 enabled（versionPath 为空默认 /version.json）', () {
+      expect(
+        OssUpdateSource(
+          baseUrl: 'https://my-bucket.oss-cn-guangzhou.aliyuncs.com',
+          versionPath: '',
+        ).enabled,
+        isTrue,
+      );
+      expect(
+        OssUpdateSource(baseUrl: '', versionPath: '').enabled,
+        isFalse,
+      );
+    });
+
+    test('自托管：只配 baseUrl、versionPath 为空时不 enabled（v4 回归）', () {
+      expect(
+        SelfHostedUpdateSource(
+          baseUrl: 'https://update.example.com',
+          versionPath: '',
+        ).enabled,
+        isFalse,
+      );
+      expect(
+        SelfHostedUpdateSource(
+          baseUrl: 'https://update.example.com',
+          versionPath: '/version.json',
+        ).enabled,
+        isTrue,
+      );
+      expect(
+        SelfHostedUpdateSource(baseUrl: '', versionPath: '/version.json')
+            .enabled,
+        isFalse,
+      );
+    });
+  });
+
   group('兜底顺序与固定通道（AppUpdater 层）', () {
     AppUpdater updaterWith(List<UpdateSource> sources, {String current = '1.0.0'}) =>
         AppUpdater(sources: sources, currentVersionReader: () async => current);

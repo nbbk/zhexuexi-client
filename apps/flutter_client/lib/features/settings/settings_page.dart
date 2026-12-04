@@ -22,7 +22,8 @@ import '../../features/update/app_update_dialog.dart';
 import '../../features/per_app_proxy/per_app_proxy_page.dart';
 import '../../services/app_update/app_update_provider.dart';
 import '../../services/app_update/app_updater.dart';
-import '../../services/app_update/github_update_source.dart';
+import '../../services/app_update/oss_update_source.dart';
+import '../../services/app_update/self_hosted_update_source.dart';
 import '../../services/config_rebuild.dart';
 import '../../services/custom_rules_notifier.dart';
 import '../../services/diagnostics_service.dart';
@@ -355,39 +356,43 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  /// 更新通道的地址展示（0.1.37）：三个通道的地址都走远程配置，客户端
-  /// 不设覆盖输入框（换通道不发新版，改远程配置、下次启动生效）；这里
-  /// 只展示——配了显示实际地址，没配显示示例格式占位（写明填什么、
-  /// 必填还是可选、建议填什么）。GitHub 通道没有可配地址，显示仓库。
-  String _updateChannelAddressText(UpdateChannel channel) {
+  /// 更新通道的副标题（0.1.40）：只显示通道名与配置状态，不显示任何
+  /// URL/域名（用户 2026-12-04 拍板）；自动无配置项，副标题仍是三
+  /// 通道顺序；GitHub 不需要配置，恒“可用”。
+  ///
+  /// 状态判定直接构造更新源、读它自己的 `enabled`，不另发明一套
+  /// 条件（远程配置 v4 的教训：v3 缺 `version_path`，自托管报
+  /// notEnabled——条件必须以更新源代码为准）：
+  /// - 阿里云 OSS：`OssUpdateSource` 里 versionPath 为空默认
+  ///   `/version.json`，所以只看 baseUrl；
+  /// - 自家服务器：`VersionJsonUpdateSource.enabled` 的原条件，
+  ///   baseUrl 与 versionPath 同时非空。
+  String _updateChannelSubtitleText(UpdateChannel channel) {
     final config = ref.read(remoteConfigProvider).config;
     switch (channel) {
       case UpdateChannel.auto:
         return '阿里云 OSS → GitHub → 自家服务器';
       case UpdateChannel.oss:
-        final base = config.updateOssBaseUrl;
-        final path = config.updateOssVersionPath.isEmpty
-            ? '/version.json'
-            : config.updateOssVersionPath;
-        return base.isEmpty
-            ? '未配置，示例：https://<bucket>.oss-cn-guangzhou.aliyuncs.com$path'
-            : '$base$path';
+        final source = OssUpdateSource(
+          baseUrl: config.updateOssBaseUrl,
+          versionPath: config.updateOssVersionPath,
+        );
+        return source.enabled ? '已配置' : '未配置';
       case UpdateChannel.github:
-        return 'GitHub Release（${GitHubUpdateSource.repoOwner}/${GitHubUpdateSource.repoName}）';
+        return '可用';
       case UpdateChannel.selfHosted:
-        final base = config.updateServerBaseUrl;
-        final path = config.updateVersionPath.isEmpty
-            ? '/version.json'
-            : config.updateVersionPath;
-        return base.isEmpty
-            ? '未配置，示例：https://update.example.com$path'
-            : '$base$path';
+        final source = SelfHostedUpdateSource(
+          baseUrl: config.updateServerBaseUrl,
+          versionPath: config.updateVersionPath,
+        );
+        return source.enabled ? '已配置' : '未配置';
     }
   }
 
-  /// 更新通道选择弹窗（0.1.37）：四个选项各带地址／示例占位副标题；
-  /// 固定到某一通道后只走它（失败不换通道、如实报错，方便定位是哪条
-  /// 通道出了问题）；自动是默认，按 OSS → GitHub → 自家服务器兜底。
+  /// 更新通道选择弹窗（0.1.37；0.1.40 只显示通道名＋配置状态，不显示
+  /// URL/域名）：固定到某一通道后只走它（失败不换通道、如实报错，方便
+  /// 定位是哪条通道出了问题）；自动是默认，按 OSS → GitHub → 自家
+  /// 服务器兜底。
   Future<void> _showUpdateChannelDialog() async {
     final current = ref.read(settingsProvider).updateChannel;
     final picked = await showAppDialog<UpdateChannel>(
@@ -405,7 +410,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   .map(
                     (channel) => RadioListTile<UpdateChannel>(
                       title: Text(channel.label),
-                      subtitle: Text(_updateChannelAddressText(channel)),
+                      subtitle: Text(_updateChannelSubtitleText(channel)),
                       value: channel,
                     ),
                   )
@@ -1168,7 +1173,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ],
         ),
         subtitle: Text(
-          '${settings.updateChannel.label}：${_updateChannelAddressText(settings.updateChannel)}',
+          '${settings.updateChannel.label}：${_updateChannelSubtitleText(settings.updateChannel)}',
         ),
         onTap: _showUpdateChannelDialog,
       ),
