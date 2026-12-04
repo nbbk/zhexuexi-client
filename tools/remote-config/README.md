@@ -41,6 +41,25 @@ python3 sign.py sign --key ~/workspace/user/remote-config-private-key.pem \
 python3 sign.py verify --public <BASE64公钥> --envelope client-config.json
 ```
 
+## 示范配置 client-config.example.json
+
+仓库里留了一份示范副本（`client-config.example.json`），字段与正式
+信封一模一样、地址全填满了，包括阿里云 OSS 那条：
+`update.oss_base_url` 是 `https://example-bucket.oss-cn-guangzhou.aliyuncs.com`
+（格式 `https://<bucket>.oss-<region>.aliyuncs.com`，华南广州是
+`oss-cn-guangzhou`）。其他地址也都是示范值（`*.example.com`），
+不是真实部署，照抄不能用。
+
+正式信封是仓库根目录的 `client-config.json`（当前 v5）：里面没有
+`oss_base_url`，因为那个桶还没建——客户端按“地址填没填”判状态，
+写一个不存在的桶地址会让 OSS 显示“已配置”，实际一查是
+NoSuchBucket。开了桶再把地址加回正式信封。
+
+新部署照着示范副本填自己的值：复制成 `payload.json`，把
+`*.example.com` / `example-bucket` 换成自己的域名和桶名，
+`updated_at` 改成当前时间（sign.py 不改这个字段），再按上面
+“签一份配置”签名发布。
+
 ## 发布到三个地址（发完客户端下次拉取即生效，不用重装）
 
 1. **面板（主地址，待面板新增接口 D10）**：面板加公开只读接口
