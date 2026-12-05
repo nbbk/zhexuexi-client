@@ -690,7 +690,7 @@ void main() {
       service.dispose();
     });
 
-    test('拨测目标是默认出站；成组节点直接拨组 tag', () async {
+    test('拨测目标是默认出站；多入站节点直接拨钉死的入站 tag', () async {
       final service = makeService();
       await service.init();
       await service.applyNodes([
@@ -701,10 +701,10 @@ void main() {
       await _pumpEvents();
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(service.status, CoreStatus.started);
-      // 默认是组 tag `测试`：真 sing-box 1.14.4 实测 delay 组 tag
-      // 返回组内当前选用入站的延迟，不再解到 members.first
-      //（`测试-reality-443` 不一定是组实际选用的入站）。
-      expect(fakeApi.lastDelayTag, '测试');
+      // 0.1.45：默认是第一个直连入站自己的 tag `测试-reality-443`
+      // （以前是组 tag `测试`，拨组返回组内当前选用入站的延迟）。
+      // 拨什么就是什么，不再解到 members.first。
+      expect(fakeApi.lastDelayTag, '测试-reality-443');
       expect(fakeApi.delayCalls, 1);
       service.dispose();
     });
@@ -1369,7 +1369,7 @@ void main() {
       service2.dispose();
     });
 
-    test('成组节点（twin）：组内 HY2 成员可跳跃', () async {
+    test('多入站节点（0.1.45）：默认是 VLESS 入站时不替 HY2 成员跳端口', () async {
       fakeApi.delayQueue.addAll([
         const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
         const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
@@ -1380,6 +1380,31 @@ void main() {
       final vless = _node('甲-reality-443-A');
       final hy2 = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
       await service.applyNodes([vless, hy2]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      // 0.1.45：默认出站就是钉死的 VLESS 入站，拨测失败也只关它自己
+      // 的事——以前组 tag 回落会替组内 HY2 成员换端口（VLESS 不通
+      // 换 HY2 端口救不了它，还白白烧掉跳跃预算、重载一次配置）。
+      expect(service.probeFailed, isTrue);
+      expect(plugin.reloadCalls, 0);
+      expect(store.map[hy2.dedupKey], isNull);
+      service.dispose();
+    });
+
+    test('默认是 HY2 入站时跳跃照常（0.1.45：probeTag 就是它自己的 tag）', () async {
+      fakeApi.delayQueue.addAll([
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+      ]);
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      final vless = _node('甲-reality-443-A');
+      final hy2 = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
+      // HY2 在前：默认出站就是它自己的 tag，第一轮直接命中，
+      // 不需要以前的组 tag 回落。
+      await service.applyNodes([hy2, vless]);
       plugin.emit(const ProxyStarted());
       await _pumpEvents();
       await waitHop();

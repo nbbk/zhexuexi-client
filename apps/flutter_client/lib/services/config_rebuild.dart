@@ -30,6 +30,9 @@ Future<bool> rebuildConfigWithCurrentSettings(WidgetRef ref) async {
       nodesState.nodes,
       mode: ref.read(routingModeProvider).mode,
       selectedNodeName: nodesState.selectedNodeName,
+      // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
+      // autoSelect 只保留透传）。
+      autoSelect: nodesState.autoSelectEnabled,
       customRules: ref.read(customRulesProvider.notifier).activeRules,
       tunEnabled: ref.read(settingsProvider).tun,
       lanProxy: lan.enabled,

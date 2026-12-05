@@ -242,6 +242,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 带着当前选中的节点生成配置：节点页选过的节点，启动后还用它，
         // 不然每次启动都回到默认规则（第一个直连节点）。
         selectedNodeName: nodesState.selectedNodeName,
+        // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
+        // autoSelect 只保留透传）。
+        autoSelect: nodesState.autoSelectEnabled,
         // 自定义规则与 TUN 开关跟着一起进配置（切片 6）：启动不能把
         // 设置页配好的规则与 TUN 丢掉。
         customRules: ref.read(customRulesProvider.notifier).activeRules,

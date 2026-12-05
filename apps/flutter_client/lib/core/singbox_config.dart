@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'custom_rule.dart';
 import 'geoip_database.dart';
+import 'ipv6_support.dart';
 import 'node_model.dart';
 import 'routing_mode.dart';
 
@@ -26,8 +27,10 @@ class SingboxConfigResult {
 /// - 只认统一节点模型 [Node]，不读面板下发的任何配置段：面板的 `dns` /
 ///   `route` / `inbounds` / 策略组一律不透传，DNS 与路由由客户端自己生成；
 /// - DNS 自生成新格式（sing-box 1.14 已移除 legacy `address` 写法）：
-///   DoH 双路（223.5.5.5 直连解析、8.8.8.8 经代理出站），优先解析
-///   IPv6（`strategy: prefer_ipv6`，0.1.41：域名型 v6 节点要回 AAAA
+///   DoH 双路（223.5.5.5 直连解析、8.8.8.8 经代理出站），解析策略
+///   跟选中入站的地址族走（0.1.45：手动选 v4 入站 `prefer_ipv4`、
+///   选 v6 入站 `prefer_ipv6`，自动选择选中节点后同样跟节点族走，
+///   没选中时默认 `prefer_ipv6`，见 [dnsStrategyForSelection]；0.1.41：域名型 v6 节点要回 AAAA
 ///   记录，`ipv4_only` 会把它卡住；只回 A 的域名照常用 A），不回落
 ///   明文 UDP 53；
 ///   两台服务器都必须写 IP、不能写域名：域名要先经
@@ -226,6 +229,17 @@ class SingboxConfigBuilder {
 /// 注意这里认的是节点名不是 tag：重名节点加 ` (2)` 后缀的去重
 /// 在生成时做，调用方不用自己算 tag。
 ///
+/// 钉死入站（0.1.45）：选中的是哪个入站条目，selector 默认就是那
+/// 条入站自己的出站 tag，不再是节点组 tag——多入站节点以前在
+/// selector 里只占组 tag 一位，组内由 urltest 按延迟自动切入站，
+/// 用户点的入站说了不算（用户 2026-12-05 真机报：选了
+/// `测试机-hy2-443-A`，流量却走了 `测试机-hy2-443-v6-A`）。
+///
+/// [autoSelect]（0.1.45）：自动选择模式开着时为 true。此时不钉
+/// DNS 策略——自动选择没表达 v4/v6 偏好，解析策略保持默认
+/// `prefer_ipv6`；选中节点本身仍照常钉死（自动选择选中的那条
+/// 就是当前要用的那条，后台每 5 分钟重测改选时再切）。
+///
 /// [customRules]（切片 6）：用户自定义规则（只取已启用的），按
 /// 动作插在内置规则前面（先命中先走，用户规则优先）：走代理的域
 /// 名 → `Proxy`，直连的域名 → `direct`；DNS 规则同样插在前面
@@ -286,15 +300,21 @@ class SingboxConfigBuilder {
 /// `users` 字段，见 schema；空值不写，不留半截鉴权）。只改入站，
 /// 不改出站与规则：局域网进来的流量走同一套分流。
 ///
-/// 同节点多入站 fallback 组（切片 10）：备注名 `<节点名>-<入站 tag>`
-/// 归组，≥2 个入站的组出一个 urltest 组（组名就是节点名，成员是该
-/// 节点各入站的出站 tag），selector 里该节点只占组 tag 一位，组内
-/// 由 urltest 健康检查自动切入站；单个入站的节点不成组。'自动选择'
-/// 仍列全部节点自己的 tag。
+/// 同节点多入站（0.1.45 已改）：备注名 `<节点名>-<入站 tag>` 的各入站
+/// 在 selector 里各占自己的一位，选哪个入站就钉死哪个（见
+/// [selectedNodeName]）；以前这里出一个 urltest 组（组名就是节点名，
+/// 组内由 urltest 健康检查自动切入站），已随 0.1.45 撤掉——自动切
+/// 入站只留在“自动选择”里（后台重测改选节点），手动选择不再被它盖掉。
+/// `自动选择` 仍列全部节点自己的 tag。
 static SingboxConfigResult build(
   List<Node> nodes, {
   RoutingMode mode = RoutingMode.rule,
   String? selectedNodeName,
+  // 自动选择模式（0.1.45）：只说明本次选择来自自动选择；DNS 策略
+  // 不由它定，只跟选中的节点走（见 [dnsStrategyForSelection]）——
+  // follow-up：自动选择选中节点后策略同样跟节点族走，不再默认
+  // prefer_ipv6。
+  bool autoSelect = false,
   List<CustomRule> customRules = const [],
   String? geoipDbPath,
   String? geositeDbPath,
@@ -328,61 +348,22 @@ static SingboxConfigResult build(
       outbounds.add(outbound);
     }
 
-    // 同节点多入站 fallback 组（切片 10，见契约）：备注名
-    // `<节点名>-<入站 tag>` 归组，同一节点名的多个入站为一组，每组
-    // 一个 urltest 组，组名就是节点名；只有 ≥2 个入站的组才建组
-    // （单个入站的节点不需要组，直接进 selector）。
-    // selector 里成组节点只占组 tag 一位（按节点顺序首次出现的位置），
-    // 组内由 urltest 健康检查自动切入站；未成组节点占自己的 tag。
-    // '自动选择' 仍列全部节点自己的 tag（原有行为，不动）。
-    final groupMembers = <String, List<int>>{};
-    for (var i = 0; i < keptNodes.length; i++) {
-      final group = _groupName(keptNodes[i].name);
-      if (group == null) continue;
-      groupMembers.putIfAbsent(group, () => []).add(i);
-    }
-    groupMembers.removeWhere((_, members) => members.length < 2);
-    // 每个节点在 selector 里的成员 tag：成组的是组 tag，否则是自己的 tag。
-    final memberTagByIndex = List<String>.generate(
-      keptNodes.length,
-      (i) => nodeTags[i],
-    );
-    for (final entry in groupMembers.entries) {
-      // 组 tag 与出站 tag 同一套去重，避免组名撞上节点名。
-      final groupTag = _uniqueTag(entry.key, usedTags);
-      usedTags.add(groupTag);
-      for (final i in entry.value) {
-        memberTagByIndex[i] = groupTag;
-      }
-      outbounds.add({
-        'type': 'urltest',
-        'tag': groupTag,
-        'outbounds': entry.value.map((i) => nodeTags[i]).toList(),
-        'url': 'http://www.gstatic.com/generate_204',
-        'interval': '5m',
-      });
-    }
-
     if (nodeTags.isNotEmpty) {
-      // selector 成员：成组节点只占组 tag 一位，未成组节点占自己的 tag。
-      final selectorOutbounds = <String>[];
-      for (var i = 0; i < keptNodes.length; i++) {
-        final member = memberTagByIndex[i];
-        if (!selectorOutbounds.contains(member)) {
-          selectorOutbounds.add(member);
-        }
-      }
-      // selector 默认选第一个直连节点，没有直连节点时取第一个节点（面板规则）；
-      // 选中的节点成组时默认就是组 tag（组内再自动选入站）。
+      // selector 成员（0.1.45：钉死入站）：每个节点自己的出站 tag
+      // 各占一位，不再把同节点多入站归成 urltest 组（组内自动切入站
+      // 会盖掉用户的选择，见 [selectedNodeName]）。'自动选择' 仍列
+      // 全部节点自己的 tag（原有行为，不动）。
+      // selector 默认选第一个直连节点，没有直连节点时取第一个节点
+      // （面板规则）；选中的节点默认就是它自己的出站 tag。
       final defaultTag = _defaultNodeTag(
         keptNodes,
-        memberTagByIndex,
+        nodeTags,
         selectedNodeName: selectedNodeName,
       );
       outbounds.add({
         'type': 'selector',
         'tag': 'Proxy',
-        'outbounds': selectorOutbounds,
+        'outbounds': nodeTags,
         'default': defaultTag,
       });
       outbounds.add({
@@ -707,10 +688,18 @@ static SingboxConfigResult build(
           'final': mode != RoutingMode.direct && nodeTags.isNotEmpty
               ? 'dns-proxy'
               : 'dns-direct',
-          // 优先解析 IPv6，不回落明文 UDP 53（无 udp 服务器）。
+          // 解析策略（0.1.45：跟选中入站的地址族走，见
+          // [dnsStrategyForSelection]）：手动选了 v4 入站就
+          // prefer_ipv4，选了 v6 入站就 prefer_ipv6；自动选择选中
+          // 节点后同样跟节点族走；没选中、名字不在列表里时保持
+          // prefer_ipv6（现状默认）。
           // 0.1.41：域名型 v6 节点要回 AAAA 记录；只回 A 的域名
           // 照常用 A，v4 节点不受影响。
-          'strategy': 'prefer_ipv6',
+          'strategy': dnsStrategyForSelection(
+            keptNodes,
+            selectedNodeName,
+            autoSelect: autoSelect,
+          ),
           // 反向映射（2026-11-26 0.1.2 根因 R1）：TUN 下只有目标
           // IP 时，靠反向映射把解析过的域名找回来，route 的
           // domain_suffix 规则才能命中。
@@ -773,14 +762,19 @@ static SingboxConfigResult build(
               // 手机物理 MTU 约 1500，大包分片/黑洞风险；拨测不走
               // TUN 所以它不是拨测全灭的主因，只是叠加因素，顺手修）。
               'mtu': 1500,
-              // 0.1.44：TUN 地址改回只有 v4 一段（回滚 0.1.43 的 v6 段）。
-              // 0.1.43 补了 v6 ULA `fdfe:dcba:9876::1/126`，Windows 真机
-              // 上 TUN 一开就全断（v4 测速有数字但没流量、v6 节点直
-              // 接失败，0.1.42 全部正常）；疑似 wintun 下 v6 地址让
-              // TUN 建不起来，等诊断包里的核心日志再查。先恢复 0.1.42
-              // 行为：只有 v4 `172.19.0.1/30`，v6 流量不进隧道。
-              // TUN 加 v6 这件事先放下，本版不重新加、不做条件判断。
-              'address': ['172.19.0.1/30'],
+              // 0.1.45 follow-up：TUN 地址加回 v4＋v6 两段（0.1.43 的值）。
+              // 0.1.44 回滚到只有 v4 一段后，应用的 v6 流量根本进不
+              // 了隧道，浏览器查 IP 全显示 v4（0.1.44 上选 v6 入站，
+              // checkmyip / whoer / ipinfo / browserleaks 四个站全
+              // 是 v4；两台节点 v6 出站当场验过没问题，服务器侧没坏）。
+              // 0.1.43 全断的根因不是 TUN v6 本身，而是当时 DNS 写
+              // 死 prefer_ipv6、v6 流量不分节点全进隧道、撞上无 v6
+              // 的节点（如 9929，服务器侧报 `network is unreachable`）；
+              // 0.1.45 的 DNS 跟随就是 guard——选 v4 入站时 DNS 是
+              // prefer_ipv4，应用只解析 v4，不会有 v6 流量进隧道；
+              // 选 v6 入站才解析 v6。TUN 常驻双地址（全系统的门，不跟
+              // 入站切换），DNS 决定每个目标先试哪个族。
+              'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
               'stack': 'gvisor',
               'auto_route': true,
               'strict_route': true,
@@ -900,6 +894,36 @@ static SingboxConfigResult build(
     return first?.name;
   }
 
+  /// 本次选择对应的 DNS 解析策略（0.1.45：选哪个入站就走哪个）。
+  ///
+  /// 手动选了 v4 入站 → `prefer_ipv4`（双栈目标先试 v4，落地是 v4）；
+  /// 手动选了 v6 入站 → `prefer_ipv6`（双栈目标先试 v6，落地是 v6）。
+  /// 自动选择选中某个节点后同样跟节点族走（0.1.45 follow-up：自动
+  /// 选择挑中无 v6 的节点时若还回 prefer_ipv6，v6 流量进隧道撞上无
+  /// v6 的节点，就是 0.1.43 全断的重演）。只有没选节点、名字不在
+  /// 列表里（节点被跳过）时回 `prefer_ipv6`（现状默认）。
+  ///
+  /// [autoSelect] 保留只为调用点兼容，不再影响结果（0.1.45 第一版
+  /// 曾用它短路回 prefer_ipv6，follow-up 撤掉——自动选择本身不表达
+  /// v4/v6 偏好，但选中节点本身表达了）。
+  ///
+  /// v6 判定复用 [isIPv6Node]（地址含 `:`，或名字含 `-v6-`）：
+  /// 面板出的 v6 链接 server 是域名＋AAAA，不是字面量 v6 地址，
+  /// 只认地址会漏掉全部 v6 链接。
+  static String dnsStrategyForSelection(
+    List<Node> nodes,
+    String? selectedNodeName, {
+    bool autoSelect = false,
+  }) {
+    if (selectedNodeName == null) return 'prefer_ipv6';
+    for (final node in nodes) {
+      if (node.name == selectedNodeName) {
+        return isIPv6Node(node) ? 'prefer_ipv6' : 'prefer_ipv4';
+      }
+    }
+    return 'prefer_ipv6';
+  }
+
   /// 节点在配置里的出站 tag（测速认这个 tag，不是节点名）；
   /// 该节点生成时会被跳过（未知协议、缺 UUID、grpc 等）时返回 null，
   /// 测速方把它当“测速失败”标灰，不要拿名字去调 delay 接口
@@ -909,10 +933,8 @@ static SingboxConfigResult build(
   /// 所以同一个列表算出来的 tag 与配置里的 tag 一一对应。
   /// [target] 必须是 [nodes] 里的同一个对象（按 identity 认）。
   ///
-  /// 注意：返回的是节点自己的出站 tag，不是它所属的 fallback 组 tag
-  /// （成组节点在 selector 里占组 tag 一位，见 [build]）；测速调
-  /// delay 接口必须用节点自己的 tag，组 tag 没有 delay 数据。
-  /// 切换节点不要用这个：见 [selectorTagForNode]。
+  /// 测速调 delay 接口用节点自己的 tag。0.1.45 起它与
+  /// [selectorTagForNode] 是一回事（见下）。
   static String? tagForNode(List<Node> nodes, Node target) {
     for (final entry in _nodeTagEntries(nodes)) {
       if (identical(entry.node, target)) return entry.ownTag;
@@ -921,29 +943,24 @@ static SingboxConfigResult build(
   }
 
   /// 节点在 selector `Proxy` 里占的那一位 tag（切换节点与落盘默认
-  /// 选择认这个，不是 [tagForNode] 的出站 tag）；该节点生成时会被
-  /// 跳过时返回 null。
+  /// 选择认这个）；该节点生成时会被跳过时返回 null。
   ///
-  /// 成组节点（同名多入站，如 `测试机-reality-443-A` /
-  /// `测试机-hy2-443-A`）在 selector 里只占组 tag 一位（见 [build]），
-  /// 拿自身 tag 去 PUT `/proxies/Proxy` 时 Clash API 回 400
+  /// 0.1.45 起就是 [tagForNode] 的出站 tag：selector 里每条入站各占
+  /// 自己的一位，不再有组 tag。以前成组节点在 selector 里只占组 tag
+  /// 一位，拿自身 tag 去 PUT `/proxies/Proxy` 时 Clash API 回 400
   /// "Selector update error: not found"（真 sing-box 1.14.4 实测），
-  /// 这就是开着开关切节点报“核心没有响应”的根因——不是核心没响应，
-  /// 是名字不在组里。未成组节点返回自己的出站 tag。
-  static String? selectorTagForNode(List<Node> nodes, Node target) {
-    for (final entry in _nodeTagEntries(nodes)) {
-      if (identical(entry.node, target)) return entry.memberTag;
-    }
-    return null;
-  }
+  /// 那是开着开关切节点报“核心没有响应”的旧根因；组撤掉后不再有
+  /// 这回事。
+  static String? selectorTagForNode(List<Node> nodes, Node target) =>
+      tagForNode(nodes, target);
 
-  /// （节点，出站 tag，selector 成员 tag）三元组：与 [build] 同一套
-  /// 去重与成组规则（重名加 ` (2)`、同节点多入站成 urltest 组、
-  /// selector 里成组节点只占组 tag 一位），[tagForNode] 与
-  /// [selectorTagForNode] 都从这里取，算出来的 tag 不会与配置脱节。
-  /// 跳过的节点不在其中；[Node] 按 identity 认。
-  static List<({Node node, String ownTag, String memberTag})>
-  _nodeTagEntries(List<Node> nodes) {
+  /// （节点，出站 tag）二元组：与 [build] 同一套去重规则（重名加
+  /// ` (2)`），[tagForNode] 与 [selectorTagForNode] 都从这里取，
+  /// 算出来的 tag 不会与配置脱节。跳过的节点不在其中；
+  /// [Node] 按 identity 认。
+  static List<({Node node, String ownTag})> _nodeTagEntries(
+    List<Node> nodes,
+  ) {
     final usedTags = <String>{};
     final keptNodes = <Node>[];
     final nodeTags = <String>[];
@@ -954,31 +971,9 @@ static SingboxConfigResult build(
       keptNodes.add(node);
       nodeTags.add(tag);
     }
-    final groupMembers = <String, List<int>>{};
-    for (var i = 0; i < keptNodes.length; i++) {
-      final group = _groupName(keptNodes[i].name);
-      if (group == null) continue;
-      groupMembers.putIfAbsent(group, () => []).add(i);
-    }
-    groupMembers.removeWhere((_, members) => members.length < 2);
-    final memberTagByIndex = List<String>.generate(
-      keptNodes.length,
-      (i) => nodeTags[i],
-    );
-    for (final entry in groupMembers.entries) {
-      final groupTag = _uniqueTag(entry.key, usedTags);
-      usedTags.add(groupTag);
-      for (final i in entry.value) {
-        memberTagByIndex[i] = groupTag;
-      }
-    }
     return List.generate(
       keptNodes.length,
-      (i) => (
-        node: keptNodes[i],
-        ownTag: nodeTags[i],
-        memberTag: memberTagByIndex[i],
-      ),
+      (i) => (node: keptNodes[i], ownTag: nodeTags[i]),
     );
   }
 
@@ -1221,21 +1216,6 @@ static SingboxConfigResult build(
   }
 
   /// 同节点多入站的组名（切片 10）：备注名 `<节点名>-<入站 tag>` 里去掉
-  /// 末尾的入站 tag（以后端入站 tag 为准：reality-443、xhttp-443、
-  /// hy2-443、tuic-443、anytls-443、ss-8388、ss2022-*、socks-1080 等，
-  /// 另含 trojan/vless/vmess 以备面板以后按同规矩起名）。
-  /// 不带入站 tag 后缀的名字不成组，返回 null（例如 `智利-直连`）。
-  static String? _groupName(String name) {
-    final match = _inboundTagSuffix.firstMatch(name);
-    if (match == null) return null;
-    final group = match.group(1)!;
-    return group.isEmpty ? null : group;
-  }
-
-  static final _inboundTagSuffix = RegExp(
-    r'^(.+)-(ss2022|reality|xhttp|hy2|tuic|anytls|trojan|vless|vmess|ss|socks)-(.+)$',
-  );
-
   /// 跳过原因（与 [_nodeOutbound] 的 null 分支一一对应）。
   static String _skipReason(Node node) {
     if (node.protocol == NodeProtocol.unknown) return '未知协议';

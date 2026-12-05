@@ -1531,11 +1531,19 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 已经是当前节点时直接返回 true，不重复切。
   ///
   /// 切换认的是节点在 selector 里占的那一位 tag（见
-  /// [SingboxConfigBuilder.selectorTagForNode]）：成组节点（同名
-  /// 多入站）切的是组 tag，拿自身 tag 去 PUT 时 Clash API 回 400，
-  /// 不是核心没响应——失败原因要分清这两者。
+  /// [SingboxConfigBuilder.selectorTagForNode]）；0.1.45 起每条
+  /// 入站各占自己的一位，选哪个入站就切到哪个，不再有组 tag。
   /// PUT 成功后读回 `now` 确认：读不到不推翻 PUT 的结果，只在读回
   /// 的名字明确不是要切的节点时才报失败。
+  ///
+  /// DNS 跟随（0.1.45）：v4 入站与 v6 入站的解析策略不同
+  /// （见 [SingboxConfigBuilder.dnsStrategyForSelection]），切
+  /// 节点前后策略变了时要重建配置（`serviceReload`，闪断 1-2 秒，
+  /// 与 TUN/模式切换同一行为），只切 selector 换不了写死在配置
+  /// 里的 strategy；策略没变时仍只改磁盘 `default`、不重载。
+  /// 自动选择（[auto] 为 true）时策略同样跟选中的节点走，后台
+  /// 重测改选跨族（v4↔v6）时也会触发重建（follow-up：不然自动
+  /// 选中无 v6 的节点时 v6 流量进隧道会重演 0.1.43 全断）。
   Future<bool> selectNode(
     Node node, {
     String? reason,
@@ -1551,6 +1559,19 @@ class NodesNotifier extends Notifier<NodesState> {
       state = state.copyWith(selectionReason: '该节点暂不支持，无法选择');
       return false;
     }
+    // 切之前的策略：按旧选中名算（自动选择时同样跟旧选中节点的族
+    // 走；旧选中为空时默认 prefer_ipv6）。新旧策略按节点族算出来，
+    // 跨族才触发重建，同族不重建。
+    final oldStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
+      nodes,
+      state.selectedNodeName,
+      autoSelect: state.autoSelectEnabled,
+    );
+    final newStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
+      nodes,
+      node.name,
+      autoSelect: auto,
+    );
     final core = ref.read(coreServiceProvider);
     if (core.status == CoreStatus.started) {
       final api = ref.read(clashApiClientProvider);
@@ -1587,6 +1608,24 @@ class NodesNotifier extends Notifier<NodesState> {
     // 节点（见 SelectedNodeStore）。自动选择选中的也存，不然重启后
     // 恢复的会是更早的手动选择，等于在自动模式下硬塞回手动节点。
     await _persistSelection(node);
+    // DNS 跟随（0.1.45）：策略变了（v4↔v6）就重建配置换 strategy。
+    // 重建失败不推翻这次切换——节点本身已切过去且落盘了。失败提示
+    // 只在调用方没给 reason 时才写（手动点节点默认 reason 就是
+    // '已选择 X'）；自动选择传进来的 reason 是测速结论（延迟、共测
+    // 几个、失败几个），不能被这句盖掉——DNS 仍按旧策略跑（不影响
+    // 连通，只影响落地族），下次重建配置时再按新选择写 strategy。
+    if (oldStrategy != newStrategy) {
+      final rebuilt = await core.rebuildWithSelection(
+        node.name,
+        autoSelect: auto,
+      );
+      if (!rebuilt && reason == null) {
+        state = state.copyWith(
+          selectionReason:
+              '已选择 ${node.name}（解析策略未切换，重启后生效）',
+        );
+      }
+    }
     return true;
   }
 }

@@ -65,6 +65,9 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
     state = state.copyWith(switching: true, errorMessage: null);
     final nodes = ref.read(nodesProvider).nodes;
     final selected = ref.read(nodesProvider).selectedNodeName;
+    // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
+    // autoSelect 只保留透传），两次 apply（切换与回滚）都带上。
+    final autoSelect = ref.read(nodesProvider).autoSelectEnabled;
     final core = ref.read(coreServiceProvider);
     // 自定义规则与 TUN 开关跟着模式一起进配置：模式切换不能把
     // 设置页配好的规则与 TUN 丢掉；回滚那次同样要带。
@@ -80,6 +83,7 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
         // 带着当前选中的节点生成配置：模式切换不能把节点页选过的节点
         // 换回默认规则；回滚那次同样要带。
         selectedNodeName: selected,
+        autoSelect: autoSelect,
         customRules: customRules,
         tunEnabled: tunEnabled,
         lanProxy: lan.enabled,
@@ -109,6 +113,7 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
           nodes,
           mode: prev,
           selectedNodeName: selected,
+          autoSelect: autoSelect,
           customRules: customRules,
           tunEnabled: tunEnabled,
           lanProxy: lan.enabled,

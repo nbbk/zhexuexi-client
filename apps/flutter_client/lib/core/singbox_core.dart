@@ -172,6 +172,9 @@ class CoreService {
   List<Node>? _lastAppliedNodes;
   RoutingMode _lastApplyMode = RoutingMode.rule;
   String? _lastSelectedNodeName;
+  // 上次 apply 时自动选择模式是否开着（0.1.45）：端口跳跃重试按
+  // 同一套参数重建配置时要带上，不然 DNS 策略会被悄悄改回默认。
+  bool _lastAutoSelect = false;
   List<CustomRule> _lastCustomRules = const [];
   bool _lastTunEnabled = false;
   bool _lastLanProxy = false;
@@ -385,6 +388,10 @@ class CoreService {
     List<Node> nodes, {
     RoutingMode mode = RoutingMode.rule,
     String? selectedNodeName,
+    // 自动选择模式（0.1.45）：只说明本次选择来自自动选择；DNS 策略
+    // 不由它定，只跟选中的节点走（follow-up：自动选择选中节点后
+    // 策略同样跟节点族走，见 [SingboxConfigBuilder]）。
+    bool autoSelect = false,
     List<CustomRule> customRules = const [],
     bool tunEnabled = false,
     bool lanProxy = false,
@@ -424,6 +431,7 @@ class CoreService {
       nodes,
       mode: mode,
       selectedNodeName: selectedNodeName,
+      autoSelect: autoSelect,
       customRules: customRules,
       geoipDbPath: geoipDbPath,
       geositeDbPath: geositeDbPath,
@@ -456,6 +464,7 @@ class CoreService {
     _lastAppliedNodes = nodes;
     _lastApplyMode = mode;
     _lastSelectedNodeName = selectedNodeName;
+    _lastAutoSelect = autoSelect;
     _lastCustomRules = customRules;
     _lastTunEnabled = tunEnabled;
     _lastLanProxy = lanProxy;
@@ -471,6 +480,34 @@ class CoreService {
       skipped: built.skipped,
       nodeCount: _appliedNodeCount,
     );
+  }
+
+  /// 用上次 apply 的同一套参数、只换选中节点重建配置（0.1.45）。
+  ///
+  /// 供切节点时 DNS 策略要跟着换（v4↔v6）时调：Clash API 切
+  /// selector 换不了写死在配置里的 DNS strategy。未 apply 过
+  /// （本进程内还没生成过配置）时返回 false，调用方回落到只改
+  /// 磁盘 selector default。重建会闪断 1-2 秒（serviceReload），
+  /// 与 TUN/模式切换同一行为。
+  Future<bool> rebuildWithSelection(
+    String? selectedNodeName, {
+    bool autoSelect = false,
+  }) async {
+    final nodes = _lastAppliedNodes;
+    if (nodes == null) return false;
+    final result = await applyNodes(
+      nodes,
+      mode: _lastApplyMode,
+      selectedNodeName: selectedNodeName,
+      autoSelect: autoSelect,
+      customRules: _lastCustomRules,
+      tunEnabled: _lastTunEnabled,
+      lanProxy: _lastLanProxy,
+      lanProxyPort: _lastLanProxyPort,
+      lanProxyUsername: _lastLanProxyUsername,
+      lanProxyPassword: _lastLanProxyPassword,
+    );
+    return result.ok;
   }
 
   /// 生成配置用的跳跃生效端口表（0.1.42，②）：去重键→端口。
@@ -692,6 +729,7 @@ class CoreService {
         nodes,
         mode: _lastApplyMode,
         selectedNodeName: _lastSelectedNodeName,
+        autoSelect: _lastAutoSelect,
         customRules: _lastCustomRules,
         tunEnabled: _lastTunEnabled,
         lanProxy: _lastLanProxy,
@@ -714,27 +752,17 @@ class CoreService {
     return false;
   }
 
-  /// 当前默认出站对应的节点（0.1.42，②）。
+  /// 当前默认出站对应的节点（0.1.42，②；0.1.45 简化）。
   ///
-  /// 拨测 tag 是配置里 selector `Proxy` 的 default：未成组节点就
-  /// 是自己的出站 tag；成组节点（同名多入站）是组名，组内找带跳跃
-  /// 段的 HY2/TUIC 成员（组内 VLESS 成员不通时换 HY2 端口救不了它，
-  /// 但换了也无害——urltest 会重选，预算只有 3 次，失败文案照实报
-  /// “已尝试 N 个端口”）。
+  /// 拨测 tag 是配置里 selector `Proxy` 的 default；0.1.45 起
+  /// selector 钉死入站，default 永远是某个入站自己的出站 tag，
+  /// 第一轮直接命中。第二轮（组 tag 回落）已死：以前成组节点
+  /// 的 default 是组名，组内找带跳跃段的 HY2/TUIC 成员；组撤掉
+  /// 后 probeTag 不再可能是组名，删掉——顺带更准：以前选中的
+  /// VLESS 节点也会莫名其妙触发 HY2 端口跳跃，现在不会了。
   Node? _nodeForProbeTag(List<Node> nodes, String probeTag) {
     for (final node in nodes) {
       if (SingboxConfigBuilder.tagForNode(nodes, node) == probeTag) {
-        return node;
-      }
-    }
-    for (final node in nodes) {
-      if (SingboxConfigBuilder.selectorTagForNode(nodes, node) !=
-          probeTag) {
-        continue;
-      }
-      if ((node.protocol == NodeProtocol.hysteria2 ||
-              node.protocol == NodeProtocol.tuic) &&
-          node.hopRange != null) {
         return node;
       }
     }
@@ -825,14 +853,12 @@ class CoreService {
   }
 
   /// 拨测用的出站 tag：当前配置里 selector `Proxy` 的默认出站，
-  /// 是什么就拨什么——组 tag 直接拨，不再沿成员表解到叶子。
-  ///
-  /// 真 sing-box 1.14.4 本地实测：`GET /proxies/{组 tag}/delay`
-  /// 返回组内当前选用（urltest 的 `now` / selector 的 `now`）的
-  /// 延迟；旧写法拨 `members.first`，成组（twin）节点时它不一定
-  /// 是组实际选用的入站，测的不是当前生效的路。没有已写入配置、
-  /// 没有 Proxy 组、或没有默认出站时返回 null（调用方跳过拨测，
-  /// 不误报）。
+  /// 是什么就拨什么。0.1.45 起默认出站就是钉死的入站自己的 tag，
+  /// 拨它测的就是当前生效的路；以前默认出站可能是组 tag，拨组
+  /// 返回的是组内当前选用（urltest 的 `now`）的延迟，旧写法拨
+  /// `members.first` 反而不一定是组实际选用的入站。没有已写入
+  /// 配置、没有 Proxy 组、或没有默认出站时返回 null（调用方跳过
+  /// 拨测，不误报）。
   String? _egressProbeTag() {
     final json = _currentConfigJson;
     if (json == null) return null;

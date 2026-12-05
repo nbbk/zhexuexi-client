@@ -872,10 +872,11 @@ void main() {
     expect(core.persistedTags, isEmpty);
   });
 
-  test('手动点成组节点（问题 7）：PUT 与落盘用的都是组 tag', () async {
+  test('手动点多入站节点（0.1.45）：PUT 与落盘用的都是该入站自己的 tag', () async {
     core.statusValue = CoreStatus.started;
-    // 双胞胎 A/B：三条入站同属一个节点，selector 里只占组 tag 一位。
-    // 地址各不相同（合并按内容去重，同地址＋同 UUID 算同一条）。
+    // 三条入站同属一个节点；0.1.45 起 selector 里每条入站各占自己
+    // 的一位，不再归成组 tag。地址各不相同（合并按内容去重，
+    // 同地址＋同 UUID 算同一条）。
     subscription.nodes = [
       _node('测试机-reality-443-A', NodeSource.direct, address: '203.0.113.1'),
       _node('测试机-reality-443-B', NodeSource.relay, address: '203.0.113.2'),
@@ -891,10 +892,11 @@ void main() {
     expect(await notifier.selectNode(target), isTrue);
     final state = container.read(nodesProvider);
     expect(state.selectedNodeName, '测试机-reality-443-A');
-    // 以前这里 PUT 的是自身 tag，sing-box 回 400、界面报“核心没有响应”；
-    // 现在 PUT 组 tag，落盘的默认选择也是组 tag。
-    expect(putBodies, ['{"name":"测试机"}']);
-    expect(core.persistedTags, ['测试机']);
+    // 0.1.45：PUT 的就是该入站自己的 tag（以前是组 tag '测试机'；
+    // 再以前 PUT 自身 tag 时 sing-box 回 400、界面报“核心没有响应”。
+    // 组撤掉后，点哪条入站就切哪条，不再有组 tag 这回事。
+    expect(putBodies, ['{"name":"测试机-reality-443-A"}']);
+    expect(core.persistedTags, ['测试机-reality-443-A']);
   });
 
   test('一键测速：504 标“超时不可达”，503 标“连接失败”', () async {

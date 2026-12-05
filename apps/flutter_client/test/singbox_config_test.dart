@@ -1058,8 +1058,10 @@ void main() {
       expect(SingboxConfigBuilder.tagForNode(nodes, ok), '智利-直连');
     });
 
-    test('selectorTagForNode（问题 7）：成组节点取组 tag，未成组取自身 tag', () {
-      // 双胞胎 A/B：同名多入站成 urltest 组，selector 里只占组 tag 一位。
+    test('selectorTagForNode（0.1.45）：每条入站各占自己的一位，不再是组 tag', () {
+      // 0.1.45 起 selector 钉死入站：同节点多入站不再归成 urltest 组，
+      // 选哪个入站就切哪个的出站 tag（以前只占组 tag 一位，拿自身
+      // tag 去 PUT 会 400）。
       final realityA = node('测试机-reality-443-A', NodeSource.direct);
       final realityB = node('测试机-reality-443-B', NodeSource.relay);
       final hy2A = node('测试机-hy2-443-A', NodeSource.direct);
@@ -1070,18 +1072,18 @@ void main() {
         SingboxConfigBuilder.tagForNode(nodes, realityA),
         '测试机-reality-443-A',
       );
-      // 切换认组 tag（selector 成员只有组 tag，PUT 自身 tag 会 400）。
+      // 切换认的就是自身 tag（与 tagForNode 同一个值）。
       expect(
         SingboxConfigBuilder.selectorTagForNode(nodes, realityA),
-        '测试机',
+        '测试机-reality-443-A',
       );
       expect(
         SingboxConfigBuilder.selectorTagForNode(nodes, realityB),
-        '测试机',
+        '测试机-reality-443-B',
       );
       expect(
         SingboxConfigBuilder.selectorTagForNode(nodes, hy2A),
-        '测试机',
+        '测试机-hy2-443-A',
       );
       expect(
         SingboxConfigBuilder.selectorTagForNode(nodes, single),
@@ -1090,8 +1092,15 @@ void main() {
       // 和 build() 的 selector 成员、default 对得上。
       final built = SingboxConfigBuilder.build(nodes);
       final byTag = _outboundsByTag(built.config);
-      expect(byTag['Proxy']!['outbounds'], ['测试机', '智利-直连']);
-      expect(byTag['Proxy']!['default'], '测试机');
+      expect(byTag['Proxy']!['outbounds'], [
+        '测试机-reality-443-A',
+        '测试机-reality-443-B',
+        '测试机-hy2-443-A',
+        '智利-直连',
+      ]);
+      expect(byTag['Proxy']!['default'], '测试机-reality-443-A');
+      // 没有 per-node urltest 组了。
+      expect(byTag.containsKey('测试机'), isFalse);
     });
 
     test('selectorTagForNode：生成时会被跳过的节点返回 null', () {
@@ -1306,19 +1315,21 @@ void main() {
       final tun =
           (on.config['inbounds'] as List)[1] as Map<String, dynamic>;
       expect(tun['stack'], 'gvisor');
-      // 0.1.44：地址改回只有 v4 一段（回滚 0.1.43 的 v6 段；0.1.43
-      // 曾改成两段列表，Windows 真机 TUN 全断）。string 或 list 都认，
-      // 这里固定写一段列表。
-      expect(tun['address'], ['172.19.0.1/30']);
+      // 0.1.45 follow-up：地址加回 v4＋v6 两段（0.1.43 的值；0.1.44
+      // 曾回滚到只有 v4 一段）。string 或 list 都认，这里固定写两段
+      // 列表。
+      expect(tun['address'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
       expect(tun['strict_route'], isTrue);
       expect(tun['mtu'], 1500);
     });
 
-    test('TUN 地址只有 v4 一段，不含 IPv6 段（0.1.44 回滚 0.1.43 的 v6 段）', () {
-      // 0.1.43 补的 v6 ULA 段让 Windows 真机 TUN 一开就全断（v4 测速
-      // 有数字但没流量、v6 节点直接失败，0.1.42 全部正常）；0.1.44 改
-      // 回只有 v4 一段，与 0.1.42 行为一致。以后再加 v6 段必须先过
-      // Windows 真机验证。
+    test('TUN 地址是 v4＋v6 两段（0.1.45 follow-up 加回 v6 段）', () {
+      // 0.1.44 回滚到只有 v4 一段后，应用的 v6 流量根本进不了隧道，
+      // 浏览器查 IP 全显示 v4（0.1.44 上选 v6 入站，四个查 IP 的站
+      // 全是 v4）。0.1.43 全断的根因不是 TUN v6 本身，而是当时 DNS
+      // 写死 prefer_ipv6、v6 流量不分节点全进隧道撞上无 v6 的节点；
+      // 0.1.45 的 DNS 跟随就是 guard（选 v4 入站时 prefer_ipv4，
+      // 应用只解析 v4，不会有 v6 流量进隧道），所以 v6 段可以加回来。
       final on = SingboxConfigBuilder.build(
         [ruleNode('甲-直连', NodeSource.direct)],
         tunEnabled: true,
@@ -1326,9 +1337,10 @@ void main() {
       final tun =
           (on.config['inbounds'] as List)[1] as Map<String, dynamic>;
       final addresses = tun['address'] as List;
-      expect(addresses.length, 1);
+      expect(addresses.length, 2);
       expect(addresses[0], '172.19.0.1/30');
-      expect((addresses[0] as String).contains(':'), isFalse);
+      expect(addresses[1], 'fdfe:dcba:9876::1/126');
+      expect((addresses[1] as String).contains(':'), isTrue);
       // 其余 TUN 字段不动：gvisor 栈、自动路由、严格路由、MTU 1500。
       expect(tun['stack'], 'gvisor');
       expect(tun['auto_route'], isTrue);
@@ -1385,7 +1397,7 @@ void main() {
     });
   });
 
-  group('切片 10：REALITY / AnyTLS / SOCKS5 出站与同节点 fallback 组', () {
+  group('切片 10：REALITY / AnyTLS / SOCKS5 出站（0.1.45：同节点 fallback 组已撤）', () {
     // 契约样例（~/workspace/slice10-fixtures/contract.md）：先解析
     // 再生成，出站与分组必须与契约一致。
     const contractBase64 =
@@ -1442,25 +1454,25 @@ void main() {
       });
     });
 
-    test('契约三节点：urltest 组名就是节点名，成员是三个入站', () {
+    test('契约三节点（0.1.45）：不再成 urltest 组，selector 各占一位', () {
       final result = SingboxConfigBuilder.build(contractNodes());
       final byTag = _outboundsByTag(result.config);
 
-      final group = byTag['example-node']!;
-      expect(group['type'], 'urltest');
-      expect(group['outbounds'], [
+      // 0.1.45 起同节点多入站不再归成 urltest 组（组名就是节点名的
+      // 那个组撤了）：组内自动切入站会盖掉用户点的入站（用户
+      // 2026-12-05 真机报：选了 hy2-443-A，流量走了 hy2-443-v6-A）。
+      expect(byTag.containsKey('example-node'), isFalse);
+
+      // selector 里每条入站各占自己的一位，默认是第一个直连入站
+      // 自己的 tag。
+      final proxy = byTag['Proxy']!;
+      expect(proxy['type'], 'selector');
+      expect(proxy['outbounds'], [
         'example-node-reality-443',
         'example-node-anytls-443',
         'example-node-socks-1080',
       ]);
-      expect(group['url'], 'http://www.gstatic.com/generate_204');
-      expect(group['interval'], '5m');
-
-      // selector 里该节点只占组 tag 一位，默认就是组 tag。
-      final proxy = byTag['Proxy']!;
-      expect(proxy['type'], 'selector');
-      expect(proxy['outbounds'], ['example-node']);
-      expect(proxy['default'], 'example-node');
+      expect(proxy['default'], 'example-node-reality-443');
 
       // '自动选择' 仍列全部节点自己的 tag（原有行为）。
       final auto = byTag['自动选择']!;
@@ -1471,7 +1483,7 @@ void main() {
       ]);
     });
 
-    test('单个入站的节点不成组，直接进 selector', () {
+    test('单个入站的节点直接进 selector（0.1.45：本来就没有组）', () {
       final nodes = [
         parseNodeLink(
           'vless://11111111-2222-3333-4444-555555555555@203.0.113.1:443'
@@ -1488,7 +1500,7 @@ void main() {
       expect(byTag['Proxy']!['default'], 'example-node-reality-443');
     });
 
-    test('成组节点＋未成组节点混排：selector 按顺序列组与单节点', () {
+    test('多入站节点＋单入站节点混排（0.1.45）：selector 按顺序列全部入站', () {
       final nodes = [
         ...contractNodes(),
         Node(
@@ -1505,18 +1517,24 @@ void main() {
       final result = SingboxConfigBuilder.build(nodes);
       expect(result.skipped, isEmpty);
       final byTag = _outboundsByTag(result.config);
-      expect(byTag['Proxy']!['outbounds'], ['example-node', '智利-直连']);
-      // 默认选第一个直连节点：契约三节点都是直连来源，第一个是组 tag。
-      expect(byTag['Proxy']!['default'], 'example-node');
+      expect(byTag['Proxy']!['outbounds'], [
+        'example-node-reality-443',
+        'example-node-anytls-443',
+        'example-node-socks-1080',
+        '智利-直连',
+      ]);
+      // 默认选第一个直连节点：契约三节点都是直连来源，第一个是
+      // reality 入站自己的 tag。
+      expect(byTag['Proxy']!['default'], 'example-node-reality-443');
     });
 
-    test('selectedNodeName 指向成组节点时默认就是组 tag', () {
+    test('selectedNodeName 指向某入站时默认就是该入站自己的 tag', () {
       final result = SingboxConfigBuilder.build(
         contractNodes(),
         selectedNodeName: 'example-node-anytls-443',
       );
       final byTag = _outboundsByTag(result.config);
-      expect(byTag['Proxy']!['default'], 'example-node');
+      expect(byTag['Proxy']!['default'], 'example-node-anytls-443');
     });
 
     test('REALITY 指纹缺省时按 chrome 写；无 flow 时不写 flow', () {
@@ -1556,6 +1574,152 @@ void main() {
       expect(result.skipped, ['example-node-socks-1080：缺少 SOCKS5 用户名']);
       final byTag = _outboundsByTag(result.config);
       expect(byTag.containsKey('example-node-socks-1080'), isFalse);
+    });
+  });
+
+  group('0.1.45：选哪个入站就走哪个（钉死入站＋DNS 跟随）', () {
+    // 用户 2026-12-05 真机报：选了测试机-hy2-443-A（v4），日志里
+    // Telegram 流量却走了测试机-hy2-443-v6-A——多入站节点归成
+    // urltest 组、组内自动切入站，再加上 DNS 写死 prefer_ipv6，
+    // 选 v4 也不落地 v4。
+
+    Node v4Hy2() => Node(
+      name: '测试机-hy2-443-A',
+      protocol: NodeProtocol.hysteria2,
+      address: '203.0.113.1',
+      port: 443,
+      source: NodeSource.direct,
+      uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+      tls: true,
+      sni: 'example.com',
+      alpn: 'h3',
+    );
+
+    // v6 的真实形态：server 是域名＋AAAA，不是字面量 v6 地址；
+    // 名字里的 -v6-（在 A/B 前）是 v6 判定的另一路。
+    Node v6Hy2() => Node(
+      name: '测试机-hy2-443-v6-A',
+      protocol: NodeProtocol.hysteria2,
+      address: 'hy2test.930327.xyz',
+      port: 443,
+      source: NodeSource.direct,
+      uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+      tls: true,
+      sni: 'example.com',
+      alpn: 'h3',
+    );
+
+    String dnsStrategy(Map<String, dynamic> config) =>
+        (config['dns'] as Map<String, dynamic>)['strategy'] as String;
+
+    test('选 v4 入站：selector 默认是该入站 tag，strategy 是 prefer_ipv4', () {
+      final nodes = [v4Hy2(), v6Hy2()];
+      final result = SingboxConfigBuilder.build(
+        nodes,
+        selectedNodeName: '测试机-hy2-443-A',
+      );
+      final byTag = _outboundsByTag(result.config);
+      expect(byTag['Proxy']!['default'], '测试机-hy2-443-A');
+      expect(byTag['Proxy']!['outbounds'], [
+        '测试机-hy2-443-A',
+        '测试机-hy2-443-v6-A',
+      ]);
+      expect(dnsStrategy(result.config), 'prefer_ipv4');
+    });
+
+    test('选 v6 入站（域名＋-v6- 名）：selector 默认是该入站 tag，strategy 是 prefer_ipv6', () {
+      final nodes = [v4Hy2(), v6Hy2()];
+      final result = SingboxConfigBuilder.build(
+        nodes,
+        selectedNodeName: '测试机-hy2-443-v6-A',
+      );
+      final byTag = _outboundsByTag(result.config);
+      expect(byTag['Proxy']!['default'], '测试机-hy2-443-v6-A');
+      expect(dnsStrategy(result.config), 'prefer_ipv6');
+    });
+
+    test('自动选择：选中节点后 strategy 跟节点族走，没选才默认 prefer_ipv6', () {
+      final nodes = [v4Hy2(), v6Hy2()];
+      // 0.1.45 follow-up：自动选择挑中 v4 入站就 prefer_ipv4，挑中
+      // v6 入站就 prefer_ipv6——不然自动选中无 v6 的节点时，v6 流量
+      // 进隧道撞上无 v6 的节点，就是 0.1.43 全断的重演。
+      final autoV4 = SingboxConfigBuilder.build(
+        nodes,
+        selectedNodeName: '测试机-hy2-443-A',
+        autoSelect: true,
+      );
+      expect(_outboundsByTag(autoV4.config)['Proxy']!['default'], '测试机-hy2-443-A');
+      expect(dnsStrategy(autoV4.config), 'prefer_ipv4');
+      final autoV6 = SingboxConfigBuilder.build(
+        nodes,
+        selectedNodeName: '测试机-hy2-443-v6-A',
+        autoSelect: true,
+      );
+      expect(_outboundsByTag(autoV6.config)['Proxy']!['default'], '测试机-hy2-443-v6-A');
+      expect(dnsStrategy(autoV6.config), 'prefer_ipv6');
+      // 没选节点时才是默认规则＋prefer_ipv6。
+      final none = SingboxConfigBuilder.build(nodes);
+      expect(_outboundsByTag(none.config)['Proxy']!['default'], '测试机-hy2-443-A');
+      expect(dnsStrategy(none.config), 'prefer_ipv6');
+    });
+
+    test('dnsStrategyForSelection：名字不在列表里回 prefer_ipv6；字面量 v6 地址认 v6', () {
+      final nodes = [v4Hy2(), v6Hy2()];
+      expect(
+        SingboxConfigBuilder.dnsStrategyForSelection(
+          nodes,
+          '不存在的节点',
+        ),
+        'prefer_ipv6',
+      );
+      expect(
+        SingboxConfigBuilder.dnsStrategyForSelection(nodes, null),
+        'prefer_ipv6',
+      );
+      // 字面量 v6 地址（地址含 :）同样认 v6，不依赖名字。
+      final literalV6 = Node(
+        name: '美国01-reality-443-A',
+        protocol: NodeProtocol.vless,
+        address: '2602:f7a3:0:900::a',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'example.com',
+      );
+      expect(
+        SingboxConfigBuilder.dnsStrategyForSelection(
+          [literalV6],
+          '美国01-reality-443-A',
+        ),
+        'prefer_ipv6',
+      );
+      // 0.1.45 follow-up：autoSelect 不再短路——自动选择选中节点后
+      // 同样跟节点族走；只有没选中时才默认 prefer_ipv6。
+      expect(
+        SingboxConfigBuilder.dnsStrategyForSelection(
+          nodes,
+          '测试机-hy2-443-A',
+          autoSelect: true,
+        ),
+        'prefer_ipv4',
+      );
+      expect(
+        SingboxConfigBuilder.dnsStrategyForSelection(
+          nodes,
+          '测试机-hy2-443-v6-A',
+          autoSelect: true,
+        ),
+        'prefer_ipv6',
+      );
+      expect(
+        SingboxConfigBuilder.dnsStrategyForSelection(
+          nodes,
+          null,
+          autoSelect: true,
+        ),
+        'prefer_ipv6',
+      );
     });
   });
 
