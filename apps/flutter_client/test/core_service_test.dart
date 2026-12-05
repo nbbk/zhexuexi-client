@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
 import 'package:zhexuexi_client/core/geoip_database.dart';
+import 'package:zhexuexi_client/core/hop_ports.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/routing_mode.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
@@ -212,6 +213,41 @@ Node _node(String name, {NodeSource source = NodeSource.direct}) => Node(
   sni: 'example.com',
 );
 
+/// HY2 节点（0.1.42，②）：带或不带跳跃段由 [hopPorts] 定。
+Node _hy2Node(String name, {String? hopPorts}) => Node(
+  name: name,
+  protocol: NodeProtocol.hysteria2,
+  address: '203.0.113.1',
+  port: 443,
+  source: NodeSource.direct,
+  uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+  tls: true,
+  sni: 'example.com',
+  alpn: 'h3',
+  hopPorts: hopPorts,
+);
+
+/// 跳跃落盘 fake（0.1.42，②）：内存 map，不碰 SharedPreferences。
+class _FakeHopPortStore extends HopPortStore {
+  final map = <String, int>{};
+
+  @override
+  Future<Map<String, int>> readAll() async => Map.of(map);
+
+  @override
+  Future<int?> readPort(String dedupKey) async => map[dedupKey];
+
+  @override
+  Future<void> writePort(String dedupKey, int port) async {
+    map[dedupKey] = port;
+  }
+
+  @override
+  Future<void> clearPort(String dedupKey) async {
+    map.remove(dedupKey);
+  }
+}
+
 /// 让广播流的事件送达监听方。
 Future<void> _pumpEvents() async {
   await Future<void>.delayed(Duration.zero);
@@ -253,6 +289,7 @@ void main() {
     Duration sampleInterval = const Duration(seconds: 20),
     WindowsPortOwner? portOwner,
     GeoipDatabase? geoipDatabase,
+    HopPortStore? hopPortStore,
   }) => CoreService(
     plugin: plugin,
     validator: validator,
@@ -267,6 +304,7 @@ void main() {
     sampleInterval: sampleInterval,
     portOwner: portOwner,
     geoipDatabase: geoipDatabase ?? fakeGeoip,
+    hopPortStore: hopPortStore,
   );
 
   group('applyNodes', () {
@@ -1155,6 +1193,201 @@ void main() {
       expect(service.lastError, '核心崩溃');
       expect(plugin.startCalls, 1);
       expect(owner.killCalls, 0);
+      service.dispose();
+    });
+  });
+
+  group('0.1.42，②：端口跳跃重试', () {
+    // 跳跃重试的拨测链比普通探活长（重建＋重载＋再拨），等 500ms 再断言。
+    Future<void> waitHop() async {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+
+    Map<String, dynamic> hy2Outbound() {
+      final decoded =
+          jsonDecode(File(configPath).readAsStringSync())
+              as Map<String, dynamic>;
+      final outbounds = decoded['outbounds'] as List;
+      return (outbounds.cast<Map<String, dynamic>>()).firstWhere(
+        (ob) => ob['type'] == 'hysteria2',
+      );
+    }
+
+    test('拨测失败换端口后通：重建一次、落盘端口、探活清掉', () async {
+      fakeApi.delayQueue.addAll([
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+      ]);
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      final node = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
+      final seen = <ProbeState>[];
+      final sub = service.probeStream.listen(seen.add);
+      await service.applyNodes([node]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(service.status, CoreStatus.started);
+      expect(service.probeFailed, isFalse);
+      // 只换了一次端口（第 3 次拨测就通了）。
+      expect(plugin.reloadCalls, 1);
+      expect(fakeApi.delayCalls, 3);
+      // 落盘端口在段内、不是主端口；配置里的出站用的就是它。
+      final port = store.map[node.dedupKey];
+      expect(port, isNotNull);
+      expect(port!, greaterThanOrEqualTo(21000));
+      expect(port, lessThanOrEqualTo(30000));
+      expect(port, isNot(443));
+      expect(hy2Outbound()['server_port'], port);
+      // 重试时探活流推过换端口提示（不是静默重建）。
+      expect(seen.any((s) => s.hopStatus != null), isTrue);
+      expect(
+        seen.firstWhere((s) => s.hopStatus != null).hopStatus,
+        contains('正在尝试跳跃端口 $port'),
+      );
+      await sub.cancel();
+      service.dispose();
+    });
+
+    test('3 次都失败：重建 3 次、报“已尝试 4 个端口”', () async {
+      fakeApi.delayResult = const ProxyDelayResult(
+        failure: ProxyDelayFailure.failed,
+      );
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      final node = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
+      await service.applyNodes([node]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(service.status, CoreStatus.started);
+      expect(service.probeFailed, isTrue);
+      expect(service.lastProbeError, contains('已尝试 4 个端口'));
+      // 主端口拨测 2 次＋3 次跳跃各拨 1 次；每次跳跃都重建一次。
+      expect(fakeApi.delayCalls, 5);
+      expect(plugin.reloadCalls, 3);
+      // 3 个跳跃端口各不相同、都在段内。
+      expect(store.map.length, 1);
+      final port = store.map[node.dedupKey]!;
+      expect(port, greaterThanOrEqualTo(21000));
+      expect(port, lessThanOrEqualTo(30000));
+      service.dispose();
+    });
+
+    test('再 start 一轮：跳跃预算清零，又能换 3 次端口', () async {
+      fakeApi.delayResult = const ProxyDelayResult(
+        failure: ProxyDelayFailure.failed,
+      );
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      final node = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
+      await service.applyNodes([node]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(plugin.reloadCalls, 3);
+      expect(service.probeFailed, isTrue);
+      // 新一轮显式启动：预算清零（不是沿用上一轮已用完的 3 次）。
+      await service.start();
+      await waitHop();
+      expect(plugin.reloadCalls, 6);
+      expect(service.probeFailed, isTrue);
+      service.dispose();
+    });
+
+    test('非跳跃节点不重试：VLESS 与无段 HY2 都只记拨测失败', () async {
+      fakeApi.delayResult = const ProxyDelayResult(
+        failure: ProxyDelayFailure.failed,
+      );
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      await service.applyNodes([_node('甲-直连')]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(service.probeFailed, isTrue);
+      expect(service.lastProbeError, contains('代理出站拨测失败'));
+      expect(plugin.reloadCalls, 0);
+      expect(store.map, isEmpty);
+      service.dispose();
+
+      // 无段 HY2 同样不重试。
+      final service2 = makeService(hopPortStore: store);
+      await service2.init();
+      await service2.applyNodes([_hy2Node('乙-hy2-443-A')]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(service2.probeFailed, isTrue);
+      expect(plugin.reloadCalls, 0);
+      expect(store.map, isEmpty);
+      service2.dispose();
+    });
+
+    test('拨测通过时不换端口：落盘为空、配置走主端口', () async {
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      final node = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
+      await service.applyNodes([node]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(service.probeFailed, isFalse);
+      expect(plugin.reloadCalls, 0);
+      expect(store.map, isEmpty);
+      expect(hy2Outbound()['server_port'], 443);
+      service.dispose();
+    });
+
+    test('落盘端口下次生成即用（只在失败时换）', () async {
+      fakeApi.delayQueue.addAll([
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+      ]);
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      final node = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
+      await service.applyNodes([node]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(service.probeFailed, isFalse);
+      final port = store.map[node.dedupKey]!;
+      service.dispose();
+
+      // 新 service、同一份落盘：生成时直接用落盘端口，不回主端口。
+      final service2 = makeService(hopPortStore: store);
+      await service2.init();
+      await service2.applyNodes([node]);
+      expect(hy2Outbound()['server_port'], port);
+      service2.dispose();
+    });
+
+    test('成组节点（twin）：组内 HY2 成员可跳跃', () async {
+      fakeApi.delayQueue.addAll([
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+        const ProxyDelayResult(failure: ProxyDelayFailure.timeout),
+      ]);
+      final store = _FakeHopPortStore();
+      final service = makeService(hopPortStore: store);
+      await service.init();
+      final vless = _node('甲-reality-443-A');
+      final hy2 = _hy2Node('甲-hy2-443-A', hopPorts: '21000-30000');
+      await service.applyNodes([vless, hy2]);
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      await waitHop();
+      expect(service.probeFailed, isFalse);
+      expect(plugin.reloadCalls, 1);
+      final port = store.map[hy2.dedupKey];
+      expect(port, isNotNull);
+      expect(hy2Outbound()['server_port'], port);
       service.dispose();
     });
   });

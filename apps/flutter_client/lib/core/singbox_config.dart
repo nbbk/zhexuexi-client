@@ -303,6 +303,11 @@ static SingboxConfigResult build(
   int lanProxyPort = mixedPort,
   String? lanProxyUsername,
   String? lanProxyPassword,
+  // 端口跳跃生效端口（0.1.42，②）：去重键→端口，只 HY2/TUIC 用。
+  // 平时为空（各节点走主端口）；拨测失败换端口后由核心重建时传进来。
+  // 守卫在 [_effectivePort]：节点没有合规跳跃段、或落盘端口落在段外
+  // 时一律回主端口，不让脏数据写进配置。
+  Map<String, int> hopPortOverrides = const {},
 }) {
     final skipped = <String>[];
     final outbounds = <Map<String, dynamic>>[];
@@ -312,7 +317,7 @@ static SingboxConfigResult build(
 
     for (final node in nodes) {
       final tag = _uniqueTag(node.name, usedTags);
-      final outbound = _nodeOutbound(node, tag);
+      final outbound = _nodeOutbound(node, tag, hopPortOverrides: hopPortOverrides);
       if (outbound == null) {
         skipped.add('${node.name}：${_skipReason(node)}');
         continue;
@@ -971,7 +976,13 @@ static SingboxConfigResult build(
   }
 
   /// 单个节点转出站；转不了返回 null（原因见 [_skipReason]）。
-  static Map<String, dynamic>? _nodeOutbound(Node node, String tag) {
+  /// [hopPortOverrides]（0.1.42，②）：去重键→生效端口，只 HY2/TUIC
+  /// 用（见 [_effectivePort] 的守卫）；其余协议即使传了也忽略。
+  static Map<String, dynamic>? _nodeOutbound(
+    Node node,
+    String tag, {
+    Map<String, int> hopPortOverrides = const {},
+  }) {
     final credential = node.uuidOrPassword;
     if (credential == null || credential.isEmpty) return null;
     // VLESS/VMess/Trojan 用传输对象；grpc 暂不支持（节点模型没有
@@ -1027,7 +1038,9 @@ static SingboxConfigResult build(
         'type': 'hysteria2',
         'tag': tag,
         'server': node.address,
-        'server_port': node.port,
+        // 0.1.42，②：生效端口（落盘的跳跃端口或主端口）；sing-box
+        // 1.14.4 的出站 schema 没有跳跃字段，只能写单个 server_port。
+        'server_port': _effectivePort(node, hopPortOverrides),
         'password': credential,
         // HY2 强制 TLS，节点模型里 tls 恒为 true；这里不依赖 node.tls。
         'tls': _tlsObject(node),
@@ -1043,7 +1056,12 @@ static SingboxConfigResult build(
         // 慢）；在美国01上恢复即定罪 Brutal，仍死即定罪节点。调低到 50
         // 是 0.1.9 的事，不在本版。
       },
-      NodeProtocol.tuic => _tuicOutbound(node, tag, credential),
+      NodeProtocol.tuic => _tuicOutbound(
+        node,
+        tag,
+        credential,
+        hopPortOverrides: hopPortOverrides,
+      ),
       // AnyTLS（切片 10，契约形状）：password 就是用户 UUID，TLS 只开
       // enabled + server_name（入站域名）。
       NodeProtocol.anytls => {
@@ -1070,11 +1088,29 @@ static SingboxConfigResult build(
     };
   }
 
+  /// HY2/TUIC 的生效端口（0.1.42，②）。
+  ///
+  /// 覆盖表里有该节点（去重键）且端口落在节点当前跳跃段内时用覆盖值，
+  /// 否则用主端口（`node.port`，443）。三道守卫，缺一不可：
+  /// ①节点没有合规跳跃段（`hopRange` 为 null）→主端口；
+  /// ②落盘端口落在段外（管理员改了段、旧端口不在新段内）→主端口；
+  /// ③覆盖表里没有该节点→主端口。
+  /// 其余协议不调这个方法（即使覆盖表里有也不认）。
+  static int _effectivePort(Node node, Map<String, int> overrides) {
+    final override = overrides[node.dedupKey];
+    if (override == null) return node.port;
+    final range = node.hopRange;
+    if (range == null) return node.port;
+    if (override < range.$1 || override > range.$2) return node.port;
+    return override;
+  }
+
   static Map<String, dynamic>? _tuicOutbound(
     Node node,
     String tag,
-    String credential,
-  ) {
+    String credential, {
+    Map<String, int> hopPortOverrides = const {},
+  }) {
     // TUIC 链接的 userInfo 是 `uuid:password`，拆不开的跳过。
     final colon = credential.indexOf(':');
     if (colon <= 0) return null;
@@ -1082,7 +1118,8 @@ static SingboxConfigResult build(
       'type': 'tuic',
       'tag': tag,
       'server': node.address,
-      'server_port': node.port,
+      // 0.1.42，②：生效端口（同 HY2，见 [_effectivePort]）。
+      'server_port': _effectivePort(node, hopPortOverrides),
       'uuid': credential.substring(0, colon),
       'password': credential.substring(colon + 1),
       // 拥塞控制（如 `bbr`，解析时取回来的原样写回去；没有就不写）。

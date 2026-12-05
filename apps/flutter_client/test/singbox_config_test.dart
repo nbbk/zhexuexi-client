@@ -1743,4 +1743,99 @@ void main() {
       );
     });
   });
+
+  group('0.1.42，②：端口跳跃生效端口', () {
+    Node hy2Node({String? hopPorts}) => Node(
+      name: '测试机-hy2-443-A',
+      protocol: NodeProtocol.hysteria2,
+      address: '203.0.113.1',
+      port: 443,
+      source: NodeSource.direct,
+      uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+      tls: true,
+      sni: 'example.com',
+      alpn: 'h3',
+      hopPorts: hopPorts,
+    );
+
+    Node tuicNode({String? hopPorts}) => Node(
+      name: '测试机-tuic-443-A',
+      protocol: NodeProtocol.tuic,
+      address: '203.0.113.1',
+      port: 443,
+      source: NodeSource.direct,
+      uuidOrPassword: '11111111-2222-3333-4444-555555555555:example-password',
+      tls: true,
+      sni: 'example.com',
+      alpn: 'h3',
+      congestionControl: 'bbr',
+      hopPorts: hopPorts,
+    );
+
+    test('没有覆盖时走主端口 443（跳跃段只是备用）', () {
+      final result = SingboxConfigBuilder.build([
+        hy2Node(hopPorts: '21000-30000'),
+        tuicNode(hopPorts: '21000-30000'),
+      ]);
+      expect(result.skipped, isEmpty);
+      final byTag = _outboundsByTag(result.config);
+      expect(byTag['测试机-hy2-443-A']!['server_port'], 443);
+      expect(byTag['测试机-tuic-443-A']!['server_port'], 443);
+    });
+
+    test('覆盖表里有该节点时 HY2/TUIC 出站写覆盖端口', () {
+      final hy2 = hy2Node(hopPorts: '21000-30000');
+      final tuic = tuicNode(hopPorts: '21000-30000');
+      final result = SingboxConfigBuilder.build(
+        [hy2, tuic],
+        hopPortOverrides: {hy2.dedupKey: 21234, tuic.dedupKey: 25678},
+      );
+      expect(result.skipped, isEmpty);
+      final byTag = _outboundsByTag(result.config);
+      expect(byTag['测试机-hy2-443-A']!['server_port'], 21234);
+      expect(byTag['测试机-tuic-443-A']!['server_port'], 25678);
+    });
+
+    test('覆盖端口落在段外时回主端口（管理员改了段的旧落盘值）', () {
+      final hy2 = hy2Node(hopPorts: '21000-30000');
+      final result = SingboxConfigBuilder.build(
+        [hy2],
+        hopPortOverrides: {hy2.dedupKey: 40000},
+      );
+      expect(result.skipped, isEmpty);
+      final byTag = _outboundsByTag(result.config);
+      expect(byTag['测试机-hy2-443-A']!['server_port'], 443);
+    });
+
+    test('节点没有跳跃段时覆盖表里的值不生效', () {
+      final hy2 = hy2Node();
+      final result = SingboxConfigBuilder.build(
+        [hy2],
+        hopPortOverrides: {hy2.dedupKey: 21234},
+      );
+      expect(result.skipped, isEmpty);
+      final byTag = _outboundsByTag(result.config);
+      expect(byTag['测试机-hy2-443-A']!['server_port'], 443);
+    });
+
+    test('VLESS 等其余协议忽略覆盖表', () {
+      final vless = Node(
+        name: '测试机-reality-443-A',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'example.com',
+      );
+      final result = SingboxConfigBuilder.build(
+        [vless],
+        hopPortOverrides: {vless.dedupKey: 21234},
+      );
+      expect(result.skipped, isEmpty);
+      final byTag = _outboundsByTag(result.config);
+      expect(byTag['测试机-reality-443-A']!['server_port'], 443);
+    });
+  });
 }

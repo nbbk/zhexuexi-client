@@ -9,6 +9,7 @@ import 'clash_api_client.dart';
 import 'config_validator.dart';
 import 'custom_rule.dart';
 import 'geoip_database.dart';
+import 'hop_ports.dart';
 import 'measurement_core_tracker.dart';
 import 'node_model.dart';
 import 'routing_mode.dart';
@@ -26,7 +27,7 @@ enum CoreStatus { stopped, starting, started, stopping, error }
 /// “开关关着”静默切回直连探测。探活失败只写这里：首页保持“运行中”，
 /// 另起一行写拨测失败；节点页据此决定测速口径。
 class ProbeState {
-  const ProbeState({required this.failed, this.error, this.at});
+  const ProbeState({required this.failed, this.error, this.at, this.hopStatus});
 
   /// 没探活过、或最近一次探活通过时为 false。
   final bool failed;
@@ -36,6 +37,13 @@ class ProbeState {
 
   /// 最近一次探活完成的时间；没探活过时为 null。
   final DateTime? at;
+
+  /// 正在换端口重试时的提示（0.1.42，②）：如“主端口 443 不通，
+  /// 正在尝试跳跃端口 21234（第 1 次）…”；不在换端口时为 null。
+  /// 换端口期间 `failed` 仍为 false（还没定论），首页副标题显示
+  /// 这行而不是“已连接时长”，让用户知道正在重试（重建会闪断
+  /// 1-2 秒，不吱声用户会以为断网了）。
+  final String? hopStatus;
 }
 
 /// 应用一次配置的结果。
@@ -108,10 +116,14 @@ class CoreService {
     // 规则模式 geoip 规则集（0.1.36）：默认走真实现（资产拷到应用支持目录）；
     // 测试可注入 fake（不碰 rootBundle 与 path_provider）。
     GeoipDatabase? geoipDatabase,
+    // 端口跳跃落盘（0.1.42，②）：默认走真实现（SharedPreferences）；
+    // 测试可注入 fake（内存 map，不碰平台通道）。
+    HopPortStore? hopPortStore,
   }) : _plugin = plugin ?? FlutterSingBox(),
        _validator = validator ?? SingBoxSchemaConfigValidator(),
        _portOwner = portOwner ?? WindowsPortOwner(),
        _geoipDatabase = geoipDatabase ?? GeoipDatabase(),
+       _hopPortStore = hopPortStore ?? HopPortStore(),
        _usingConfigPath =
            usingConfigPath ?? _defaultUsingConfigPath,
        _ensureSelectedProfile =
@@ -139,6 +151,33 @@ class CoreService {
   /// 本轮启动里 bind 回收重试已用过一次（只自动重试一次，
   /// 避免回收失败时反复重试死循环；每轮显式 start() 时清掉）。
   bool _bindRetryUsed = false;
+
+  /// 端口跳跃落盘（0.1.42，②）：当前选中端口按节点去重键存。
+  final HopPortStore _hopPortStore;
+
+  /// 本轮启动已用的跳跃重试次数（0.1.42，②）：上限
+  /// [maxHopAttempts]，每轮显式 start() 时清零；诊断里的自动
+  /// 重试（isRetry）不重置（与 _bindRetryUsed 同款规矩）。
+  int _hopAttemptsThisStart = 0;
+
+  /// 本轮启动已试过的跳跃端口（0.1.42，②）：挑新端口时排除，
+  /// 避免重复试同一个；最终失败文案里报“已尝试 N 个端口”用
+  /// （N = 1 个主端口＋这里的个数）。
+  final Set<int> _triedHopPorts = {};
+
+  /// 最近一次成功写入的配置对应的节点列表与 apply 参数（0.1.42，
+  /// ②）：跳跃重试时按同一套参数重建配置（只换生效端口），不用
+  /// 界面再传一遍。applyNodes 成功写入后才更新，校验失败时不动
+  /// （旧配置继续跑，重试也没有意义）。
+  List<Node>? _lastAppliedNodes;
+  RoutingMode _lastApplyMode = RoutingMode.rule;
+  String? _lastSelectedNodeName;
+  List<CustomRule> _lastCustomRules = const [];
+  bool _lastTunEnabled = false;
+  bool _lastLanProxy = false;
+  int _lastLanProxyPort = SingboxConfigBuilder.mixedPort;
+  String? _lastLanProxyUsername;
+  String? _lastLanProxyPassword;
 
   /// 启动后校验用的 Clash API 客户端（可注入 fake 做测试）。
   final ClashApiClient _clashApi;
@@ -393,6 +432,10 @@ class CoreService {
       lanProxyPort: lanProxyPort,
       lanProxyUsername: lanProxyUsername,
       lanProxyPassword: lanProxyPassword,
+      // 端口跳跃生效端口（0.1.42，②）：落盘的当前选中端口按节点
+      // 去重键取，生成时即用它，不用等拨测失败再换——运行时切节点
+      // 走 Clash API 不重建配置，启动时就得把各节点的生效端口写对。
+      hopPortOverrides: await _hopPortOverrides(nodes),
     );
     final errors = await _validator.validate(built.config);
     if (errors.isNotEmpty) {
@@ -408,6 +451,17 @@ class CoreService {
     _currentConfigJson = json;
     _appliedNodeCount = nodes.length - built.skipped.length;
     _lastAppliedAt = DateTime.now();
+    // 成功写入才记下本轮 apply 参数（0.1.42，②）：跳跃重试时按
+    // 同一套参数重建配置（只换生效端口），不用界面再传一遍。
+    _lastAppliedNodes = nodes;
+    _lastApplyMode = mode;
+    _lastSelectedNodeName = selectedNodeName;
+    _lastCustomRules = customRules;
+    _lastTunEnabled = tunEnabled;
+    _lastLanProxy = lanProxy;
+    _lastLanProxyPort = lanProxyPort;
+    _lastLanProxyUsername = lanProxyUsername;
+    _lastLanProxyPassword = lanProxyPassword;
     // 只在已运行时重载；停止状态下只写盘，等 start() 时再读。
     if (_status == CoreStatus.started) {
       await _plugin.serviceReload();
@@ -417,6 +471,31 @@ class CoreService {
       skipped: built.skipped,
       nodeCount: _appliedNodeCount,
     );
+  }
+
+  /// 生成配置用的跳跃生效端口表（0.1.42，②）：去重键→端口。
+  ///
+  /// 只取 HY2/TUIC 节点落盘的当前选中端口，且落盘端口必须落在节点
+  /// 当前跳跃段内——管理员改了段、旧端口不在新段内时丢掉（回主端口），
+  /// 不让脏数据进配置。存储读不到/读坏时返回空表（各节点走主端口），
+  /// 不让存储故障影响启动。
+  Future<Map<String, int>> _hopPortOverrides(List<Node> nodes) async {
+    final stored = await _hopPortStore.readAll();
+    if (stored.isEmpty) return {};
+    final out = <String, int>{};
+    for (final node in nodes) {
+      if (node.protocol != NodeProtocol.hysteria2 &&
+          node.protocol != NodeProtocol.tuic) {
+        continue;
+      }
+      final range = node.hopRange;
+      if (range == null) continue;
+      final port = stored[node.dedupKey];
+      if (port == null) continue;
+      if (port < range.$1 || port > range.$2) continue;
+      out[node.dedupKey] = port;
+    }
+    return out;
   }
 
   /// 只改已写入磁盘的配置里 selector `Proxy` 的默认出站（[tag] 是
@@ -542,13 +621,124 @@ class CoreService {
     }
     if (_status != CoreStatus.started) return;
     if (_statusController.isClosed) return;
+    // 两次拨测都失败：当前默认出站若是带跳跃段的 HY2/TUIC，换段内
+    // 随机端口重建配置再拨（0.1.42，②）；不是跳跃节点、或 3 次
+    // 跳跃都试完仍不通时，才记探活失败。
+    if (await _tryHopRetry(probeTag)) return;
+    if (_status != CoreStatus.started) return;
+    if (_statusController.isClosed) return;
+    final tried = _triedHopPorts.length;
     _setProbe(
       ProbeState(
         failed: true,
-        error: '代理出站拨测失败：${_delayFailureText(probe.failure)}',
+        error: tried > 0
+            ? '已尝试 ${tried + 1} 个端口仍不通，请检查节点或稍后重试'
+            : '代理出站拨测失败：${_delayFailureText(probe.failure)}',
         at: DateTime.now(),
       ),
     );
+  }
+
+  /// 端口跳跃重试上限（0.1.42，②）：每轮启动最多换 3 次端口
+  /// （主端口＋3 个跳跃端口＝最多试 4 个端口）。
+  static const int maxHopAttempts = 3;
+
+  /// 拨测失败后的端口跳跃重试（0.1.42，②）。
+  ///
+  /// 当前默认出站是带跳跃段的 HY2/TUIC 时：挑段内一个没试过的随机
+  /// 端口，落盘，按同一套 apply 参数重建配置（serviceReload 会闪断
+  /// 1-2 秒，重建前探活位先推一条换端口提示），再拨一次。通了返回
+  /// true（探活位已由复核步骤写好，调用方不再动）；3 次都试完仍
+  /// 不通、或当前出站不是跳跃节点时返回 false（调用方记探活失败）。
+  ///
+  /// 只接 delay 拨测失败这条路：真实流量复核失败（DNS/路由问题）
+  /// 不触发换端口——换端口救不了 DNS。
+  Future<bool> _tryHopRetry(String probeTag) async {
+    final nodes = _lastAppliedNodes;
+    if (nodes == null) return false;
+    if (_hopAttemptsThisStart >= maxHopAttempts) return false;
+    final target = _nodeForProbeTag(nodes, probeTag);
+    if (target == null) return false;
+    final range = target.hopRange;
+    if (range == null) return false;
+    while (_hopAttemptsThisStart < maxHopAttempts) {
+      final stored = await _hopPortStore.readPort(target.dedupKey);
+      final current = stored ?? target.port;
+      final port = pickHopPort(
+        range,
+        exclude: {..._triedHopPorts, current},
+      );
+      // 段内端口全试过（段极窄时才可能，如 443-444）→不再重试。
+      if (port == null) return false;
+      _hopAttemptsThisStart++;
+      _triedHopPorts.add(port);
+      // 提示里写正在失效的那个端口：首轮是主端口，之后几轮是上一个
+      // 落盘的跳跃端口（重启后仍走落盘端口，主端口未必是当前端口）。
+      final failing = stored ?? target.port;
+      final failingText = stored == null
+          ? '主端口 ${target.port} 不通'
+          : '端口 $failing 不通';
+      _setProbe(
+        ProbeState(
+          failed: false,
+          hopStatus:
+              '$failingText，正在尝试跳跃端口 $port'
+              '（第 $_hopAttemptsThisStart 次）…',
+          at: DateTime.now(),
+        ),
+      );
+      await _hopPortStore.writePort(target.dedupKey, port);
+      final result = await applyNodes(
+        nodes,
+        mode: _lastApplyMode,
+        selectedNodeName: _lastSelectedNodeName,
+        customRules: _lastCustomRules,
+        tunEnabled: _lastTunEnabled,
+        lanProxy: _lastLanProxy,
+        lanProxyPort: _lastLanProxyPort,
+        lanProxyUsername: _lastLanProxyUsername,
+        lanProxyPassword: _lastLanProxyPassword,
+      );
+      if (!result.ok) return false;
+      // 重建（serviceReload）后核心重启过，给冷握手留预热时间再拨；
+      // 期间用户可能已点关、或 service 已 dispose，拨前再看一眼。
+      await Future<void>.delayed(probeWarmup);
+      if (_status != CoreStatus.started) return false;
+      if (_statusController.isClosed) return false;
+      final probe = await _probeOnce(probeTag);
+      if (probe.delay != null) {
+        await _probeRealTrafficAfterDelay();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 当前默认出站对应的节点（0.1.42，②）。
+  ///
+  /// 拨测 tag 是配置里 selector `Proxy` 的 default：未成组节点就
+  /// 是自己的出站 tag；成组节点（同名多入站）是组名，组内找带跳跃
+  /// 段的 HY2/TUIC 成员（组内 VLESS 成员不通时换 HY2 端口救不了它，
+  /// 但换了也无害——urltest 会重选，预算只有 3 次，失败文案照实报
+  /// “已尝试 N 个端口”）。
+  Node? _nodeForProbeTag(List<Node> nodes, String probeTag) {
+    for (final node in nodes) {
+      if (SingboxConfigBuilder.tagForNode(nodes, node) == probeTag) {
+        return node;
+      }
+    }
+    for (final node in nodes) {
+      if (SingboxConfigBuilder.selectorTagForNode(nodes, node) !=
+          probeTag) {
+        continue;
+      }
+      if ((node.protocol == NodeProtocol.hysteria2 ||
+              node.protocol == NodeProtocol.tuic) &&
+          node.hopRange != null) {
+        return node;
+      }
+    }
+    return null;
   }
 
   /// 手动重新拨测（首页“重新拨测”按钮调）：只在核心在跑时跑，
@@ -734,9 +924,14 @@ class CoreService {
     if (_currentConfigJson == null) {
       throw StateError('没有可用配置：请先拉取订阅生成配置再启动');
     }
-    // 新一轮显式启动：bind 回收重试的次数清零（0.1.31）；
-    // 诊断里的自动重试（isRetry）不重置，不然会无限重试。
-    if (!isRetry) _bindRetryUsed = false;
+    // 新一轮显式启动：bind 回收重试的次数清零（0.1.31）；跳跃重试
+    // 的次数与已试端口也清零（0.1.42，②）；诊断里的自动重试
+    // （isRetry）不重置，不然会无限重试。
+    if (!isRetry) {
+      _bindRetryUsed = false;
+      _hopAttemptsThisStart = 0;
+      _triedHopPorts.clear();
+    }
     final path = await _usingConfigPath();
     await _ensureSelectedProfile(path);
     // Windows：系统服务是启动的前置条件（0.1.19）——新机器上服务

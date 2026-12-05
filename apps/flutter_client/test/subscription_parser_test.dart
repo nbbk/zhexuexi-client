@@ -6,6 +6,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhexuexi_client/core/ipv6_support.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/services/subscription_parser.dart';
 
@@ -627,6 +628,111 @@ tuic://11111111-2222-3333-4444-555555555555:example-password@203.0.113.1:443?sni
       expect(result.nodes.length, 2);
       expect(result.nodes[0].source, NodeSource.direct);
       expect(result.nodes[1].source, NodeSource.relay);
+    });
+  });
+
+  group('0.1.42，②：HY2/TUIC 解析三路都读 hop_ports', () {
+    test('链接：HY2/TUIC 直连 -A 链接带 hop_ports 参数', () {
+      final parsed = parseLinkList('''
+hysteria2://11111111-2222-3333-4444-555555555555@203.0.113.1:443?sni=example.com&alpn=h3&hop_ports=21000-30000#测试机-hy2-443-A
+tuic://11111111-2222-3333-4444-555555555555:example-password@203.0.113.1:443?sni=example.com&congestion_control=bbr&alpn=h3&hop_ports=21000-30000#测试机-tuic-443-A
+''');
+      expect(parsed.nodes.length, 2);
+      expect(parsed.failedCount, 0);
+      expect(parsed.nodes[0].hopPorts, '21000-30000');
+      expect(parsed.nodes[0].hopRange, (21000, 30000));
+      expect(parsed.nodes[1].hopPorts, '21000-30000');
+      expect(parsed.nodes[1].hopRange, (21000, 30000));
+    });
+
+    test('链接：v6 链接（域名＋-v6- 名字）同样带 hop_ports，不误判来源', () {
+      final node = parseNodeLink(
+        'hysteria2://11111111-2222-3333-4444-555555555555@hy2test.example.com:443?sni=hy2test.example.com&alpn=h3&hop_ports=21000-30000#测试机-hy2-443-v6-A',
+      );
+      expect(node, isNotNull);
+      expect(node!.hopPorts, '21000-30000');
+      // 0.1.41 的教训：-v6-A 尾巴仍是直连 A，不能误判成中转。
+      expect(node.source, NodeSource.direct);
+      expect(isIPv6Node(node), isTrue);
+    });
+
+    test('链接：不带 hop_ports 的 HY2 节点 hopPorts 为 null', () {
+      final node = parseNodeLink(
+        'hysteria2://11111111-2222-3333-4444-555555555555@203.0.113.1:443?sni=example.com&alpn=h3#HY2-直连',
+      );
+      expect(node, isNotNull);
+      expect(node!.hopPorts, isNull);
+      expect(node.hopRange, isNull);
+    });
+
+    test('链接：不合规的 hop_ports 当作没有（节点不丢）', () {
+      for (final bad in [
+        'hop_ports=abc',
+        'hop_ports=30000-21000',
+        'hop_ports=21000-21000',
+        'hop_ports=10000-30000',
+        'hop_ports=0-100',
+        'hop_ports=21000-70000',
+      ]) {
+        final node = parseNodeLink(
+          'hysteria2://11111111-2222-3333-4444-555555555555@203.0.113.1:443?sni=example.com&alpn=h3&$bad#HY2-直连',
+        );
+        expect(node, isNotNull, reason: bad);
+        expect(node!.hopPorts, isNull, reason: bad);
+      }
+    });
+
+    test('sing-box JSON：HY2/TUIC 出站的 hop_ports 字段', () {
+      final result = parseSingboxJson('''
+{
+  "outbounds": [
+    {"type": "hysteria2", "tag": "测试机-hy2-443-A",
+     "server": "203.0.113.1", "server_port": 443,
+     "password": "11111111-2222-3333-4444-555555555555",
+     "hop_ports": "21000-30000",
+     "tls": {"enabled": true, "server_name": "example.com", "alpn": ["h3"]}},
+    {"type": "tuic", "tag": "测试机-tuic-443-A",
+     "server": "203.0.113.1", "server_port": 443,
+     "uuid": "11111111-2222-3333-4444-555555555555", "password": "example-password",
+     "hop_ports": "21000-30000",
+     "tls": {"enabled": true, "server_name": "example.com", "alpn": ["h3"]}},
+    {"type": "vless", "tag": "测试机-reality-443-A",
+     "server": "203.0.113.1", "server_port": 443,
+     "uuid": "11111111-2222-3333-4444-555555555555",
+     "hop_ports": "21000-30000"}
+  ]
+}
+''');
+      expect(result.nodes.length, 3);
+      expect(result.nodes[0].hopPorts, '21000-30000');
+      expect(result.nodes[1].hopPorts, '21000-30000');
+      // VLESS 即使带了 hop_ports 也不认（面板只给 HY2/TUIC 下发）。
+      expect(result.nodes[2].hopPorts, isNull);
+    });
+
+    test('Clash YAML：HY2/TUIC proxy 的 hop_ports 字段', () {
+      final result = parseClashYaml('''
+proxies:
+  - name: 测试机-hy2-443-A
+    type: hysteria2
+    server: 203.0.113.1
+    port: 443
+    password: example-hy2-password
+    sni: example.com
+    alpn: [h3]
+    hop_ports: 21000-30000
+  - name: 测试机-tuic-443-A
+    type: tuic
+    server: 203.0.113.1
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    password: example-tuic-password
+    sni: example.com
+    hop_ports: 21000-30000
+''');
+      expect(result.nodes.length, 2);
+      expect(result.nodes[0].hopPorts, '21000-30000');
+      expect(result.nodes[1].hopPorts, '21000-30000');
     });
   });
 

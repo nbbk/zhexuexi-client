@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:yaml/yaml.dart';
 
+import '../core/hop_ports.dart';
 import '../core/node_model.dart';
 
 /// 一次订阅解析的结果。
@@ -152,6 +153,13 @@ Node? _nodeFromSingboxOutbound(Map<String, dynamic> ob) {
   // 配置生成时写回去。
   final alpn = _alpnFrom(tls?['alpn']);
   final congestionControl = _nonEmptyString(ob['congestion_control']);
+  // 端口跳跃段（0.1.42，②）：订阅 JSON 的 `hop_ports` 字段（面板
+  // 1.4.76 下发）；只 HY2/TUIC 读，其余协议即使带了也不认。
+  // 不合规的归一化成 null（节点照常用主端口，不丢节点）。
+  final hopPorts = (protocol == NodeProtocol.hysteria2 ||
+          protocol == NodeProtocol.tuic)
+      ? normalizeHopPorts(_nonEmptyString(ob['hop_ports']))
+      : null;
   // HY2/TUIC 恒为 TLS、走 UDP；Trojan 恒为 TLS、走 TCP：面板的出站即使没写
   // tls 块也不算明文——Trojan 协议本身恒为 TLS，面板下的 trojan 出站
   // 就不带 tls 块（0.1.33，之前判 false、生成的出站没 tls 对象）。
@@ -188,6 +196,7 @@ Node? _nodeFromSingboxOutbound(Map<String, dynamic> ob) {
     flow: (flow == null || flow.isEmpty) ? null : flow,
     alpn: alpn,
     congestionControl: congestionControl,
+    hopPorts: hopPorts,
   );
 }
 
@@ -323,6 +332,12 @@ Node? _nodeFromClashProxy(YamlMap proxy) {
   final congestionControl =
       _nonEmptyString(proxy['congestion-controller']) ??
       _nonEmptyString(proxy['congestion_control']);
+  // 端口跳跃段（0.1.42，②）：Clash 的 `hop_ports` 字段；只 HY2/TUIC
+  // 读，不合规的归一化成 null。
+  final hopPorts = (protocol == NodeProtocol.hysteria2 ||
+          protocol == NodeProtocol.tuic)
+      ? normalizeHopPorts(_nonEmptyString(proxy['hop_ports']))
+      : null;
   return Node(
     name: name,
     protocol: protocol,
@@ -346,6 +361,7 @@ Node? _nodeFromClashProxy(YamlMap proxy) {
     flow: (flow == null || flow.isEmpty) ? null : flow,
     alpn: alpn,
     congestionControl: congestionControl,
+    hopPorts: hopPorts,
   );
 }
 
@@ -589,6 +605,12 @@ Node? _nodeFromHy2Link(String link) {
     congestionControl: _nonEmptyString(
       uri.queryParameters['congestion_control'],
     ),
+    // 端口跳跃段（0.1.42，②）：链接查询参数 `hop_ports`（面板
+    // 1.4.76 下发，如 `hop_ports=21000-30000`）；不合规的归一化
+    // 成 null。名字带 `-v6-` 的 v6 链接同样带这个参数（0.1.41 的
+    // 教训：域名＋AAAA 路线的 v6 链接地址里没有冒号，段的读取与
+    // 名字判定无关，不会误判）。
+    hopPorts: normalizeHopPorts(uri.queryParameters['hop_ports']),
   );
 }
 
@@ -619,6 +641,8 @@ Node? _nodeFromTuicLink(String link) {
     congestionControl: _nonEmptyString(
       uri.queryParameters['congestion_control'],
     ),
+    // 端口跳跃段（0.1.42，②）：同 HY2，链接查询参数 `hop_ports`。
+    hopPorts: normalizeHopPorts(uri.queryParameters['hop_ports']),
   );
 }
 

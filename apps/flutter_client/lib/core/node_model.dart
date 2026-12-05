@@ -1,3 +1,5 @@
+import 'hop_ports.dart';
+
 /// 统一节点模型。
 ///
 /// 不管订阅是 sing-box JSON、Clash YAML 还是 base64，也不管面板是 relay、
@@ -102,6 +104,7 @@ class Node {
     this.flow,
     this.alpn,
     this.congestionControl,
+    this.hopPorts,
     this.subscriptionId,
     this.subscriptionName,
     this.originDedupKey,
@@ -174,6 +177,18 @@ class Node {
   /// sing-box `congestion_control` / Clash `congestion-controller`）；
   /// 配置生成时写回 TUIC 出站的 `congestion_control`。
   final String? congestionControl;
+
+  /// 端口跳跃段（0.1.42，②）：面板下发的 `hop_ports`（如
+  /// `21000-30000`），只 HY2/TUIC 有；其余协议解析时不读。
+  /// 原始字符串（解析时已按面板口径归一化过，不合规的为 null）。
+  /// 注意：不参与 [dedupKey] 计算——管理员改段不该让节点变成另一条，
+  /// 否则测速历史与本地改动全丢；落盘的当前选中端口也按 [dedupKey]
+  /// 认，段变了、落盘端口落在新段外时按主端口处理（见
+  /// [SingboxConfigBuilder] 的生效端口守卫）。
+  final String? hopPorts;
+
+  /// 解析后的跳跃段（合规时 `(lo, hi)`，否则 null）。
+  (int, int)? get hopRange => parseHopPorts(hopPorts);
 
   /// 多订阅：这条节点来自哪个订阅（合并时赋值；单订阅的老数据为 null）。
   final String? subscriptionId;

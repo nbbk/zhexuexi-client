@@ -81,6 +81,10 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 速率与计时，还让节点页误判成“开关关着”）。
   bool _probeFailed = false;
   String? _probeError;
+
+  /// 正在换端口重试时的提示（0.1.42，②）：核心在跑、拨测还没定论，
+  /// 副标题显示这行而不是“已连接时长”，让用户知道正在重试。
+  String? _probeHopStatus;
   StreamSubscription<ProbeState>? _probeSub;
 
   /// 正在手动重新拨测（按钮防重复点）。
@@ -106,11 +110,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     _status = core.status;
     _probeFailed = core.probeFailed;
     _probeError = core.lastProbeError;
+    _probeHopStatus = core.probeState.hopStatus;
     _probeSub = core.probeStream.listen((probe) {
       if (!mounted) return;
       setState(() {
         _probeFailed = probe.failed;
         _probeError = probe.error;
+        _probeHopStatus = probe.hopStatus;
       });
     });
     _statusSub = core.statusStream.listen((status) {
@@ -439,6 +445,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (_status == CoreStatus.started && _probeFailed) {
       final reason = _probeError ?? '出站拨测失败';
       return ('运行中', '出站拨测失败：$reason（代理可能不通）');
+    }
+    // 换端口重试中（0.1.42，②）：主标题仍是「运行中」，副标题显示
+    // 正在尝试的端口与次数；重建会闪断 1-2 秒，不吱声用户会以为断网了。
+    if (_status == CoreStatus.started &&
+        !_probeFailed &&
+        _probeHopStatus != null) {
+      return ('运行中', _probeHopStatus!);
     }
     return switch (_status) {
       CoreStatus.stopped => ('静候连接', '轻触开启'),
