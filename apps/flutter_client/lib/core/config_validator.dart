@@ -91,8 +91,8 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
       } else {
         errors.add('dns.servers 不是数组');
       }
-      if (dns['strategy'] != 'ipv4_only') {
-        errors.add('dns.strategy 不是 ipv4_only');
+      if (dns['strategy'] != 'prefer_ipv6') {
+        errors.add('dns.strategy 不是 prefer_ipv6');
       }
     }
     final route = config['route'];

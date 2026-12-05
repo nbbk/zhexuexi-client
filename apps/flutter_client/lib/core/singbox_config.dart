@@ -26,8 +26,10 @@ class SingboxConfigResult {
 /// - 只认统一节点模型 [Node]，不读面板下发的任何配置段：面板的 `dns` /
 ///   `route` / `inbounds` / 策略组一律不透传，DNS 与路由由客户端自己生成；
 /// - DNS 自生成新格式（sing-box 1.14 已移除 legacy `address` 写法）：
-///   DoH 双路（223.5.5.5 直连解析、8.8.8.8 经代理出站），只解析 IPv4
-///   （`strategy: ipv4_only`），不回落明文 UDP 53；
+///   DoH 双路（223.5.5.5 直连解析、8.8.8.8 经代理出站），优先解析
+///   IPv6（`strategy: prefer_ipv6`，0.1.41：域名型 v6 节点要回 AAAA
+///   记录，`ipv4_only` 会把它卡住；只回 A 的域名照常用 A），不回落
+///   明文 UDP 53；
 ///   两台服务器都必须写 IP、不能写域名：域名要先经
 ///   `default_domain_resolver` 解析才能建连，直连解析一死、代理
 ///   DNS 跟着死（2026-11-26 根因：`dns.google` 的引导解析依赖
@@ -184,7 +186,7 @@ class SingboxConfigBuilder {
     (label: '直连解析', value: 'DoH https://223.5.5.5/dns-query'),
     (label: '代理 DNS', value: 'DoH https://8.8.8.8/dns-query（经代理出站）'),
     (label: '默认解析', value: '规则模式默认走代理 DNS；.cn 始终直连解析'),
-    (label: '解析策略', value: '仅 IPv4（ipv4_only）'),
+    (label: '解析策略', value: '优先 IPv6（prefer_ipv6）'),
     (label: '明文 UDP 53', value: '不回落（无 UDP 服务器）'),
     (label: '防泄漏', value: '已开启，不可关闭'),
   ];
@@ -700,8 +702,10 @@ static SingboxConfigResult build(
           'final': mode != RoutingMode.direct && nodeTags.isNotEmpty
               ? 'dns-proxy'
               : 'dns-direct',
-          // 只解析 IPv4，不回落明文 UDP 53（无 udp 服务器）。
-          'strategy': 'ipv4_only',
+          // 优先解析 IPv6，不回落明文 UDP 53（无 udp 服务器）。
+          // 0.1.41：域名型 v6 节点要回 AAAA 记录；只回 A 的域名
+          // 照常用 A，v4 节点不受影响。
+          'strategy': 'prefer_ipv6',
           // 反向映射（2026-11-26 0.1.2 根因 R1）：TUN 下只有目标
           // IP 时，靠反向映射把解析过的域名找回来，route 的
           // domain_suffix 规则才能命中。

@@ -9,6 +9,7 @@ import '../../widgets/app_icon.dart';
 import '../../core/app_motion.dart';
 import '../../core/app_theme.dart';
 import '../../core/app_tokens.dart';
+import '../../core/ipv6_support.dart';
 import '../../core/node_model.dart';
 import '../../services/content_intake.dart';
 import '../../services/nodes_notifier.dart';
@@ -1190,6 +1191,30 @@ class _NodeRow extends ConsumerWidget {
                     ),
                   ),
                 ),
+                // IPv6 角标（0.1.41，③）：v6 节点（字面量地址或名字带
+                // `-v6-`）在名字后挂一个小标记，v4 节点没有。
+                if (isIPv6Node(node))
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: theme.colorScheme.outline.withValues(
+                          alpha: 0.5,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      'IPv6',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: appThemeTokensOf(context).secondaryText,
+                      ),
+                    ),
+                  ),
                 const SizedBox(width: AppTokens.spacingXs),
                 // 延迟芯片可点：点一下只测这一个节点（测速中转圈）。
                 // 行本身的 InkWell 是选中节点；芯片是内层 InkWell，

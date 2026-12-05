@@ -8,13 +8,16 @@ import '../../services/installed_apps_service.dart';
 import '../../services/per_app_proxy_notifier.dart';
 import '../../widgets/app_icon.dart';
 
-/// 分应用代理选择页（Android 专属）。
+/// 分应用代理选择页（Android 专属，0.1.41：白名单/黑名单两种模式）。
 ///
-/// 只有一种语义（白名单）：开 = 仅选中应用走代理，其余直连；
-/// 关 = 全部应用走代理。黑名单模式原生有，但本版 UI 不开放。
-/// 选择立即持久化（MMKV，与原生 TUN 读的是同一份），但 TUN 是
-/// 建起来时才读这份配置，所以改完若核心在跑，须重启核心才生效：
-/// 页面底部有“重启核心”操作，不静默不生效；核心没跑时下次启动生效。
+/// - 白名单：开 = 仅选中应用走代理，其余直连；
+/// - 黑名单：开 = 选中应用不走代理，其余走代理；
+/// - 关 = 全部应用走代理。
+/// 两份列表各存各的 key，切模式不丢另一份（见
+/// [PerAppProxyNotifier.setMode]）。选择立即持久化（MMKV，与原生
+/// TUN 读的是同一份），但 TUN 是建起来时才读这份配置，所以改完若
+/// 核心在跑，须重启核心才生效：页面底部有“重启核心”操作，不静默
+/// 不生效；核心没跑时下次启动生效。
 class PerAppProxyPage extends ConsumerStatefulWidget {
   const PerAppProxyPage({super.key});
 
@@ -59,6 +62,12 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
     _markDirty();
   }
 
+  /// 切模式：读回目标模式那份列表；开着时立即落盘新模式。
+  void _onModeChanged(int mode) {
+    ref.read(perAppProxyProvider.notifier).setMode(mode);
+    _markDirty();
+  }
+
   /// 重启核心让改动生效（停再起；配置已在盘上，start 不会报没配置）。
   Future<void> _restartCore() async {
     setState(() => _restarting = true);
@@ -100,12 +109,59 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
       appBar: AppBar(title: const Text('分应用代理')),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.spacingMd,
+              AppTokens.spacingMd,
+              AppTokens.spacingMd,
+              0,
+            ),
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment<int>(value: 1, label: Text('白名单')),
+                ButtonSegment<int>(value: 2, label: Text('黑名单')),
+              ],
+              selected: {proxy.mode},
+              onSelectionChanged: (selection) =>
+                  _onModeChanged(selection.first),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTokens.spacingMd,
+              vertical: AppTokens.spacingSm,
+            ),
+            child: Text(
+              proxy.mode == 2
+                  ? '黑名单：选中应用不走代理，其余应用走代理'
+                  : '白名单：仅选中应用走代理，其他应用直连',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
           SwitchListTile(
-            title: const Text('仅选中应用走代理'),
-            subtitle: const Text('开启后只有选中的应用走代理，其他应用直连；关闭则全部走代理'),
+            title: Text(
+              proxy.mode == 2 ? '选中应用不走代理' : '仅选中应用走代理',
+            ),
+            subtitle: Text(
+              proxy.mode == 2
+                  ? '开启后选中的应用直连，其他应用走代理；关闭则全部走代理'
+                  : '开启后只有选中的应用走代理，其他应用直连；关闭则全部走代理',
+            ),
             value: proxy.enabled,
             onChanged: _onEnabledChanged,
           ),
+          if (proxy.enabled && proxy.mode == 2 && proxy.selected.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spacingMd,
+              ),
+              child: Text(
+                '黑名单为空时全部应用走代理，相当于没开：先选至少一个应用',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppTokens.spacingMd,

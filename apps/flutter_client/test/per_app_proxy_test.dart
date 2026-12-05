@@ -1,6 +1,10 @@
 // 0.1.14：分应用代理（Android 专属，白名单语义）的回归测试。
+// 0.1.41：加黑名单模式——白名单/黑名单两种模式，存储与原生层
+// 早就支持 mode 2，本版只补 Dart 状态层与 UI。
 //
-// 语义只做一种：关闭 = 全部应用走代理；开启 = 仅选中应用走代理。
+// 语义：关闭 = 全部应用走代理；白名单 = 仅选中应用走代理；
+// 黑名单 = 选中应用不走代理，其余走代理。两份列表各存各的 key，
+// 切模式不丢另一份。
 // 选择存 MMKV（与原生 VPNService.openTun 读的是同一份），
 // 改完核心在跑时须重启核心才生效，页面给“立即重启”操作。
 // 不碰真机：应用列表走 MethodChannel mock，核心走 fake 插件。
@@ -108,12 +112,118 @@ void main() {
       CsSettingsStorage.mockInit();
     });
 
-    test('默认关闭、列表为空', () {
+    test('默认关闭、模式白名单、列表为空', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final state = container.read(perAppProxyProvider);
       expect(state.enabled, isFalse);
+      expect(state.mode, 1);
       expect(state.selected, isEmpty);
+    });
+
+    test('黑名单空表时开开关失败、不改状态', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(perAppProxyProvider.notifier);
+      notifier.setMode(2);
+      expect(container.read(perAppProxyProvider).mode, 2);
+      expect(notifier.setEnabled(true), isFalse);
+      expect(container.read(perAppProxyProvider).enabled, isFalse);
+      // 关着切模式不落盘：落盘模式仍是 0。
+      expect(
+        CsSettingsStorage.instance.getPerAppProxyMode(),
+        0,
+      );
+    });
+
+    test('切黑名单：mode 落盘为 2、列表写黑名单 key、重启读回黑名单', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(perAppProxyProvider.notifier);
+      // 先在白名单里选一个、开起来。
+      notifier.togglePackage('com.tencent.mm');
+      expect(notifier.setEnabled(true), isTrue);
+      // 切黑名单：mode 落盘为 2，列表读黑名单那份（空）。
+      notifier.setMode(2);
+      expect(container.read(perAppProxyProvider).mode, 2);
+      expect(container.read(perAppProxyProvider).enabled, isTrue);
+      expect(container.read(perAppProxyProvider).selected, isEmpty);
+      expect(CsSettingsStorage.instance.getPerAppProxyMode(), 2);
+      // 黑名单里勾一个，写进黑名单 key。
+      notifier.togglePackage('com.google.android.youtube');
+      expect(
+        CsSettingsStorage.instance.getAppList(2),
+        ['com.google.android.youtube'],
+      );
+      // 重启恢复：读回黑名单模式与黑名单列表。
+      final container2 = ProviderContainer();
+      addTearDown(container2.dispose);
+      expect(container2.read(perAppProxyProvider).mode, 2);
+      expect(container2.read(perAppProxyProvider).enabled, isTrue);
+      expect(
+        container2.read(perAppProxyProvider).selected,
+        {'com.google.android.youtube'},
+      );
+    });
+
+    test('白名单列表切走切回不丢', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(perAppProxyProvider.notifier);
+      notifier.togglePackage('com.tencent.mm');
+      expect(notifier.setEnabled(true), isTrue);
+      // 切黑名单、勾一个，再切回白名单。
+      notifier.setMode(2);
+      notifier.togglePackage('com.google.android.youtube');
+      notifier.setMode(1);
+      expect(container.read(perAppProxyProvider).mode, 1);
+      expect(
+        container.read(perAppProxyProvider).selected,
+        {'com.tencent.mm'},
+      );
+      expect(
+        CsSettingsStorage.instance.getAppList(2),
+        ['com.google.android.youtube'],
+      );
+      // 重启后两份列表都还在。
+      final container2 = ProviderContainer();
+      addTearDown(container2.dispose);
+      expect(
+        container2.read(perAppProxyProvider).selected,
+        {'com.tencent.mm'},
+      );
+      expect(
+        CsSettingsStorage.instance.getAppList(2),
+        ['com.google.android.youtube'],
+      );
+    });
+
+    test('关后保留模式与列表、重开恢复', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(perAppProxyProvider.notifier);
+      notifier.togglePackage('com.tencent.mm');
+      expect(notifier.setEnabled(true), isTrue);
+      notifier.setMode(2);
+      notifier.togglePackage('com.google.android.youtube');
+      // 关：落盘模式回 0，选择器模式与两份列表保留。
+      notifier.setEnabled(false);
+      expect(container.read(perAppProxyProvider).enabled, isFalse);
+      expect(container.read(perAppProxyProvider).mode, 2);
+      expect(
+        container.read(perAppProxyProvider).selected,
+        {'com.google.android.youtube'},
+      );
+      expect(CsSettingsStorage.instance.getPerAppProxyMode(), 0);
+      // 重开：关着时选择器默认白名单，黑名单列表仍在 key 里。
+      final container2 = ProviderContainer();
+      addTearDown(container2.dispose);
+      expect(container2.read(perAppProxyProvider).enabled, isFalse);
+      expect(container2.read(perAppProxyProvider).mode, 1);
+      expect(
+        CsSettingsStorage.instance.getAppList(2),
+        ['com.google.android.youtube'],
+      );
     });
 
     test('空表时开开关失败、不改状态', () {
@@ -261,6 +371,55 @@ void main() {
       expect(
         container.read(perAppProxyProvider).selected,
         contains('com.tencent.mm'),
+      );
+    });
+
+    testWidgets('模式选择器：切黑名单后开关文案切换、勾选进黑名单 key', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      expect(find.text('白名单'), findsOneWidget);
+      expect(find.text('黑名单'), findsOneWidget);
+      expect(find.text('仅选中应用走代理'), findsOneWidget);
+
+      await tester.tap(find.text('黑名单'));
+      await tester.pump();
+      expect(find.text('选中应用不走代理'), findsOneWidget);
+      expect(find.text('仅选中应用走代理'), findsNothing);
+
+      await tester.tap(find.text('微信'));
+      await tester.pump();
+      expect(
+        CsSettingsStorage.instance.getAppList(2),
+        contains('com.tencent.mm'),
+      );
+      expect(CsSettingsStorage.instance.getAppList(1), isEmpty);
+
+      // 切回白名单：黑名单列表保留，白名单还是空的。
+      await tester.tap(find.text('白名单'));
+      await tester.pump();
+      expect(find.text('仅选中应用走代理'), findsOneWidget);
+      expect(
+        CsSettingsStorage.instance.getAppList(2),
+        contains('com.tencent.mm'),
+      );
+    });
+
+    testWidgets('黑名单空表时开开关只提示、不开', (tester) async {
+      await pumpPage(tester);
+      await tester.tap(find.text('黑名单'));
+      await tester.pump();
+      await tester.tap(find.text('选中应用不走代理'));
+      await tester.pump();
+      expect(
+        find.text('先选至少一个应用，再开启分应用代理'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<SwitchListTile>(find.byType(SwitchListTile))
+            .value,
+        isFalse,
       );
     });
 

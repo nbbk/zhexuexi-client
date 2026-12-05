@@ -310,12 +310,12 @@ void main() {
   });
 
   group('DNS 摘要（切片 6：设置页展示用）', () {
-    test('摘要含 DoH 双路、仅 IPv4、不回落明文、防泄漏不可关闭', () {
+    test('摘要含 DoH 双路、优先 IPv6、不回落明文、防泄漏不可关闭', () {
       final summary = SingboxConfigBuilder.dnsSummary;
       final text = summary.map((e) => '${e.label}：${e.value}').join('\n');
       expect(text, contains('223.5.5.5'));
       expect(text, contains('8.8.8.8/dns-query'));
-      expect(text, contains('ipv4_only'));
+      expect(text, contains('prefer_ipv6'));
       expect(text, contains('不回落'));
       expect(text, contains('不可关闭'));
       // 摘要里没有任何明文 UDP 服务器写法。

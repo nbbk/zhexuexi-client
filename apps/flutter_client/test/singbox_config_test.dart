@@ -34,14 +34,14 @@ Map<String, Map<String, dynamic>> _outboundsByTag(
 
 void main() {
   group('DNS（客户端自生成，新格式）', () {
-    test('两台服务器：直连 AliDNS DoH＋代理 8.8.8.8 DoH，只解析 IPv4', () async {
+    test('两台服务器：直连 AliDNS DoH＋代理 8.8.8.8 DoH，优先解析 IPv6', () async {
       final body = await _fixture('singbox_137.json');
       final nodes = parseSingboxJson(body).nodes;
       final result = SingboxConfigBuilder.build(nodes);
       expect(result.skipped, isEmpty);
 
       final dns = result.config['dns'] as Map<String, dynamic>;
-      expect(dns['strategy'], 'ipv4_only');
+      expect(dns['strategy'], 'prefer_ipv6');
       // 未列入规则的域名走代理 DNS（有节点时），不再走直连 DoT。
       expect(dns['final'], 'dns-proxy');
 
@@ -1346,13 +1346,13 @@ void main() {
       }
     });
 
-    test('DNS 摘要含 DoH 双路、仅 IPv4、不回落明文、防泄漏不可关闭', () {
+    test('DNS 摘要含 DoH 双路、优先 IPv6、不回落明文、防泄漏不可关闭', () {
       final text = SingboxConfigBuilder.dnsSummary
           .map((e) => '${e.label}：${e.value}')
           .join('\n');
       expect(text, contains('223.5.5.5'));
       expect(text, contains('8.8.8.8/dns-query'));
-      expect(text, contains('ipv4_only'));
+      expect(text, contains('prefer_ipv6'));
       expect(text, contains('不可关闭'));
       // 退场的写法不许再出现在摘要里。
       expect(text.contains('dns.google'), isFalse);

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
+import '../core/ipv6_support.dart';
 import '../core/node_model.dart';
 import '../core/singbox_config.dart';
 import '../core/singbox_core.dart';
@@ -640,7 +641,14 @@ class NodesNotifier extends Notifier<NodesState> {
     // 本地改动（详情页编辑）盖在重新解析出的节点上：刷新重建
     // Node 对象也不会丢改动（见 node_override_store.dart）。
     // 盖完再算选中：改名后选中按新名字认。
-    final nodes = await _applyOverrides(merged);
+    // 0.1.41，③：本机无 IPv6 时藏起 v6 节点——列表与配置生成
+    // 一起排除（配置生成读的就是这里的 state.nodes，见
+    // home_page._onToggle；订阅摘要里的节点数不动，只计订阅
+    // 下发量）。检测结果进程内缓存一次。
+    final nodes = filterIPv6Nodes(
+      await _applyOverrides(merged),
+      await deviceHasIPv6(),
+    );
     // 0.1.25：刷新重建的节点是新对象，以前延迟直接清零；现在把落盘的
     // 上次测速结果恢复回来（见 [_restoreSpeedResults]）。
     await _restoreSpeedResults(nodes);

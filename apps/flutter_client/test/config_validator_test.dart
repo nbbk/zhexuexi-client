@@ -31,7 +31,7 @@ void main() {
           'servers': [
             {'tag': 'dns-direct', 'address': 'https://doh.pub/dns-query'},
           ],
-          'strategy': 'ipv4_only',
+          'strategy': 'prefer_ipv6',
         },
         'inbounds': [
           {'type': 'mixed', 'tag': 'mixed-in'},
@@ -66,7 +66,7 @@ void main() {
               'detour': 'Proxy',
             },
           ],
-          'strategy': 'ipv4_only',
+          'strategy': 'prefer_ipv6',
         },
         'inbounds': [
           {'type': 'mixed', 'tag': 'mixed-in'},
@@ -89,7 +89,7 @@ void main() {
       expect(errors.any((e) => e.contains('缺少 inbounds 段')), isTrue);
       expect(errors.any((e) => e.contains('缺少 outbounds 段')), isTrue);
       expect(errors.any((e) => e.contains('缺少 route 段')), isTrue);
-      expect(errors.any((e) => e.contains('ipv4_only')), isTrue);
+      expect(errors.any((e) => e.contains('prefer_ipv6')), isTrue);
     });
   });
 

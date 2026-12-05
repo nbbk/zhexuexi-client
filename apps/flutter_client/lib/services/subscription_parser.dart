@@ -744,10 +744,15 @@ String? _tryBase64Decode(String input) {
 }
 
 /// `host:port` 拆分；端口不是正整数返回 null。
+/// IPv6 字面量带方括号（`[2001:db8::1]:8388`），括号要去掉再进
+/// `Node.address`（0.1.41：以前括号会原样带进去，核心连不上）。
 (String, int)? _splitHostPort(String hostPort) {
   final colon = hostPort.lastIndexOf(':');
   if (colon <= 0) return null;
-  final host = hostPort.substring(0, colon);
+  var host = hostPort.substring(0, colon);
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
   final port = int.tryParse(hostPort.substring(colon + 1));
   if (host.isEmpty || port == null || port <= 0) return null;
   return (host, port);

@@ -356,6 +356,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  /// 分应用代理的副标题（0.1.41）：按三态显示——关闭：全部应用走
+  /// 代理；白名单：仅 N 个应用走代理；黑名单：除 N 个应用外走代理。
+  String _perAppProxySubtitleText(PerAppProxyState proxy) {
+    if (!proxy.enabled) return '全部应用走代理';
+    if (proxy.mode == 2) return '除 ${proxy.selected.length} 个应用外走代理';
+    return '仅 ${proxy.selected.length} 个应用走代理';
+  }
+
   /// 更新通道的副标题（0.1.40）：只显示通道名与配置状态，不显示任何
   /// URL/域名（用户 2026-12-04 拍板）；自动无配置项，副标题仍是三
   /// 通道顺序；GitHub 不需要配置，恒“可用”。
@@ -1011,9 +1019,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ListTile(
               title: const Text('分应用代理'),
               subtitle: Text(
-                ref.watch(perAppProxyProvider).enabled
-                    ? '仅 ${ref.watch(perAppProxyProvider).selected.length} 个应用走代理'
-                    : '全部应用走代理',
+                _perAppProxySubtitleText(ref.watch(perAppProxyProvider)),
               ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(

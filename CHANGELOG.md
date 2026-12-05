@@ -359,3 +359,11 @@
 - 升版：`pubspec.yaml` `0.1.39+40` → `0.1.40+41`、`lib/brand/remote_config.dart` `appVersion` → `0.1.40`、`test/settings_page_test.dart` 4 处版本号同步改；`test/app_update_test.dart` 里 updater 脚本夹具文件名同步改成 0.1.40（引入版本标注不动）。
 - 测试：新增设置页 widget 测试 4 项（全配好／全没配／只缺 version_path 时自家服务器仍“未配置”——v4 回归用例／选 GitHub 后设置行变成“GitHub：可用”）与通道启用条件单元测试 2 项；`flutter test` 全过、`flutter analyze lib test` 零问题（结果见 `~/workspace/031-invest/040-changes.md`）。
 - 未核实：真机（设置页更新通道弹窗四行只显示通道名＋状态、无 URL；三种配置下状态文案对得上；选通道后查更新行为不变）。
+
+### v0.1.41 分应用代理黑白名单 UI＋IPv6 客户端侧（2026-12-05）
+
+- ⑩ 分应用代理加黑名单模式（存储层＋原生层 mode 2 早已实现，本版只补 Dart 状态层与 UI）：`PerAppProxyState` 加 `mode`（1 白名单／2 黑名单），`setMode` 切模式保留两份列表各自内容，`setEnabled` 改为“关闭 ↔ 当前模式”，黑名单空表开开关失败（与白名单同款）；选择页开关上方加模式选择器（SegmentedButton），开关标题与副标题按模式切换，黑名单空表时给红色提示；设置页副标题按三态显示（关闭：全部应用走代理；白名单：仅 N 个应用走代理；黑名单：除 N 个应用外走代理）；`SettingsManager` setter 范围 0..1 改 0..2（写 2 不再抛异常）。
+- ③ IPv6 客户端侧：新增 `lib/core/ipv6_support.dart`（`isIPv6Node`：地址含 `:` 或名字含 `-v6-`——面板 v6 链接用域名＋AAAA 路线，单认地址会漏掉面板出的全部 v6 链接；本机 v6 检测 `NetworkInterface.list` 找非回环／非链路本地 IPv6，结果缓存；本机无 v6 时列表与配置生成一起藏起 v6 节点）；DNS 策略 `ipv4_only` 改 `prefer_ipv6`（域名型 v6 节点要回 AAAA 记录，`ipv4_only` 会把它卡住；只回 A 的域名照常用 A），校验器同步改；SS 解析 `_splitHostPort` 去方括号（`[2001:db8::1]:8388` 不能把括号带进 `Node.address`）；节点行加 IPv6 角标；TUN 的 v6 地址段这次不做。
+- 升版：`pubspec.yaml` `0.1.40+41` → `0.1.41+42`、`lib/brand/remote_config.dart` `appVersion` → `0.1.41`、`test/settings_page_test.dart` 4 处版本号同步改；`test/app_update_test.dart` 夹具串同步改成 0.1.41（引入版本标注不动）。
+- 测试：新增 `test/ipv6_test.dart` 14 项（SS 明文／base64 去括号、VLESS 字面量、谓词、过滤、检测覆盖点、含 v6 节点的配置生成过结构校验）与 `test/per_app_proxy_test.dart` mode 2 用例 6 项；`flutter test` **930/930 全过，EXIT=0**（0.1.40 基线 910＋本版净新增 20 项；日志 `~/workspace/031-invest/flutter-test-041-final.log`）；`flutter analyze lib test` **No issues found**。真 sing-box check：本地上游 1.14.4 三份配置（规则／全局／局域网代理）全过＋测试机 166.0.17.193（sing-box 1.14.4）规则模式配置过（反向对照：strategy 改 bogus 报 FATAL、EXIT 1，校验本身是真的），见 `~/workspace/031-invest/check-041.sh` 与 `~/workspace/031-invest/041-changes.md`。推仓脚本 dry-run 通过（`push-client-077.py`，未推送）。
+- 未核实：真机（安卓：黑白名单两种模式切换、列表互不丢、设置页三态副标题；有 v6 的手机上 `-v6` 节点带角标能连、无 v6 的手机上藏起 v6 节点；v4 节点不受 prefer_ipv6 影响；Windows 与安卓各一次应用内更新到 0.1.41）。

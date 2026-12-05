@@ -73,7 +73,7 @@ object SettingsManager {
             Keys.PER_APP_PROXY_DISABLED
         }
         set(value) {
-            require(value in Keys.PER_APP_PROXY_DISABLED..Keys.PER_APP_PROXY_INCLUDE) {
+            require(value in Keys.PER_APP_PROXY_DISABLED..Keys.PER_APP_PROXY_EXCLUDE) {
                 "perAppProxyEnabled 的值必须在 0 到 2 之间，当前值为：$value"
             }
             mmkv.encode(Keys.PER_APP_PROXY_MODE, value)
