@@ -5,12 +5,17 @@
 - 产品：哲学系客户端，全新自研，Flutter + sing-box，第一期 Win + Android，第二期 iOS / macOS / Linux 按需（见 §9）
 - Logo 定稿：v1（深蓝底 + 金色哲人侧脸 + 月桂枝 + 三道信号弧），`assets/logo.png`；v2 负空间版为备选，`assets/logo-v2.png`
 - 基线依据：
-  - 客户端落地方案：`docs/zhexuexi-client-plan.md`（本仓内复制件，532 行）
+  - 客户端落地方案：`docs/zhexuexi-client-plan.md`（本仓内复制件，533 行）
   - 节点侧按人计量完整方案 v1：`~/workspace/goals/relay-node-one-click-installer/files/node-side-metering-plan.md`（53,738 字节）
   - 面板：`relay-node` 1.3.29；落地：`landing-node`（Xray / sing-box 双核心）
 - 用户拍板（2026-11-21 23:27）：流量限制选方案 2，所有节点（中转 + 直连）都要能限流；顺序是节点侧计量在前 / 并行，客户端 MVP 在后。
 - 硬性边界：**绝不动现有仓库**——`landing-node`、`relay-node`、`tiktok-node`、`sing-box-node` 一个文件都不要碰，不要往它们推任何东西。节点侧计量与客户端的开发全部在新仓里做，现有两仓只作为被对接的上游（读它们的代码 / 文档作依据，改动留在新仓的适配层里；若执行中发现必须改现有两仓才能实现，停下来写进 §7“待用户拍板”清单，不要擅自改）。
 
+> 现状（2026-12-05，读本文前先看这段）：本文是 2026-11-21 的方案稿，A 线部分的历史步骤（§3.3–§3.6、§3.10）已按落地现状改写；其余章节的历史内容保留原样，不代表当前做法。
+> - A 线（节点侧按人计量）已落地，不在本仓做：agent 在独立仓 `nbbk/zhexuexi-node-backend`（`cmd/node-backend/`，版本 0.1.16），命令是 `node-backend join/run/version`，接口是 `POST /api/v1/node-backend/join`（入网）、`GET /api/v1/node/config`（每 60 秒拉配置）、`POST /api/v1/node/traffic`（每 60 秒推流量）；本仓没有 `services/node-agent/`、没有 `internal/` 层、没有 `ledger.json`。
+> - B 线（客户端）已发到 0.1.43，真机在用；当前做法以 [TUTORIAL.md](TUTORIAL.md) 与 [README.md](README.md) 为准，本文 §4 是历史计划。
+> - 面板当前已发 1.4.78（本文多处写的 1.3.29 是建仓时的版本）；landing-node 是老一代路线，只留最早那台老 TikTok 落地，新落地一律走后端节点。
+>
 > 读法：先看 §0 总览和两条线的汇合点，再看 §1 仓库结构、§2 开发流程总则，然后按线读 §3（A 线：节点侧按人计量）和 §4（B 线：哲学系客户端），§5 联调与测试、§6 发布、§7 风险与待拍板、§8 进度表、§9 平台分期与补充项（2026-11-22 用户定）、附录是变量表与接口清单。凡是写“待核实”的，都是执行前必须在代码 / 真机上确认的，不要直接当事实用。
 
 ---
@@ -66,7 +71,7 @@ B 线： 阶段 0 环境+最小验证 ──▶ 阶段 1 MVP（接 A 线已计�
 
 | 旧文档 | 本文档怎么用它 |
 |---|---|
-| 客户端落地方案 `docs/zhexuexi-client-plan.md`（532 行） | B 线的产品定义、技术选型、界面、远程配置的依据。本 DEV-PLAN 不重复抄它的调研表和界面清单，只写“按什么顺序做、每步的输入输出验收是什么”。产品定义有冲突时，以本 DEV-PLAN 的 §0.4 验收为准，冲突本身记进 §7 |
+| 客户端落地方案 `docs/zhexuexi-client-plan.md`（533 行） | B 线的产品定义、技术选型、界面、远程配置的依据。本 DEV-PLAN 不重复抄它的调研表和界面清单，只写“按什么顺序做、每步的输入输出验收是什么”。产品定义有冲突时，以本 DEV-PLAN 的 §0.4 验收为准，冲突本身记进 §7 |
 | 节点侧按人计量完整方案 v1（53,738 字节，17 节） | A 线的全部设计依据：架构、Xray 配置四块、每人 UUID、gRPC AlterInbound、QueryStats 基线纪律、执法、重置、迁移、回滚、验收 11 条。本 DEV-PLAN 不重复抄它的配置 JSON 和计数器名字，只写开发步骤与验收顺序；实现细节以它为准，细节有出入时以实测为准并更新它 |
 | 面板审计报告（1.3.28）与 1.3.29 CHANGELOG | 面板现状的依据：备份整机迁移 `migration_enc`、订阅令牌口径、定时备份两个疑点已修。客户端与 agent 对接面板时，以面板 1.3.29 的实际代码（`relay-node-kit-160/panel/`）为准，不要凭记忆写接口 |
 
@@ -80,64 +85,53 @@ B 线： 阶段 0 环境+最小验证 ──▶ 阶段 1 MVP（接 A 线已计�
 zhexuexi-client/
 ├── README.md                    # 短：定位、架构、相关仓库、文档入口（更新日志只留链接）
 ├── CHANGELOG.md                 # 更新日志单独放，README 首页只留链接
-├── DEV-PLAN.md                  # 本文件：完整开发流程与方案
+├── DEV-PLAN.md                  # 本文件：完整开发流程与方案（方案稿，见顶部“现状”说明）
+├── TUTORIAL.md                  # 完整使用教程（安装、订阅、连接、测速、更新通道、设置、排查、备份恢复、第一次部署）
+├── client-config.json           # 正式远程配置信封（已签名、正在用；GitHub Raw 直出，见 tools/remote-config/README.md）
 ├── .gitignore                   # 见 §1.4（密钥、签名、本地配置绝不进仓）
 ├── docs/
-│   ├── zhexuexi-client-plan.md  # 客户端落地方案复制件（532 行，原样，不改内容）
-│   ├── node-side-metering-plan.md  # 节点侧按人计量方案 v1 复制件（执行时对照用）
-│   └── api/                     # 接口文档（阶段 0 起陆续补，见 §1.2）
-│       ├── panel-adapter.md     # 面板适配接口（订阅/userinfo/配置中心）
-│       ├── node-agent-api.md    # agent ↔ 面板接口（config/users/push）
-│       └── remote-config.md     # 远程配置 JSON 字段与签名（见附录 B）
+│   ├── zhexuexi-client-plan.md  # 客户端落地方案复制件（533 行，原样，不改内容）
+│   ├── api/                     # 接口文档（remote-config.md、panel-adapter.md、client-login.md、plugin-decision.md）
+│   ├── versions.md              # 钉死的版本号（Flutter / Dart / JDK / Android SDK / sing-box）
+│   ├── github-manual-build.md   # 手动打包教程（含 §6 从零部署一套自己的）
+│   ├── mvp-slices.md / plugin-choice.md / release-checklist.md
+│   └── releases/ validation/    # 发布记录与验证材料
 ├── assets/
 │   ├── logo.png                 # Logo v1 定稿（1600×1600 PNG，深蓝+金色哲人侧脸+月桂枝）
 │   └── logo-v2.png              # Logo v2 负空间版备选
 ├── apps/
-│   └── flutter_client/          # B 线：Flutter 工程（阶段 0 建，见 §4.1）
-│       ├── pubspec.yaml
+│   └── flutter_client/          # 客户端全部代码（Flutter + sing-box，见 §4）
+│       ├── pubspec.yaml         # 版本号在这里（当前 0.1.43+44）
 │       ├── lib/
 │       │   ├── main.dart
-│       │   ├── core/            # sing-box 核心封装（插件调用、配置生成、测速）
-│       │   ├── features/        # 首页/节点/我的/设置（按页面分）
-│       │   ├── services/        # 订阅、远程配置、面板适配、流量统计
-│       │   └── brand/           # 品牌变量（应用名/Logo/颜色，远程配置优先，包内默认兜底）
+│       │   ├── core/            # sing-box 核心封装、节点模型（node_model.dart）、配置生成、测速、DNS、端口跳跃
+│       │   ├── features/        # 按页面分：home / nodes / settings / auth / announcements / per_app_proxy / update / me
+│       │   ├── services/        # 订阅、远程配置、面板适配、流量统计、测速入口
+│       │   ├── brand/           # 品牌变量（应用名/Logo/颜色，远程配置优先，包内默认兜底）
+│       │   └── widgets/
 │       ├── android/             # Android 原生工程（VpnService、前台服务、签名配置）
 │       ├── windows/             # Windows 原生工程（系统代理/TUN/托盘、自启）
-│       └── test/                # Flutter 单元 + Widget 测试
-├── packages/
-│   └── node_model/              # Dart 包：统一节点模型（Node{协议/地址/端口/UUID/传输/TLS/SNI/WS路径/名称/分组/来源}）
-│                                # 客户端、agent 上报、面板适配三方共用这一个模型定义，不要各写各的
-├── services/
-│   └── node-agent/              # A 线：Go 静态 agent（见 §3）
-│       ├── go.mod
-│       ├── cmd/node-agent/      # main：join、run、version、doctor 四个子命令
-│       ├── internal/
-│       │   ├── xray/           # gRPC 客户端（StatsService QueryStats、HandlerService AlterInbound）
-│       │   ├── ledger/         # 本地账本（ledger.json 原子写、基线、周期）
-│       │   ├── sync/           # 拉取用户表（ETag）+ 推送增量（seq 去重、ACK 后清暂存）
-│       │   └── enforce/        # 巡查、80%/100% 判定、删用户+重启 Xray
-│       ├── systemd/
-│       │   └── node-agent.service
-│       └── test/                # Go 单元测试（基线倒退、去重、翻周期幂等，见 §3.7）
-├── services/
-│   └── panel-adapter/           # 适配服务（Go，可选，见 §3.6）：把 agent 的 push 转成面板现有接口能接的形状
-│       ├── go.mod
-│       └── README.md           # 什么时候需要它、什么时候不需要它（先写清楚再写代码）
-└── tools/
-    ├── remote-config/           # 远程配置签名工具（Ed25519 签名、验签、版本号+1）
-    │   ├── sign.py              # 私钥只在本地用，绝不进仓（见 §2.4）
-    │   └── README.md
-    └── release/                 # 打包与发布脚本（Windows 真机脚本、Android 签名检查、官网发布页模板）
+│       ├── test/                # Flutter 单元 + Widget 测试（900+ 项）
+│       └── tool/                # sing-box 补丁源码与编译脚本（sing-box-src / utls-src 是 gitlink）
+├── tools/
+│   ├── remote-config/           # 远程配置签名工具（sign.py、payload.json、client-config.json 示例、client-config.example.json）
+│   ├── update-server/           # 自家服务器更新通道（Caddyfile.example、make-version-json.py、upload-update.sh）
+│   ├── brand-setup/             # 打包信息工具（网页版 packaging-values-web + generate-brand-keys.py）
+│   ├── package-apk.ps1 / package-apk-README.md
+│   └── build-patched-libbox.sh
+└── windows/                     # Windows 一键构建器（setup-builder.ps1 等，见 DEV-PLAN §12）
 ```
+
+> 注意：本仓没有 `services/node-agent/`、没有 `internal/` 层、没有 `ledger.json`、没有 `packages/node_model/`——A 线 agent 在独立仓 `nbbk/zhexuexi-node-backend`（`cmd/node-backend/`，0.1.16），节点模型在 `apps/flutter_client/lib/core/node_model.dart`，agent 侧的流量暂存是 `spool.json`（未上报的窗口，推成功后清掉），不是本仓的账本。
 
 ### 1.2 每个目录放什么、为什么这样分
 
 | 目录 | 放什么 | 为什么这样分 |
 |---|---|---|
 | `apps/flutter_client` | 全部客户端代码（Dart + Android/Windows 原生工程） | 一个应用一个目录，Windows 与 Android 共用同一份 Dart 代码，只在 `android/` 与 `windows/` 里放平台特有的东西（VpnService、Wintun、托盘） |
-| `packages/node_model` | 统一节点模型（Dart 包） | 节点模型是三方共用的契约：订阅解析出来的、测速用的、核心配置生成用的、agent 上报用的都是同一个 `Node`。模型改了，三方一起改，不要各写各的字段名 |
-| `services/node-agent` | A 线全部代码（Go） | agent 是独立部署的服务端程序，与客户端分开打包、分开发版。Go 静态二进制，无运行时依赖，适合直接丢到落地机上跑 |
-| `services/panel-adapter` | 适配服务（Go，可选） | 它的存在就是为了“不改现有面板仓库”：面板现有接口不够用时，先在这里转接，而不是去改面板。只有当转接也做不到时，才列清单等用户拍板改面板 |
+| `apps/flutter_client/lib/core/node_model.dart` | 统一节点模型（`Node`） | 节点模型是客户端内的契约：订阅解析出来的、测速用的、核心配置生成用的都是同一个 `Node`。没有独立的 `packages/node_model` 包；agent 侧不用 Dart 模型，走面板下发的配置 JSON |
+| （本仓无此目录）`nbbk/zhexuexi-node-backend` | A 线全部代码（Go，独立仓） | agent 是独立部署的服务端程序，在独立仓 `nbbk/zhexuexi-node-backend`（`cmd/node-backend/`，0.1.16），与客户端分开打包、分开发版。Go 静态二进制，无运行时依赖，适合直接丢到落地机上跑 |
+| （已取消）`services/panel-adapter` | 适配服务（Go，可选）——已取消 | 旧规划里为“不改现有面板仓库”准备的转接层，实际没建：面板直接给了 agent 三个接口（`POST /api/v1/node-backend/join`、`GET /api/v1/node/config`、`POST /api/v1/node/traffic`），不需要转接 |
 | `docs/api` | 接口文档 | 接口先定文档、再写代码。面板适配、agent↔面板、远程配置三份接口文档是两条线的契约，改接口先改文档、再改代码、再改测试 |
 | `assets/` | Logo 与品牌素材 | 品牌素材与代码分开：换 Logo 只换 `assets/` 里的文件 + 远程配置里的 `logo_url`，不用动代码 |
 | `tools/` | 签名、打包、发布脚本 | 工具不进应用包：签名私钥、keystore 密码、发布凭证只在本地用，绝不进仓 |
@@ -235,7 +229,8 @@ chore(release): 客户端 v0.1.0 打包清单
 | Go 单元测试 | `services/node-agent` 的 `go test ./...`（含 `-race`） | 本机（Go 1.22.2，`~/workspace/toolchains/go/bin`） | 全过；新增逻辑必须带测试（基线倒退、去重、翻周期幂等三项必有测试，见 §3.7） |
 | Flutter 测试 | `flutter test`（单元 + Widget） | 装好 Flutter 后本机 / Windows 真机 | 全过；订阅解析三种格式、远程配置验签失败、令牌失效三项必有测试 |
 | 静态检查 | Go：`gofmt -l` 零输出 + `go vet ./...`；Dart：`flutter analyze` 零 error | 本机 | 零 error；warning 要逐条说明是误报还是已知问题，不许攒着 |
-| 脱敏检查 | `grep -r "930327\|jiankong.cf\|154.37.217.135\|202.155.138.195\|129.146.27.163\|148.116.104.102" --include="*.md" --include="*.go" --include="*.dart" --include="*.json" .` | 本机，提交前跑 | 零命中（示例一律 `example.com`、`203.0.113.1`、`11111111-2222-3333-4444-555555555555`、`/example-path`） |
+| 脱敏检查（文档 / 示例） | `grep -r "930327\|jiankong.cf\|154.37.217.135\|202.155.138.195\|129.146.27.163\|148.116.104.102" --include="*.md" --include="*.json" --include="*.example" --include="*.py" --include="*.sh" .`（只查文档与示例文件，不含源码默认值） | 本机，提交前跑 | 零命中（示例一律 `example.com`、`203.0.113.1`、`11111111-2222-3333-4444-555555555555`、`/example-path`） |
+| 脱敏检查（源码默认值白名单） | 同上再加 `--include="*.dart"` 查源码；命中只许是白名单里的三处真实默认值，其余一律清掉 | 本机，提交前跑 | 白名单（0.1.37 有意决定保留，不改）：`lib/services/remote_config_service.dart` 的 `workerConfigUrl` 与 `bundledPanelApiBase`、`lib/services/auth_service.dart` 注释里的面板域名示例；另有 CI 换品牌替换逻辑的机器匹配串（如 `https://cc.jiankong.cf/client-config.json`）不动——那是匹配字符串，不是给人看的示例 |
 | 真二进制 e2e | 按 §5.3 的清单跑（A 面板备份→空 B 面板恢复、直连用量上报、超量停用、换域名不重装） | 本机双实例 + 真机 | 逐项打勾，有一项不过就停在那一阶段，不许跳过 |
 
 测试门是写在 CI 里的（如果以后接 CI）也是写在本文件里的：没有 CI 也要手动跑，跑完把结果写进发布记录（见 §6.3），不要只口头说“测过了”。
@@ -321,106 +316,38 @@ chore(release): 客户端 v0.1.0 打包清单
 
 **待核实（步骤 1 就要确认，不要留到后面）：** `127.0.0.1:10085:10085` 的 loopback 端口映射写法须在真实 Docker 上验证（宿主机连得通、公网扫不到）；Xray 版本钉死 v26.x，升级前在测试环境跑一遍验收。
 
-### 3.3 步骤 2：Phase 0——只数节点总量（第 2 周）
+### 3.3 步骤 2：Phase 0——只数节点总量（已落地，2026-12-05 现状）
 
-**输入：** 步骤 1 的工程骨架 + 测试落地已开 stats。
+旧规划的 `node-agent v0.1.0`（`internal/xray` + `internal/ledger` + `ledger.json` + `node-agent join` + `rpt_` 入网令牌）没有按原样做，实际落地的是独立仓 agent 0.1.16：
 
-**做：**
+- **只数总量已落地**：agent 读 Xray stats（`QueryStats`，`user>>>` 与 `inbound>>>` 模式）与 sing-box V2Ray stats，每 60 秒向面板推一个流量窗口（`POST /api/v1/node/traffic`，带用户行、入站行、在线行、健康字段）；面板汇总进 `user_traffic.json`（每 60 秒有流量的采样就原子写一次，启动时读回）。
+- **没有 `ledger.json`**：agent 侧没有本地账本文件；未上报的流量窗口暂存本地 `spool.json`（`<config-dir>/spool.json`），推成功后清掉。面板侧的累计与本期在 `user_traffic.json` 里，重启 / 断电不丢（唯一正常清零的是每月周期翻转，只清本期、累计保留）。
+- **入网不是 `node-agent join <令牌>`**：面板生成一键安装命令（`curl 脚本 | bash`，带 `--panel/--node-id/--token`），脚本自己下载 agent + Xray + sing-box、装 systemd、拿令牌换长期证书入网；入网接口是 `POST /api/v1/node-backend/join`（令牌格式 `join_<32 位十六进制>`，用完即弃，换来长期客户端证书写进配置目录）。
 
-1. 实现 `internal/xray` 的 gRPC 客户端：只实现 `QueryStats`（按模式 `user>>>` 与 `inbound>>>` 查），`AlterInbound` 先不实现（Phase 1 再做）。
-2. 实现 `internal/ledger` 的本地账本：`/etc/node-agent/ledger.json`，原子写（写临时文件再 rename）。账本字段按节点侧方案 §4.3：每用户一行 `(user_id, period_id, up_period, down_period, up_total, down_total, next_reset_at, last_reset_at)` + 每个计数器的 `baseline`。Phase 0 只有 `generic@node` 与 `inbound>>>` 总量两行，先把账本结构跑通。
-3. 实现快照与推送：每 10 秒一次 `QueryStats` 快照（`reset:false` + 持久基线，见 §3.7 的基线纪律），每 60 秒一次推送（只推有增量的用户，带 `(user_id, period_id, seq)`，面板 ACK 后才清暂存，失败加回）。
-4. 实现 `node-agent join`（入网）：面板生成一次性入网令牌，管理员在落地机上跑 `node-agent join <令牌>`，用完即弃；入网后 agent 得到长期节点令牌（节点 id + 令牌），写进 `/etc/node-agent/config.json`（600 权限）。令牌格式复用面板 central 的 `rpt_` 机制（面板只存 SHA-256 哈希，比对用 ConstantTimeCompare，同 IP 连续 5 次失败锁 5 分钟），不要新发明一套认证。
-5. 实现 `systemd` 服务：`services/node-agent/systemd/node-agent.service`，开机自启，崩溃自动重启（`Restart=on-failure`），日志走 journald（上限 100M，见面板的日志上限规矩，不要无上限记日志）。
-6. 面板侧显示：该落地在面板上显示总量（含直连流量），`metering_source` 标为 `agent`（总量模式）。面板侧显示怎么做见 §3.6——先在新仓的 panel-adapter 里转接，面板现有接口不够用时列清单等拍板。
+### 3.4 步骤 3：Phase 1——试点落地按人计量（已落地，2026-12-05 现状）
 
-**输出：** `node-agent` v0.1.0（Phase 0 功能）+ `systemd` 服务文件 + 面板上该落地总量可见。
+- **每人 UUID 已落地**：面板给订阅者生成每人 UUID（订阅 B 体系：每个订阅用户就是一个能登录的账号，挂 PlanID）；agent 每 60 秒拉一次配置（`GET /api/v1/node/config`，带 ETag，未变返回 304），配置里含入站、用户表（每人 UUID）、面板签发的证书（每节点一张，随配置下发）。
+- **没有 `GET /api/v1/node/users`**：用户表与入站、证书在同一份 `GET /api/v1/node/config` 里，不走独立的用户表接口；也没有 `POST /api/v1/node/push`，推送走 `POST /api/v1/node/traffic`。
+- **归属已验**：直连流量按人、按入站 tag 上报，中转走中转面板按转发端口采样（有 agent 的落地改走 agent 的数、不 double-count），汇总到管理面板每 60 秒一次；用量数字最多滞后约 60 秒。例外：agent 挂了那段直连流量记不上（中转有转发采样兜底，直连没有）。
 
-**验收（节点侧方案 §14 第 2 条）：** 落地总量在面板上可见且随真实流量涨，与中转侧总量 + 直连流量之和对得上（误差 <2%，口径差除外）；agent 在线、心跳正常；Xray 重启后总量不断（基线规则生效）。
+### 3.5 步骤 4：Phase 2——执法 + 真实用户迁移（已落地，2026-12-05 现状）
 
-**不做什么：** 不建每人 UUID；不改订阅链接；不执法（超量也不停用，只显示）；不迁真实用户。
+- **超量停用已落地，但已连上的连接不断**：面板按汇总用量算出 80% / 100%，100% 时把该用户从下次拉取的用户表里拿掉；agent 拉到新表后删 UUID，新连接被拒。已连上的连接不断——用户 2026-11-25 定暂时先放着、不做硬切（上游 Xray 无按用户掐现有连接的接口，唯一可行是 HiveRay fork 补丁集，代价大）。80% 提醒 / 100% 停用走 Telegram 与面板状态。
+- **重置三种模式已落地**：自然月 / 跟随生成日 / 自定义每月几号，存 `next_reset_at`；31 号钳制到月末。
+- **真实用户迁移已做完**：试点通过后全部订阅者生成每人 UUID，订阅一次性重新生成（直连与中转链接同时换成每人 UUID），用户重新导入一次。旧 A 每人转发（中转侧按人建独立转发）已退役。
 
-**回滚：** 停 agent、删 Xray 配置里的四块、重启容器，回到现状（见 §3.8）。
+### 3.6 面板侧配合：尽量不改现有面板仓库（已落地，2026-12-05 现状）
 
-### 3.4 步骤 3：Phase 1——试点落地按人计量（第 3–4 周）
+旧规划的红线（“先转接、再适配服务、最后才列清单改面板”）已不需要：面板直接给 agent 开了三个接口，agent 只拉取（60 秒）、面板统一签发并下发证书，面板是唯一控制面。
 
-**输入：** Phase 0 验收通过的测试落地；用户拍板试点落地是哪个（见 §7 清单第 3 项，须用户先定）。
+| 方向 | 接口 | 用途 |
+| --- | --- | --- |
+| agent → 面板 | `POST /api/v1/node-backend/join` | 入网：令牌换长期客户端证书 |
+| agent → 面板 | `GET /api/v1/node/config` | 每 60 秒拉配置：入站、用户表、证书、倍率、上游、跳跃段 |
+| agent → 面板 | `POST /api/v1/node/traffic` | 每 60 秒推流量窗口：用户行、入站行、在线行、健康字段 |
+| 面板 → agent | `GET /health`、`POST /reload`、`POST /restart-core`、`POST /relay-config`、`GET /logs` | 健康、立即拉配置、重启核心、代写 realm 配置（只供中转机本机 agent）、拉最近 200 行错误日志 |
 
-**做：**
-
-1. 面板给试点落地的**测试订阅**生成每人 UUID（只建两个测试订阅：A 用户、B 用户，不要一上来就迁真实用户）。身份映射按节点侧方案 §3.2：`email` 格式 `u-sub-<id>@node` / `u-merged-<id>@node`，`email` 只作计数钥匙，不作登录名；UUID 用 `crypto/rand` 生成的 UUIDv4，面板生成后存进订阅记录的新字段 `node_uuids: map[landing_id]uuid`。
-2. 实现 `internal/xray` 的 `AlterInbound`：`AddUserOperation` / `RemoveUserOperation`。agent 收到用户表后做差分（按 UUID + `email` 比对）：新增的用户调 `AlterInbound` 加进去，删除的调 `AlterInbound` 删掉，改配额 / 改到期不碰 Xray 用户条目（配额在 agent 的账本里，不在 Xray 配置里）。
-3. 实现 `internal/sync` 的拉取：agent 每 60 秒向远程面板拉用户表（`GET /api/v1/node/users?node_id=…`，带版本号 / ETag，未变返回 304）与配置（`GET /api/v1/node/config?node_id=…`）。拉取与推送各走独立接口，ETag 各自独立。
-4. 实现按人快照：`QueryStats(pattern="user>>>")` 一次返回全部用户的上下行计数器，按 §3.7 的基线纪律算增量，累加进本期用量，写账本。
-5. 原来共用的节点 UUID 留给通用订阅：不删除、不轮换，继续留在该入站的 `clients` 里，`email` 写为 `generic@node`。它的流量计入 `generic@node`，面板把它算作该落地的“通用订阅总量”，不归属到任何一个订阅者。
-
-**输出：** `node-agent` v0.2.0（Phase 1 功能）+ 试点落地两个测试订阅的每人 UUID + 面板上每人用量可见。
-
-**验收（节点侧方案 §14 第 1、4、5、8 条，核心项）：**
-
-1. 归属正确：A 用户拉 5MB 直连流量、B 用户拉 0MB，面板显示 A=5MB、B=0MB（误差 <1%）；再让 A 走中转拉 5MB，面板显示 A=10MB（直连 + 中转合并，不 double-count）。
-2. 重启不丢、不重：agent 重启后用量不变，再拉 1MB 用量涨 1MB；Xray 容器重启后用量不变，再拉 1MB 涨 1MB，不 double-count、不丢数。
-3. 面板离线：管理面板离线 5 分钟（agent 与远程面板继续跑），期间用量继续涨；恢复后增量补推上去，用量对得上。
-4. 多用户并发不串户：10 个用户同时拉流量，各自用量独立；A 用户的流量一分钱不算到 B 头上。
-
-**不做什么：** 不执法（超量也不停用，只显示、只提醒）；不迁真实用户；不动其他落地。
-
-**回滚：** 删测试用户的 UUID，回到 Phase 0（见 §3.8）。
-
-### 3.5 步骤 4：Phase 2——执法 + 真实用户迁移（第 5–6 周）
-
-**输入：** Phase 1 验收全部通过；用户拍板试点落地全量迁移（见 §7 清单）。
-
-**做：**
-
-1. 实现 `internal/enforce` 的巡查与执法：agent 每 10 秒扫一遍账本，本期用量在连接中途跨过上限的，执行停用。停用主方案是**删用户 + 重启 Xray**（节点侧方案 §5.2）：删用户后重启 Xray 容器，该节点全部用户闪断约 1–2 秒、客户端自动重连。先说清为什么没有更优雅的办法：原生 Xray 的 `RemoveUser` 不杀已建立的连接，删用户只影响新连接，已建立的 TCP/TLS 会话继续传，直到自然结束；为此去 fork 改 Xray 不在本方案范围内。
-2. 实现 80% / 100% 的两条线（复用 A 的语义，1.3.25 已实施）：
-   - 快线（agent 本地，10 秒）：agent 巡查发现某用户跨过 100%，立即在本地执行停用，并把“本地停用 + 原因 + 时间”随下次推送上报面板。
-   - 慢线（面板权威，60 秒）：面板按汇总用量算出 80%/100%，100% 时把该用户从下次拉取的用户表里拿掉；agent 拉到新表后删用户。面板收到 agent 的本地停用上报后，在自己的状态里把该用户标为已停用，下次拉取也不会再把他加回来，避免来回翻动。
-   - 恢复：面板把用户加回用户表（调高上限或重置后），agent 拉到后经 `AlterInbound` 加回 Xray；在线连接不自动恢复，客户端重连即可。
-3. 实现重置：三种模式复用 A（自然月 / 跟随生成日 / 自定义每月几号；31 号钳制到月末）；`next_reset_at` 由面板算，agent 只执行；面板离线时 agent 按本地存的 `next_reset_at` 翻（与 A 的 fail-open 一致）；翻周期幂等（`last_reset_at` compare-and-set，时钟回拨不会重复翻）。
-4. 真实用户迁移（一次重新生成，节点侧方案 §7.2）：试点通过后，给该落地全部订阅者生成每人 UUID，订阅一次性重新生成——直连与中转链接同时换成每人 UUID，同时把该落地的 A 每人转发退役（中转链接改回共享端口 + 每人 UUID）。用户重新导入一次（直连与中转各一条，都是新链接）。迁移时 A 转发的退役与 UUID 迁移放在同一次重新生成里（各改一次链接就要用户重导两次，合在一次里只重导一次）。
-5. A 转发的退役：该落地的 A 每人转发（30000–39999 端口段里的端口）在迁移时一并删除、端口回收；realm 配置里该落地的每人转发段删掉（共享端口保留）。退役后该落地不再建 A 转发，新订阅者直接走 agent。
-
-**输出：** `node-agent` v0.3.0（Phase 2 功能）+ 试点落地全部真实用户迁移完成 + A 每人转发退役。
-
-**验收（节点侧方案 §14 全部 11 条，逐项打勾）：**
-
-1. 归属正确（同 Phase 1，真实用户再测一次）。
-2. 节点总量（同 Phase 0）。
-3. 超量停用：建 1MB 订阅拉 2MB，超量后该用户新连接被拒、正在传的连接被断（重启 Xray 后），管理面板标红已停用；同落地其他用户（5GB 订阅）只闪断一下、不断线。
-4. 重启不丢、不重（同 Phase 1）。
-5. 面板离线 5 分钟补推对上（同 Phase 1）。
-6. 80% 提醒：用到 80% 时 Telegram 提醒一次，不重复发。
-7. 重置钳制：自定义几号 = 31 号的订阅，用测试时间（或改 `next_reset_at`）模拟 2 月，确认重置落在 2 月最后一天、下月回到 31 号。
-8. 多用户并发不串户（同 Phase 1）。
-9. 通用订阅总量：通用订阅拉 5MB，`generic@node` 总量涨 5MB，不归属到任何订阅者。
-10. 回滚：切回 A 后用量连续（账本同一份），再拉 1MB 用量涨 1MB；直连链接回滚后仍可用。
-11. 回归：真 mihomo `-t`（须带 `-d`）与真 sing-box `check` 通过；go test 全套 + jsdom + e2e 真二进制通过；订阅链接在 FlClash / 小火箭 / v2rayNG 三端导入正常。
-
-**回滚：** 见 §3.8（停 agent → 面板把 `metering_source` 改回 `relay` → 重新生成 A 转发与订阅链接 → 用户重新导入一次）。
-
-### 3.6 面板侧配合：尽量不改现有面板仓库（本节是 A 线的红线）
-
-**原则：** 面板是控制面（最高一级），agent 是执行面。面板绝不 SSH 落地机，所有下发走 agent 的 HTTPS 通道（节点拉取，每 60 秒）。面板侧要做的事，优先顺序如下：
-
-1. **先用现有接口（不改面板）：** agent 的拉取与推送，优先复用面板已有的 central 通道（1.3.25 已有的 `central/user-traffic` 汇总通道）与订阅生成逻辑。`node-agent` 的三个新接口（`GET /api/v1/node/config`、`GET /api/v1/node/users`、`POST /api/v1/node/push`）如果能在新仓的 `services/panel-adapter` 里转接成现有接口，就先转接，不要动面板。
-2. **再做适配服务（新仓里做，不动面板）：** `services/panel-adapter` 是一个 Go 小服务，跑在面板机上（或 agent 与面板之间），只做一件事：把 agent 的 push 转成面板现有接口能接的形状（字段名、去重键、汇总口径）。适配服务本身不存用户数据、不做决策，面板还是唯一的决策方。适配服务什么时候需要、什么时候不需要，写进 `services/panel-adapter/README.md`，先写清楚再写代码。
-3. **最后才列清单等用户拍板改面板：** 只有当现有接口确实不够用（例如面板没有“按落地记 `metering_source`”的字段、没有“按 `(user_id, period_id, seq)` 去重”的逻辑、没有“用户表下发”的接口）时，才把“须给面板加某某接口”写进 §7 待拍板清单，写清：要加什么接口、为什么现有接口不够用、不改会有什么后果、改了要发哪个面板版本。用户拍板前，A 线停在“适配服务能做到的范围”内，不要擅自改 `relay-node`。
-
-**面板侧新增的数据模型（只在面板里加字段，不改面板仓库的前提下先记下来，等拍板）：**
-
-| 新增字段 | 放在哪里 | 用途 |
-|---|---|---|
-| `node_uuids: map[landing_id]uuid` | 订阅记录（SubUser / MergedSub） | 每落地一个 UUID，订阅生成时按 `(订阅, 落地)` 查表拼直连 / 中转链接 |
-| `metering_source` | 落地记录 | `agent` / `relay` / `none`：该落地以哪个来源的数为准（见 §3.7 的去重规则） |
-| agent 状态（版本、最后推送时间） | 落地记录 | 面板按版本标红过旧的 agent；超过 5 分钟没推送标离线、回落到 A |
-
-**面板侧汇总规则（写进适配服务与面板文档，不要只记在代码里）：**
-
-> 同一个落地、同一个用户，面板只认一个来源的数：如果该落地有 agent 在报数（最近 5 分钟内有推送），就以节点侧的数为准，忽略 A 的中转侧计数；如果该落地没有 agent（或 agent 离线超过 5 分钟），就回落到 A 的中转侧计数（只含中转流量，界面标注“仅中转”）。两个来源永远不相加。
-
-原因：中转过来的流量最终也进了落地 Xray，节点侧的数已经包含了中转那一份；再把 A 的数加上就是 double-count。
+没有 `services/panel-adapter`，没有转接层。agent 的其他能力（0.1.15 起）：内存看门狗（单核心超总内存 35%、连续 3 次重启、10 分钟冷却、1 小时 3 次停手告警）、日志接口（每核心最近 200 行、只拉错误日志）、自升级（exit 42 + `RestartForceExitStatus=42`）。
 
 ### 3.7 计量纪律（写进代码注释与测试，不要只记在方案里）
 
@@ -465,15 +392,17 @@ sing-box 落地没有按用户统计接口（官方发布的二进制默认不�
 
 三个选项可以按落地混用，不用全 fleet 一个答案。Xboard 落地不在本方案范围内（它们已有自己的计量，agent 不能直接管 Xboard 的 Xray，用户表会打架），保持现状：中转侧 A 限流照旧（直连不计量，界面标注）。
 
-### 3.10 A 线交付物清单（每阶段结束对照打勾）
+### 3.10 A 线交付物清单（已落地，2026-12-05 现状）
 
-| 阶段 | 交付物 |
-|---|---|
-| 步骤 1 | `services/node-agent/` 工程骨架 + `node-agent version` 能跑 + 测试落地 `QueryStats` 能出数 + Xray 版本钉死记录 |
-| Phase 0 | `node-agent` v0.1.0 + `systemd` 服务文件 + 面板上落地总量可见 + 回滚演练记录 |
-| Phase 1 | `node-agent` v0.2.0 + 试点落地两个测试订阅的每人 UUID + 归属验收记录（A=5MB、B=0MB） |
-| Phase 2 | `node-agent` v0.3.0 + 试点落地全部真实用户迁移完成 + A 每人转发退役记录 + 超量停用真实生效记录 |
-| Phase 3 | 全部落地 `metering_source=agent` 或明确标注原因 + sing-box 落地定夺记录 + mTLS 升级记录（若做） |
+旧规划的版本号（`node-agent v0.1.0/0.2.0/0.3.0`）是 2026-11-21 的计划号，实际 agent 在独立仓按自己的版本号演进（当前 0.1.16）。对照如下：
+
+| 阶段 | 旧规划交付物 | 实际交付物（agent 仓 `nbbk/zhexuexi-node-backend`） |
+| --- | --- | --- |
+| 步骤 1 | `services/node-agent/` 工程骨架 + `node-agent version` 能跑 + 测试落地 `QueryStats` 能出数 + Xray 版本钉死记录 | `cmd/node-backend/` + `node-backend version` 能跑；Xray v26.11.9 / sing-box 1.14.4 |
+| Phase 0 | `node-agent` v0.1.0 + `systemd` 服务文件 + 面板上落地总量可见 + 回滚演练记录 | agent 0.1.10 起：60 秒拉配置 + 60 秒推流量，面板上落地总量可见 |
+| Phase 1 | `node-agent` v0.2.0 + 试点落地两个测试订阅的每人 UUID + 归属验收记录（A=5MB、B=0MB） | 每人 UUID + `GET /api/v1/node/config` 拉用户表 + 按人上报，归属已验 |
+| Phase 2 | `node-agent` v0.3.0 + 试点落地全部真实用户迁移完成 + A 每人转发退役记录 + 超量停用真实生效记录 | 全部真实用户迁移完成 + A 每人转发退役；超量停用：新连接被拒，已连上的不断（用户 2026-11-25 定） |
+| Phase 3 | 全部落地 `metering_source=agent` 或明确标注原因 + sing-box 落地定夺记录 + mTLS 升级记录（若做） | 三台节点 agent 0.1.16 在线（美国01、测试机、美国-洛杉矶9929）；证书走 join 下发（每节点一张，面板签发）；mTLS 未做 |
 
 
 ## 4 B 线详细流程：哲学系客户端（Flutter + sing-box）
@@ -687,7 +616,7 @@ sing-box 落地没有按用户统计接口（官方发布的二进制默认不�
 - [ ] §5.3 的 e2e 清单逐项打勾，汇合验收通过。
 - [ ] CHANGELOG 已加该版本条目（版本号、日期、改了什么、未测项照实写）。
 - [ ] README 首页只留 CHANGELOG 链接，没有把日志正文贴上去。
-- [ ] 脱敏检查零命中（见 §2.4）。
+- [ ] 脱敏检查两条都过（见 §2.4）：文档 / 示例零命中；源码命中只许是白名单里的三处真实默认值。
 - [ ] Android 签名 keystore 已备份两份（不要只存一台电脑，助手保管）；Windows OV 代码签名证书状态已确认（助手在阶段 3 前办好，每个发布包签名）。
 - [ ] 官网下载页已更新（版本号、更新内容、系统要求、安装步骤）。
 - [ ] 公告已写好（远程配置里的 `announcement`，带唯一 id）。

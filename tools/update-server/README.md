@@ -7,9 +7,9 @@
 
 ## 落点（已定）
 
-- 机器：管理面板那台（129.146.27.163）——面板本身只占 11111 端口，
-  80／443 另起 Caddy 静态托管，不动面板。
-- 域名：`update.jiankong.cf`——先在域名商那里加 A 记录指到这台机器，
+- 机器：独立的更新服务器（面板 1.4.73 起，更新托管从管理面板机迁出去了，
+  不再由面板机直接托管更新文件；不要把更新文件放面板机上）。
+- 域名：`update.example.com`——先在域名商那里加 A 记录指到这台机器，
   再起 Caddy（Caddy 自动申请证书要域名先解析过来）。
 - 目录：`/var/www/update/`——`version.json` 与安装包都放这里。
 
@@ -20,7 +20,7 @@
 ## 部署步骤（在服务器 root 下跑）
 
 ```bash
-# 1. 先确认 80 与 443 空闲（被占着 Caddy 起不来；这台机器的面板只占 11111，不占这两个）
+# 1. 先确认 80 与 443 空闲（被占着 Caddy 起不来；更新服务器是独立机器，上面没有面板）
 ss -tlnp | grep -E ':(80|443)\b' || echo "80/443 空闲"
 # 有输出（被占了）时：先停掉占用的程序，或换一台机器，改 A 记录指过去。
 
@@ -33,7 +33,7 @@ apt update && apt install -y caddy
 # 3. 放 Caddy 配置与文件目录
 mkdir -p /var/www/update
 cp Caddyfile.example /etc/caddy/Caddyfile
-# 把 Caddyfile 里的 update.jiankong.cf 换成自己的域名（换了域名才改）
+# 把 Caddyfile 里的 update.example.com 换成自己的域名（换了域名才改）
 systemctl reload caddy
 ```
 
@@ -42,29 +42,29 @@ systemctl reload caddy
 ```bash
 # 1. 生成 version.json（在装了 Python 的机器上跑，文件用 CI 产物）
 python3 tools/update-server/make-version-json.py \
-  --version 0.1.37 \
-  --base-url https://update.jiankong.cf \
+  --version 0.1.43 \
+  --base-url https://update.example.com \
   --android app-arm64-v8a-release.apk \
-  --windows zhexuexi-windows-0.1.37.zip \
+  --windows zhexuexi-windows-0.1.43.zip \
   --out version.json
 
 # 2. 传到服务器
-UPDATE_HOST=update.jiankong.cf ./tools/update-server/upload-update.sh version.json app-arm64-v8a-release.apk zhexuexi-windows-0.1.37.zip
+UPDATE_HOST=update.example.com ./tools/update-server/upload-update.sh version.json app-arm64-v8a-release.apk zhexuexi-windows-0.1.43.zip
 
 # 3. 验证（version.json 必须每次都取最新的，Caddy 已配 no-cache）
-curl -fsSL https://update.jiankong.cf/version.json
+curl -fsSL https://update.example.com/version.json
 ```
 
 ## version.json 格式
 
 ```json
 {
-  "version": "0.1.37",
-  "download_url": "https://update.jiankong.cf/app-arm64-v8a-release.apk",
+  "version": "0.1.43",
+  "download_url": "https://update.example.com/app-arm64-v8a-release.apk",
   "sha256": "<安卓 APK 的 SHA-256 小写 hex>",
-  "release_notes": "0.1.37 更新内容……",
+  "release_notes": "0.1.43 更新内容……",
   "windows": {
-    "download_url": "https://update.jiankong.cf/zhexuexi-windows-0.1.37.zip",
+    "download_url": "https://update.example.com/zhexuexi-windows-0.1.43.zip",
     "sha256": "<Windows zip 的 SHA-256 小写 hex>"
   }
 }

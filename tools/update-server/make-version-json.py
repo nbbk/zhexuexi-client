@@ -8,11 +8,11 @@ lib/services/app_update/version_json_update_source.dart）：
 
 用法：
     python3 tools/update-server/make-version-json.py \\
-      --version 0.1.37 \\
-      --base-url https://update.jiankong.cf \\
+      --version 0.1.43 \\
+      --base-url https://update.example.com \\
       --android app-arm64-v8a-release.apk \\
-      --windows zhexuexi-windows-0.1.37.zip \\
-      --notes "0.1.37 更新内容……" \\
+      --windows zhexuexi-windows-0.1.43.zip \\
+      --notes "0.1.43 更新内容……" \\
       --out version.json
 
 --android / --windows 至少给一个（只给一个时顶层 download_url/sha256
@@ -38,9 +38,9 @@ def sha256_of(path):
 
 def main():
     parser = argparse.ArgumentParser(description='生成自家服务器的 version.json')
-    parser.add_argument('--version', required=True, help='版本号 x.y.z，如 0.1.37')
+    parser.add_argument('--version', required=True, help='版本号 x.y.z，如 0.1.43')
     parser.add_argument('--base-url', required=True,
-                        help='文件基地址，如 https://update.jiankong.cf（不要带尾斜杠）')
+                        help='文件基地址，如 https://update.example.com（不要带尾斜杠）')
     parser.add_argument('--android', help='安卓 APK 文件路径（CI 产物）')
     parser.add_argument('--windows', help='Windows zip 文件路径（CI 产物）')
     parser.add_argument('--notes', default='', help='更新说明（选填）')
