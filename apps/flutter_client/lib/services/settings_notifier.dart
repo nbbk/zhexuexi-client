@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/egress_preference.dart';
+
 /// 更新通道（0.1.37：三通道更新源，设置里可固定选一个，默认自动）。
 /// - [auto]：按顺序试阿里云 OSS → GitHub → 自家服务器，前面失败
 ///   自动换下一个；
@@ -42,6 +44,7 @@ class SettingsState {
     this.keepAlive = false,
     this.tun = true,
     this.updateChannel = UpdateChannel.auto,
+    this.egressPreference = EgressPreference.preferIPv4,
   });
 
   /// 订阅自动更新（切片 5）：每天一次、仅 Wi-Fi；关掉后 App 启动
@@ -72,6 +75,12 @@ class SettingsState {
   /// 固定到某一通道后只走它。只存选择本身，通道地址走远程配置。
   final UpdateChannel updateChannel;
 
+  /// 出口优先（0.1.46，P2-5）：三档开关，默认 `IPv4 优先`（与
+  /// Hiddify 默认关 v6 的保守策略一致）。只改默认 DNS 策略与 TUN
+  /// v6 路由，不碰已钉死的节点选择；生效逻辑见
+  /// [SingboxConfigBuilder.dnsStrategyForSelection]。
+  final EgressPreference egressPreference;
+
   SettingsState copyWith({
     bool? autoUpdate,
     bool? notifications,
@@ -79,6 +88,7 @@ class SettingsState {
     bool? keepAlive,
     bool? tun,
     UpdateChannel? updateChannel,
+    EgressPreference? egressPreference,
   }) {
     return SettingsState(
       autoUpdate: autoUpdate ?? this.autoUpdate,
@@ -87,6 +97,7 @@ class SettingsState {
       keepAlive: keepAlive ?? this.keepAlive,
       tun: tun ?? this.tun,
       updateChannel: updateChannel ?? this.updateChannel,
+      egressPreference: egressPreference ?? this.egressPreference,
     );
   }
 }
@@ -103,6 +114,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const String _keepAliveKey = 'settings_keep_alive';
   static const String _tunKey = 'settings_tun';
   static const String _updateChannelKey = 'settings_update_channel';
+  static const String _egressPreferenceKey = 'settings_egress_preference';
 
   @override
   SettingsState build() {
@@ -116,6 +128,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
         tun: prefs.getBool(_tunKey) ?? true,
         updateChannel:
             UpdateChannel.fromKey(prefs.getString(_updateChannelKey)),
+        egressPreference: EgressPreference.fromKey(
+          prefs.getString(_egressPreferenceKey),
+        ),
       );
     });
     return const SettingsState();
@@ -153,6 +168,19 @@ class SettingsNotifier extends Notifier<SettingsState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_updateChannelKey, channel.key);
+    } catch (_) {
+      // 持久化失败不影响本次操作：下次启动回落默认值。
+    }
+  }
+
+  /// 出口优先（0.1.46，P2-5）：只存选择本身；改完要调用方重建配置
+  /// 才生效（设置页调 `rebuildConfigWithCurrentSettings`，与 TUN
+  /// 开关同一口径）。存失败不影响本次选择（下次启动回落默认值）。
+  Future<void> setEgressPreference(EgressPreference preference) async {
+    state = state.copyWith(egressPreference: preference);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_egressPreferenceKey, preference.key);
     } catch (_) {
       // 持久化失败不影响本次操作：下次启动回落默认值。
     }

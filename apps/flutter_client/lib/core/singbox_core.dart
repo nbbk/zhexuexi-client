@@ -8,9 +8,12 @@ import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'clash_api_client.dart';
 import 'config_validator.dart';
 import 'custom_rule.dart';
+import 'egress_preference.dart';
 import 'geoip_database.dart';
 import 'hop_ports.dart';
+import 'ipv6_support.dart';
 import 'measurement_core_tracker.dart';
+import 'node_ipv6_egress.dart';
 import 'node_model.dart';
 import 'routing_mode.dart';
 import 'singbox_config.dart';
@@ -119,11 +122,15 @@ class CoreService {
     // 端口跳跃落盘（0.1.42，②）：默认走真实现（SharedPreferences）；
     // 测试可注入 fake（内存 map，不碰平台通道）。
     HopPortStore? hopPortStore,
+    // 逐节点出口 v6 探测结果落盘（0.1.46，P1-4）：默认走真实现
+    // （SharedPreferences）；测试可注入 fake（内存 map）。
+    NodeIPv6EgressStore? ipv6EgressStore,
   }) : _plugin = plugin ?? FlutterSingBox(),
        _validator = validator ?? SingBoxSchemaConfigValidator(),
        _portOwner = portOwner ?? WindowsPortOwner(),
        _geoipDatabase = geoipDatabase ?? GeoipDatabase(),
        _hopPortStore = hopPortStore ?? HopPortStore(),
+       _ipv6EgressStore = ipv6EgressStore ?? NodeIPv6EgressStore(),
        _usingConfigPath =
            usingConfigPath ?? _defaultUsingConfigPath,
        _ensureSelectedProfile =
@@ -155,6 +162,10 @@ class CoreService {
   /// 端口跳跃落盘（0.1.42，②）：当前选中端口按节点去重键存。
   final HopPortStore _hopPortStore;
 
+  /// 逐节点出口 v6 探测结果落盘（0.1.46，P1-4）：探测状态按节点
+  /// 去重键存，配置生成时读出来决定 DNS 策略与 v6 拒绝规则。
+  final NodeIPv6EgressStore _ipv6EgressStore;
+
   /// 本轮启动已用的跳跃重试次数（0.1.42，②）：上限
   /// [maxHopAttempts]，每轮显式 start() 时清零；诊断里的自动
   /// 重试（isRetry）不重置（与 _bindRetryUsed 同款规矩）。
@@ -175,6 +186,19 @@ class CoreService {
   // 上次 apply 时自动选择模式是否开着（0.1.45）：端口跳跃重试按
   // 同一套参数重建配置时要带上，不然 DNS 策略会被悄悄改回默认。
   bool _lastAutoSelect = false;
+  // 上次 apply 时的出口优先（0.1.46，P2-5）：与 _lastAutoSelect
+  // 同款规矩，重建时带上，不然 DNS 策略会被悄悄改回默认。
+  EgressPreference _lastEgressPreference = EgressPreference.preferIPv4;
+  // 上次 apply 时选中节点的出口 v6 探测状态（0.1.46，P1-4）：
+  // 测速后探测结果变了就靠它认出来、触发重建（见
+  // [rebuildIfSelectedEgressChanged]）。null 表示上次 apply 时
+  // 没选中节点或没测过。
+  NodeIPv6Egress? _lastSelectedNodeEgress;
+
+  /// 上次 apply 时选中节点的出口 v6 探测状态（见
+  /// [_lastSelectedNodeEgress]）；测速入口用它判断探测结果变了
+  /// 没有，变了才重建配置。
+  NodeIPv6Egress? get lastSelectedNodeEgress => _lastSelectedNodeEgress;
   List<CustomRule> _lastCustomRules = const [];
   bool _lastTunEnabled = false;
   bool _lastLanProxy = false;
@@ -392,6 +416,10 @@ class CoreService {
     // 不由它定，只跟选中的节点走（follow-up：自动选择选中节点后
     // 策略同样跟节点族走，见 [SingboxConfigBuilder]）。
     bool autoSelect = false,
+    // 出口优先（0.1.46，P2-5）：设置页三档开关，默认 `IPv4 优先`。
+    // 调用点从 [SettingsNotifier] 读当前值传进来（见 config_rebuild
+    // 与各设置入口）；不传时按默认走，不静默回旧的 prefer_ipv6。
+    EgressPreference egressPreference = EgressPreference.preferIPv4,
     List<CustomRule> customRules = const [],
     bool tunEnabled = false,
     bool lanProxy = false,
@@ -427,11 +455,20 @@ class CoreService {
         );
       }
     }
+    // 逐节点出口 v6 探测结果只读一次（0.1.46，P1-4）：生成配置与
+    // 记“上次选中节点的探测状态”共用同一份快照，不读两遍。
+    final ipv6Egress = await _ipv6EgressMap();
     final built = SingboxConfigBuilder.build(
       nodes,
       mode: mode,
       selectedNodeName: selectedNodeName,
       autoSelect: autoSelect,
+      egressPreference: egressPreference,
+      // 逐节点出口 v6 探测结果（0.1.46，P1-4）与本机全局 v6
+      // （0.1.46，P1-3）：生成前现读现传，不靠调用点带——调用点
+      // 不用知道这两份状态，applyNodes 自己是唯一读口。
+      nodeIPv6Egress: ipv6Egress,
+      hostHasGlobalIPv6: await deviceHasGlobalIPv6(),
       customRules: customRules,
       geoipDbPath: geoipDbPath,
       geositeDbPath: geositeDbPath,
@@ -465,6 +502,17 @@ class CoreService {
     _lastApplyMode = mode;
     _lastSelectedNodeName = selectedNodeName;
     _lastAutoSelect = autoSelect;
+    _lastEgressPreference = egressPreference;
+    // 记下这次生成时选中节点的探测状态（0.1.46，P1-4）：测速后
+    // 探测结果变了就靠它认出来（见 [rebuildIfSelectedEgressChanged]）。
+    // 用的是生成时同一份快照，不再读第二遍。
+    _lastSelectedNodeEgress = selectedNodeName == null
+        ? null
+        : SingboxConfigBuilder.selectedNodeIPv6Egress(
+            nodes,
+            selectedNodeName,
+            ipv6Egress,
+          );
     _lastCustomRules = customRules;
     _lastTunEnabled = tunEnabled;
     _lastLanProxy = lanProxy;
@@ -500,6 +548,7 @@ class CoreService {
       mode: _lastApplyMode,
       selectedNodeName: selectedNodeName,
       autoSelect: autoSelect,
+      egressPreference: _lastEgressPreference,
       customRules: _lastCustomRules,
       tunEnabled: _lastTunEnabled,
       lanProxy: _lastLanProxy,
@@ -508,6 +557,45 @@ class CoreService {
       lanProxyPassword: _lastLanProxyPassword,
     );
     return result.ok;
+  }
+
+  /// 选中节点的出口 v6 探测状态变了就重建配置（0.1.46，P1-4）。
+  ///
+  /// 测速入口在测速完成后调：[current] 是选中节点内存里最新的探测
+  /// 状态，与上次 apply 时记下的 [_lastSelectedNodeEgress] 比，
+  /// 不一样才重建（DNS 策略 / v6 拒绝规则要跟着换；闪断 1-2 秒，
+  /// 与 v4↔v6 切节点同一行为）。没 apply 过、没选中节点、状态没变
+  /// 时返回 false，不重建。重建失败同样返回 false，调用方不推翻
+  /// 测速结果（下次重建配置时再按新状态写）。
+  Future<bool> rebuildIfSelectedEgressChanged(
+    String? selectedNodeName,
+    NodeIPv6Egress current,
+  ) async {
+    if (selectedNodeName == null) return false;
+    if (_lastAppliedNodes == null) return false;
+    if (_lastSelectedNodeName != selectedNodeName) return false;
+    if (_lastSelectedNodeEgress == current) return false;
+    return rebuildWithSelection(
+      selectedNodeName,
+      autoSelect: _lastAutoSelect,
+    );
+  }
+
+  /// 生成配置用的逐节点出口 v6 探测表（0.1.46，P1-4）：去重键→状态。
+  ///
+  /// 只取落盘里有的、且仍在 24 小时内的结果（[NodeIPv6EgressStore
+  /// .isFresh]）；过期的按 unknown 处理（配置生成不认旧结论，下次
+  /// 测速再测）。存储读不到/读坏时返回空表（全部未知，按 0.1.45 的
+  /// 逻辑走），不让存储故障影响启动。
+  Future<Map<String, NodeIPv6Egress>> _ipv6EgressMap() async {
+    final stored = await _ipv6EgressStore.readAll();
+    if (stored.isEmpty) return {};
+    final now = DateTime.now();
+    return {
+      for (final entry in stored.entries)
+        if (NodeIPv6EgressStore.isFresh(entry.value, now))
+          entry.key: entry.value.status,
+    };
   }
 
   /// 生成配置用的跳跃生效端口表（0.1.42，②）：去重键→端口。

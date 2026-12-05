@@ -83,13 +83,15 @@ void main() {
     });
 
     test('缺段与 strategy 不对都报出来', () {
+      // 0.1.46，P2-5：合法 strategy 是 prefer_ipv4／prefer_ipv6／
+      // ipv4_only 三档；这里用一个非法值，照样要报出来。
       final errors = SingBoxSchemaConfigValidator.structuralErrors({
-        'dns': {'servers': [], 'strategy': 'prefer_ipv4'},
+        'dns': {'servers': [], 'strategy': 'bogus-strategy'},
       });
       expect(errors.any((e) => e.contains('缺少 inbounds 段')), isTrue);
       expect(errors.any((e) => e.contains('缺少 outbounds 段')), isTrue);
       expect(errors.any((e) => e.contains('缺少 route 段')), isTrue);
-      expect(errors.any((e) => e.contains('prefer_ipv6')), isTrue);
+      expect(errors.any((e) => e.contains('dns.strategy 不是合法值')), isTrue);
     });
   });
 

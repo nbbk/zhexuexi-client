@@ -19,11 +19,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
+import 'package:zhexuexi_client/core/egress_preference.dart';
+import 'package:zhexuexi_client/core/node_ipv6_egress.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
 import 'package:zhexuexi_client/services/direct_latency_probe.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/services/selected_node_store.dart';
+import 'package:zhexuexi_client/services/settings_notifier.dart';
 import 'package:zhexuexi_client/services/speed_result_store.dart';
 import 'package:zhexuexi_client/services/speed_test_core.dart';
 import 'package:zhexuexi_client/services/subscription_parser.dart';
@@ -96,6 +99,21 @@ class _StubCoreService extends CoreService {
   Future<bool> updateSelectorDefault(String tag) async {
     persistedTags.add(tag);
     return persistOk;
+  }
+
+  /// 0.1.46，P1-4：测速后探测状态变了就调 rebuildIfSelectedEgressChanged；
+  /// 记调用次数供断言（真实现在桩里走不通：applyNodes 没成功过，
+  /// _lastAppliedNodes 是 null，直接回 false；核心侧“变了才重建”
+  /// 的决策在 core_service_test 里测）。
+  int rebuildEgressCalls = 0;
+
+  @override
+  Future<bool> rebuildIfSelectedEgressChanged(
+    String? selectedNodeName,
+    NodeIPv6Egress current,
+  ) async {
+    rebuildEgressCalls++;
+    return super.rebuildIfSelectedEgressChanged(selectedNodeName, current);
   }
 }
 
@@ -283,6 +301,11 @@ void main() {
   late int putStatus;
   late int delayHits;
   late Map<String, int?> delays;
+  // 0.1.46，P1-4：出口 v6 探测的假表与计数（与 v4 测速分开记）。
+  late Map<String, int?> v6Delays;
+  late Set<String> v6TimeoutNames;
+  late int v6DelayHits;
+  late List<String> v6DelayNames;
   // 0.1.2：测速调用记录（预热顺序、10 秒预算、并发上限、重试次数）。
   late List<String> delayNames;
   late List<String?> delayTimeouts;
@@ -330,6 +353,10 @@ void main() {
           speedResultStoreProvider.overrideWithValue(
             SpeedResultStore(prefs: testPrefs),
           ),
+          // 0.1.46，P1-4：出口 v6 探测结果落盘走同一个 mock 偏好。
+          nodeIPv6EgressStoreProvider.overrideWithValue(
+            NodeIPv6EgressStore(prefs: testPrefs),
+          ),
           // 0.1.31：直连探测走桩（按地址给数，不真拨号）。
           directLatencyProbeProvider.overrideWithValue(directProbe),
         ],
@@ -351,6 +378,34 @@ void main() {
           // 注意：pathSegments 已经是 percent 解码后的，中文名直接就是原文，
           // 再调 Uri.decodeComponent 会对 raw 非 ASCII 抛错（见复现）。
           final name = segments[1];
+          final url = request.uri.queryParameters['url'] ?? '';
+          if (url.contains('ipv6.gstatic.com')) {
+            // 出口 v6 探测（0.1.46，P1-4）：与 v4 测速分开计数——
+            // 已有测试断言 v4 的 delayHits（如一键测速 5 次），探测
+            // 不能把那个数顶掉。表里有的给延迟（有 v6），没有的回
+            // 503（无 v6）；超时名单里的回 504（探测超时，不写结果）。
+            v6DelayHits++;
+            v6DelayNames.add(name);
+            final response = request.response;
+            response.headers.contentType = ContentType.json;
+            if (v6TimeoutNames.contains(name)) {
+              response.statusCode = HttpStatus.gatewayTimeout;
+              response.write('{"message":"Timeout"}');
+              await response.close();
+              return;
+            }
+            final v6delay = v6Delays[name];
+            if (v6delay == null) {
+              response.statusCode = HttpStatus.serviceUnavailable;
+              response.write(
+                '{"message":"An error occurred in the delay test"}',
+              );
+            } else {
+              response.write('{"delay":$v6delay}');
+            }
+            await response.close();
+            return;
+          }
           delayHits++;
           delayNames.add(name);
           delayTimeouts.add(request.uri.queryParameters['timeout']);
@@ -420,6 +475,16 @@ void main() {
       '智利-直连': 86,
       '日本-直连': 210,
     };
+    // 0.1.46，P1-4：默认三个能测通的节点出口都有 v6（探测不改变
+    // 已有测试的行为）；各探测用例按需改这张表。
+    v6Delays = {
+      '香港-中转': 280,
+      '智利-直连': 90,
+      '日本-直连': 200,
+    };
+    v6TimeoutNames = {};
+    v6DelayHits = 0;
+    v6DelayNames = [];
     delayNames = [];
     delayTimeouts = [];
     delayHitsByName = {};
@@ -431,6 +496,9 @@ void main() {
     // 0.1.25：测速结果落盘走同一个 mock 偏好，各用例开始前清掉，
     // 不然上一个用例存的值会被下一个用例的 refresh() 恢复回来。
     await SpeedResultStore(prefs: testPrefs).clear();
+    // 0.1.46，P1-4：出口 v6 探测结果落盘同理清掉，不然上一个用例
+    // 测出的结果会被下一个用例的 refresh() 恢复回来。
+    await NodeIPv6EgressStore(prefs: testPrefs).clear();
     // 0.1.38：上次选中落盘走同一个 mock 偏好，同理清掉，不然上一个
     // 用例选的节点会被下一个用例的 refresh() 恢复回来（默认选中就
     // 不再是第一个直连节点）。
@@ -492,6 +560,94 @@ void main() {
     // grpc 节点：配置里没有出站，不调接口，直接标失败。
     expect(byName['grpc-直连']!.latencyMs, isNull);
     expect(byName['grpc-直连']!.latencyFailed, isTrue);
+  });
+
+  group('出口 v6 探测（0.1.46，P1-4）', () {
+    test('v4 测通后顺带测 v6：有 v6 的标 hasIPv6、无 v6 的标 noIPv6、落盘', () async {
+      core.statusValue = CoreStatus.started;
+      // v6 探测表：香港有 v6（280ms）、智利无 v6（不在表里→503）、
+      // 日本有 v6（200ms）。
+      v6Delays = {'香港-中转': 280, '日本-直连': 200};
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final state = container.read(nodesProvider);
+      final byName = {for (final n in state.nodes) n.name: n};
+      expect(byName['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.noIPv6);
+      expect(byName['日本-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      // v4 测失败的节点不探测（坏节点、grpc 仍是 unknown）。
+      expect(byName['坏节点-直连']!.ipv6Egress, NodeIPv6Egress.unknown);
+      expect(byName['grpc-直连']!.ipv6Egress, NodeIPv6Egress.unknown);
+      // 落盘：同一份 mock 偏好里读得到（重启后 refresh() 恢复回来）。
+      final stored = await NodeIPv6EgressStore(
+        prefs: testPrefs,
+      ).readAll();
+      expect(
+        stored[byName['香港-中转']!.dedupKey]?.status,
+        NodeIPv6Egress.hasIPv6,
+      );
+      expect(
+        stored[byName['智利-直连']!.dedupKey]?.status,
+        NodeIPv6Egress.noIPv6,
+      );
+      // v6 探测走了 v6 专属地址，且没顶掉 v4 的计数（预热 1＋3 通
+      // ＋1 失败＝5）；只测通了的 3 个节点。
+      expect(delayHits, 5);
+      expect(v6DelayHits, 3);
+      expect(
+        v6DelayNames.toSet(),
+        {'香港-中转', '智利-直连', '日本-直连'},
+      );
+      // 选中节点（智利-直连）的状态变了（unknown→noIPv6），测速收尾
+      // 请核心重建了一次（核心侧“变了才重建”的决策在 core_service_test
+      // 里测）。
+      expect(core.rebuildEgressCalls, 1);
+    });
+
+    test('v6 探测超时不写（仍是 unknown，下次再测）', () async {
+      core.statusValue = CoreStatus.started;
+      v6Delays = {'香港-中转': 280, '日本-直连': 200};
+      v6TimeoutNames = {'智利-直连'};
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.unknown);
+      expect(byName['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      final stored = await NodeIPv6EgressStore(
+        prefs: testPrefs,
+      ).readAll();
+      expect(stored.containsKey(byName['智利-直连']!.dedupKey), isFalse);
+    });
+
+    test('DNS 策略是 ipv4_only 时跳过探测（AAAA 空答，测了也是假阴性）', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      // 出口优先拨到“关闭（仅 IPv4）”：当前策略变 ipv4_only。
+      await container
+          .read(settingsProvider.notifier)
+          .setEgressPreference(EgressPreference.ipv4Only);
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final state = container.read(nodesProvider);
+      expect(
+        state.nodes.every((n) => n.ipv6Egress == NodeIPv6Egress.unknown),
+        isTrue,
+      );
+      expect(v6DelayHits, 0);
+    });
+
+    test('缓存 24 小时内不复测：第二轮不再调 v6 探测', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect(v6DelayHits, 3);
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect(v6DelayHits, 3);
+    });
   });
 
   test('一键测速：核心未启动（Windows）时起测量核心测，不动主开关', () async {

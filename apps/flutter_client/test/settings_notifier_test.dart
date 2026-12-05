@@ -8,6 +8,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zhexuexi_client/core/egress_preference.dart';
 import 'package:zhexuexi_client/services/settings_notifier.dart';
 
 void main() {
@@ -51,5 +52,35 @@ void main() {
     expect(second.read(settingsProvider).tun, isTrue);
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(second.read(settingsProvider).tun, isTrue);
+  });
+
+  test('出口优先默认 IPv4 优先；改过后重启读回改过的值', () async {
+    SharedPreferences.setMockInitialValues({});
+    final first = ProviderContainer();
+    addTearDown(first.dispose);
+    expect(
+      first.read(settingsProvider).egressPreference,
+      EgressPreference.preferIPv4,
+    );
+    await first
+        .read(settingsProvider.notifier)
+        .setEgressPreference(EgressPreference.preferIPv6);
+    expect(
+      first.read(settingsProvider).egressPreference,
+      EgressPreference.preferIPv6,
+    );
+    first.dispose();
+
+    final second = ProviderContainer();
+    addTearDown(second.dispose);
+    expect(
+      second.read(settingsProvider).egressPreference,
+      EgressPreference.preferIPv4,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      second.read(settingsProvider).egressPreference,
+      EgressPreference.preferIPv6,
+    );
   });
 }

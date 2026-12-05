@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
 import '../core/ipv6_support.dart';
+import '../core/node_ipv6_egress.dart';
 import '../core/node_model.dart';
 import '../core/singbox_config.dart';
 import '../core/singbox_core.dart';
@@ -14,6 +15,7 @@ import 'direct_latency_probe.dart';
 import 'remote_config_notifier.dart';
 import 'node_override_store.dart';
 import 'selected_node_store.dart';
+import 'settings_notifier.dart';
 import 'single_node_store.dart';
 import 'speed_result_store.dart';
 import 'speed_test_core.dart';
@@ -645,13 +647,21 @@ class NodesNotifier extends Notifier<NodesState> {
     // 一起排除（配置生成读的就是这里的 state.nodes，见
     // home_page._onToggle；订阅摘要里的节点数不动，只计订阅
     // 下发量）。检测结果进程内缓存一次。
+    // 0.1.46，P1-3：改用 [deviceHasGlobalIPv6]——旧的
+    // deviceHasIPv6 会把 ULA（fc00::/7）与 TUN 自身的
+    // fdfe:dcba:9876::1 也算成“有 IPv6”，v6 节点在无公网 v6 的
+    // 本机上照样列出来、测速全失败。
     final nodes = filterIPv6Nodes(
       await _applyOverrides(merged),
-      await deviceHasIPv6(),
+      await deviceHasGlobalIPv6(),
     );
     // 0.1.25：刷新重建的节点是新对象，以前延迟直接清零；现在把落盘的
     // 上次测速结果恢复回来（见 [_restoreSpeedResults]）。
     await _restoreSpeedResults(nodes);
+    // 0.1.46，P1-4：同款恢复——刷新重建的节点是新对象，出口 v6
+    // 探测结果也要从落盘带回来，不然徽标与 DNS 策略每刷新一次
+    // 就丢一次、全部回 unknown（见 [_restoreIPv6Egress]）。
+    await _restoreIPv6Egress(nodes);
     // 刷新后选中名字还在就保留，不在了回落默认规则；自动选择开关保持。
     // 0.1.38：内存里没有选中（重启后第一轮刷新）时读落盘的上次选中
     // 恢复——以前这里直接回落默认规则，重启永远回到第一个节点
@@ -728,6 +738,118 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyMs = result.latencyMs;
       node.latencyAt = result.measuredAt;
     }
+  }
+
+  /// 刷新后把落盘的出口 v6 探测结果恢复到新 Node 对象上（0.1.46，
+  /// P1-4）：与 [_restoreSpeedResults] 同款——刷新重建的节点是新
+  /// 对象，内存里的探测状态会丢，不恢复徽标与 DNS 策略每刷新一次
+  /// 就回 unknown。只恢复 24 小时内的结果（[NodeIPv6EgressStore
+  /// .isFresh]）；过期的不恢复（仍是 unknown，下次测速再测）。
+  Future<void> _restoreIPv6Egress(List<Node> nodes) async {
+    Map<String, NodeIPv6EgressRecord> saved;
+    try {
+      saved = await ref.read(nodeIPv6EgressStoreProvider).readAll();
+    } catch (_) {
+      return;
+    }
+    if (saved.isEmpty) return;
+    for (final node in nodes) {
+      if (node.ipv6Egress != NodeIPv6Egress.unknown) continue;
+      final record = saved[node.dedupKey];
+      if (record == null) continue;
+      if (!NodeIPv6EgressStore.isFresh(record, DateTime.now())) continue;
+      node.ipv6Egress = record.status;
+      node.ipv6EgressAt = record.probedAt;
+    }
+  }
+
+  /// 当前生效的 DNS 策略（0.1.46，P1-4）：一批测速开始前算一次，整批
+  /// 共用——不要每节点重算。
+  ///
+  /// 与 [CoreService.applyNodes] 生成配置时用的是同一套输入（设置
+  /// 页出口优先＋内存里的探测状态＋当前选中），算出来就是线上
+  /// 配置里的 strategy。批内不重算的原因：配置只在测速收尾重建，
+  /// 批内核心跑的还是批开始那份配置；若每节点重算，批内刚把选中
+  /// 节点标成 noIPv6，后面的节点会因“当前策略 ipv4_only”被跳过
+  /// （实测：选中智利标 noIPv6 后，日本的探测就被跳掉了）。
+  /// 批开始前算出来的值就是本批内核心实际跑的策略。
+  String _batchDnsStrategy(List<Node> nodes) {
+    final egress = {for (final n in nodes) n.dedupKey: n.ipv6Egress};
+    return SingboxConfigBuilder.dnsStrategyForSelection(
+      nodes,
+      state.selectedNodeName,
+      autoSelect: state.autoSelectEnabled,
+      egressPreference: ref.read(settingsProvider).egressPreference,
+      nodeIPv6Egress: egress,
+    );
+  }
+
+  /// 出口 v6 探测（0.1.46，P1-4）：节点 v4 测通后，对同一出站再测
+  /// 一次 v6 测速地址（`ipv6.gstatic.com/generate_204`，与 v4 测速
+  /// 目标同源的 v6 专属主机名，不新增探测目标）。
+  ///
+  /// 结果写内存字段＋落盘（24 小时有效，见 [NodeIPv6EgressStore]）：
+  /// - 测到延迟 → [NodeIPv6Egress.hasIPv6]；
+  /// - 503 拨号失败（[ProxyDelayFailure.failed]）→
+  ///   [NodeIPv6Egress.noIPv6]；
+  /// - 超时 / 404 / API 不可达 → 不写（仍是 unknown，下次再测；
+  ///   尤其超时：冷拨号一次丢包就越线，不能当成“没 v6”写死）。
+  ///
+  /// 跳过的情况（都不写）：
+  /// - 缓存仍在 24 小时内（不重复测；批量测速每轮不翻倍）；
+  /// - 本批开始时 DNS 策略已是 `ipv4_only`（出口优先关了 v6、或选中
+  ///   节点在批开始前已知无 v6）：AAAA 空答，测了也是假阴性——探测
+  ///   等策略允许 AAAA 时再恢复（换个选中节点、或把开关拨回优先档）。
+  ///   注意：这个判断由调用方在批开始前算一次、整批共用
+  ///   [probeV6Allowed]，不在这里每节点重算——配置只在测速收尾重建，
+  ///   批内核心跑的还是批开始那份配置；每节点重算会在批内刚把选中
+  ///   节点标成 noIPv6 后跳掉后面的节点（见 [_batchDnsStrategy]）。
+  Future<void> _probeIPv6Egress(
+    Node node, {
+    required String tag,
+    required ClashApiClient api,
+    required bool probeV6Allowed,
+  }) async {
+    // 缓存仍在 24 小时内就不重复测：用 [NodeIPv6EgressStore.isFresh]
+    // 的同一口径（内存字段拼一条 record 算；unknown 本来就不新鲜）。
+    final cached = NodeIPv6EgressRecord(
+      status: node.ipv6Egress,
+      probedAt: node.ipv6EgressAt ?? DateTime.fromMillisecondsSinceEpoch(0),
+    );
+    if (NodeIPv6EgressStore.isFresh(cached, DateTime.now())) return;
+    if (!probeV6Allowed) return;
+    final probe = await api.proxyDelayDetailed(
+      tag,
+      url: ClashApiClient.ipv6SpeedTestUrl,
+      timeout: _speedTestTimeout,
+    );
+    if (probe.ok) {
+      node.ipv6Egress = NodeIPv6Egress.hasIPv6;
+    } else if (probe.failure == ProxyDelayFailure.failed) {
+      node.ipv6Egress = NodeIPv6Egress.noIPv6;
+    } else {
+      return;
+    }
+    node.ipv6EgressAt = DateTime.now();
+    await ref
+        .read(nodeIPv6EgressStoreProvider)
+        .writeResult(node.dedupKey, node.ipv6Egress);
+  }
+
+  /// 测速后选中节点的出口 v6 探测状态变了就重建配置（0.1.46，P1-4）。
+  ///
+  /// 一键测速、组测速、单节点测速的收尾都调：状态没变时
+  /// [CoreService.rebuildIfSelectedEgressChanged] 直接返回 false，
+  /// 不重建（不闪断）。重建失败不影响测速结果（下次重建配置时再按
+  /// 新状态写）；重建成功时 DNS 策略 / v6 拒绝规则跟着换。
+  Future<void> _rebuildIfSelectedEgressChanged() async {
+    final selected = state.selectedNode;
+    if (selected == null) return;
+    final core = ref.read(coreServiceProvider);
+    await core.rebuildIfSelectedEgressChanged(
+      selected.name,
+      selected.ipv6Egress,
+    );
   }
 
   /// 把落盘的上次选中恢复到刚重建的节点上（0.1.38）。
@@ -1157,6 +1279,9 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestAt: DateTime.now(),
       speedTestKind: LatencyKind.proxy,
     );
+    // 0.1.46，P1-4：测速里探测出的出口 v6 状态变了就重建配置
+    // （DNS 策略 / v6 拒绝规则跟着换）；没变不重建。
+    await _rebuildIfSelectedEgressChanged();
     return true;
   }
 
@@ -1241,6 +1366,8 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestAt: DateTime.now(),
       speedTestKind: LatencyKind.proxy,
     );
+    // 0.1.46，P1-4：同上（组测速也可能测到选中节点的新状态）。
+    await _rebuildIfSelectedEgressChanged();
     return true;
   }
 
@@ -1267,11 +1394,19 @@ class NodesNotifier extends Notifier<NodesState> {
       'failure=${warmup.failure}',
     );
     var tested = 0;
+    // 0.1.46，P1-4：v6 探测的 ipv4_only 门控在批开始前算一次、整批
+    // 共用（见 [_batchDnsStrategy]）；批内不重算。
+    final probeV6Allowed = _batchDnsStrategy(allNodes) != 'ipv4_only';
     for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
       final batch = targets.skip(i).take(_speedTestConcurrency).toList();
       await Future.wait(
         batch.map((node) async {
-          await _testOneNode(node, allNodes, api: api);
+          await _testOneNode(
+            node,
+            allNodes,
+            api: api,
+            probeV6Allowed: probeV6Allowed,
+          );
           tested++;
           state = state.copyWith(
             nodes: List.of(allNodes),
@@ -1335,7 +1470,14 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestError: null,
     );
     try {
-      await _testOneNode(node, nodes, api: session.client);
+      // 0.1.46，P1-4：单节点也按批开始前的策略算一次门控（与批量同口径）。
+      final probeV6Allowed = _batchDnsStrategy(nodes) != 'ipv4_only';
+      await _testOneNode(
+        node,
+        nodes,
+        api: session.client,
+        probeV6Allowed: probeV6Allowed,
+      );
     } finally {
       await session.release();
     }
@@ -1345,6 +1487,8 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestAt: DateTime.now(),
       speedTestKind: LatencyKind.proxy,
     );
+    // 0.1.46，P1-4：同上（单节点测速也可能测到选中节点的新状态）。
+    await _rebuildIfSelectedEgressChanged();
     return true;
   }
 
@@ -1405,6 +1549,7 @@ class NodesNotifier extends Notifier<NodesState> {
     Node node,
     List<Node> nodes, {
     required ClashApiClient api,
+    required bool probeV6Allowed,
   }) async {
     final tag = SingboxConfigBuilder.tagForNode(nodes, node);
     if (tag == null) {
@@ -1447,6 +1592,15 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyMs = result.delay;
       node.latencyAt = DateTime.now();
       await _persistSpeedResult(node);
+      // v4 测通后再测一次 v6 出口（0.1.46，P1-4）：只测通了的节点，
+      // 失败的节点不测（v4 都不通，v6 结果没意义）；探测本身不影响
+      // 延迟结果（失败/跳过时不写，仍是 unknown）。
+      await _probeIPv6Egress(
+        node,
+        tag: tag,
+        api: api,
+        probeV6Allowed: probeV6Allowed,
+      );
     }
   }
 
@@ -1560,17 +1714,29 @@ class NodesNotifier extends Notifier<NodesState> {
       return false;
     }
     // 切之前的策略：按旧选中名算（自动选择时同样跟旧选中节点的族
-    // 走；旧选中为空时默认 prefer_ipv6）。新旧策略按节点族算出来，
+    // 走；旧选中为空时按出口优先开关）。新旧策略按节点族算出来，
     // 跨族才触发重建，同族不重建。
+    // 0.1.46，P2-5 / P1-4：策略要带上出口优先开关与探测结果——
+    // 选中已知无 v6 的节点时策略是 ipv4_only（与旧策略不同就重建，
+    // 把 v6 拒绝规则写进去）；探测表从内存字段拼（与配置生成时读
+    // 的落盘表同一份来源，刷新时已恢复，见 [_restoreIPv6Egress]）。
+    final egressPreference = ref.read(settingsProvider).egressPreference;
+    final nodeIPv6Egress = {
+      for (final n in nodes) n.dedupKey: n.ipv6Egress,
+    };
     final oldStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
       state.selectedNodeName,
       autoSelect: state.autoSelectEnabled,
+      egressPreference: egressPreference,
+      nodeIPv6Egress: nodeIPv6Egress,
     );
     final newStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
       node.name,
       autoSelect: auto,
+      egressPreference: egressPreference,
+      nodeIPv6Egress: nodeIPv6Egress,
     );
     final core = ref.read(coreServiceProvider);
     if (core.status == CoreStatus.started) {

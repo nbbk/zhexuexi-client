@@ -19,6 +19,7 @@ import '../../core/userinfo.dart';
 import '../../services/announcement_service.dart';
 import '../../services/config_rebuild.dart';
 import '../../services/custom_rules_notifier.dart';
+import '../../services/egress_check.dart';
 import '../../services/lan_address.dart';
 import '../../services/lan_proxy_notifier.dart';
 import '../../services/nodes_notifier.dart';
@@ -90,6 +91,11 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 正在手动重新拨测（按钮防重复点）。
   bool _probing = false;
 
+  /// 出口自检结果（0.1.46，P2-5）：首页“当前出口”卡片的检测结果；
+  /// null 表示还没检测过。检测中为 [_egressChecking]。
+  EgressCheckResult? _egressCheck;
+  bool _egressChecking = false;
+
   /// 本轮连接开始的时间（“已连接 HH:MM:SS”用；断开后清掉）。
   DateTime? _connectedSince;
 
@@ -157,6 +163,43 @@ class _HomePageState extends ConsumerState<HomePage> {
     } finally {
       if (mounted) setState(() => _probing = false);
     }
+  }
+
+  /// 出口自检（0.1.46，P2-5）：同时查 v4 与 v6 的出口 IP。
+  ///
+  /// 核心不用在跑——检测的是 App 自身流量走的出口：TUN 开着时
+  /// 走隧道（当前节点），TUN 关着时走直连，结果按这个口径标
+  /// （见 [EgressCheckResult.viaTunnel]）。检测中按钮防重复点；
+  /// 两路各 5 秒超时，失败的那族显示“无”，不拖另一路。
+  Future<void> _onEgressCheck() async {
+    if (_egressChecking) return;
+    setState(() {
+      _egressChecking = true;
+    });
+    try {
+      final tunEnabled = ref.read(settingsProvider).tun;
+      final result = await EgressCheckService().check(
+        tunEnabled: tunEnabled,
+      );
+      if (mounted) {
+        setState(() => _egressCheck = result);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _egressChecking = false);
+      }
+    }
+  }
+
+  /// “当前出口”卡片的副标题（0.1.46，P2-5）：没检测过时写入口
+  /// 说明；检测中写“检测中…”；有结果时两族各写 IP 或“无”，再加
+  /// 经隧道/直连的口径——不标口径，“查到 v6”会被误读成“节点有 v6”。
+  String _egressSubtitle() {
+    if (_egressChecking) return '检测中…';
+    final result = _egressCheck;
+    if (result == null) return '点“检测”查当前两族出口';
+    final via = result.viaTunnel ? '经隧道' : '直连';
+    return 'IPv4 ${result.ipv4 ?? '无'} · IPv6 ${result.ipv6 ?? '无'}（$via）';
   }
 
   /// 连接时长计时：运行中开始每秒刷一次，离开运行中就停并清掉起点。
@@ -245,6 +288,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
         // autoSelect 只保留透传）。
         autoSelect: nodesState.autoSelectEnabled,
+        // 出口优先同样带上（0.1.46，P2-5）：不带就回落默认
+        // `IPv4 优先`，等于悄悄改了用户的开关。
+        egressPreference: ref.read(settingsProvider).egressPreference,
         // 自定义规则与 TUN 开关跟着一起进配置（切片 6）：启动不能把
         // 设置页配好的规则与 TUN 丢掉。
         customRules: ref.read(customRulesProvider.notifier).activeRules,
@@ -727,6 +773,26 @@ class _HomePageState extends ConsumerState<HomePage> {
                       )
                     : const AppIcon(icon: AppIcons.chevronRight),
               ),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppTokens.spacingMd),
+        // 当前出口（0.1.46，P2-5）：同时查 v4 与 v6 的出口 IP，
+        // 分别显示两族出口或“无”。TUN 开着时经隧道（当前节点），
+        // TUN 关着时直连，副标题里标口径。
+        GlassCard(
+          height: _homeCardHeight,
+          child: ListTile(
+            leading: const AppIcon(icon: AppIcons.globe),
+            title: const Text('当前出口'),
+            subtitle: Text(
+              _egressSubtitle(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: TextButton(
+              onPressed: _egressChecking ? null : _onEgressCheck,
+              child: Text(_egressChecking ? '检测中…' : '检测'),
             ),
           ),
         ),

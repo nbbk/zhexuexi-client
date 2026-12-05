@@ -1,4 +1,5 @@
 import 'hop_ports.dart';
+import 'node_ipv6_egress.dart';
 
 /// 统一节点模型。
 ///
@@ -241,6 +242,18 @@ class Node {
   /// 上次测到延迟的时间（测速成功时写；重启后从落盘结果恢复）。
   /// null 表示没测过（或只有失败记录）。
   DateTime? latencyAt;
+
+  /// 该节点出口有没有 IPv6（0.1.46，P1-4：逐节点探测的结果）。
+  ///
+  /// 测的是出口能力（服务器能不能连 IPv6 目标），不是入站地址族；
+  /// 默认未知（没测过）。测速通过后顺带探测一次写这里，重启后从
+  /// 落盘的探测结果恢复（见 [NodesNotifier]）。节点列表的出口徽标
+  /// 与配置生成的 DNS 策略都认这个字段。
+  NodeIPv6Egress ipv6Egress = NodeIPv6Egress.unknown;
+
+  /// 上次探测出口 v6 的时间（与 [ipv6Egress] 同写同恢复；null
+  /// 表示没测过）。超过 24 小时下次测速时复测。
+  DateTime? ipv6EgressAt;
 
   @override
   String toString() =>

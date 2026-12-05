@@ -12,6 +12,7 @@ import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
 import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/hop_ports.dart';
+import 'package:zhexuexi_client/core/node_ipv6_egress.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/core/routing_mode.dart';
 import 'package:zhexuexi_client/core/singbox_core.dart';
@@ -191,6 +192,7 @@ class _FakeClashApi extends ClashApiClient {
   Future<ProxyDelayResult> proxyDelayDetailed(
     String proxyName, {
     Duration timeout = const Duration(seconds: 5),
+    String url = ClashApiClient.speedTestUrl,
   }) async {
     delayCalls++;
     delayTags.add(proxyName);
@@ -248,6 +250,26 @@ class _FakeHopPortStore extends HopPortStore {
   }
 }
 
+/// 探测结果落盘 fake（0.1.46，P1-4）：内存 map，不碰 SharedPreferences。
+class _FakeIPv6EgressStore extends NodeIPv6EgressStore {
+  final map = <String, NodeIPv6EgressRecord>{};
+
+  @override
+  Future<Map<String, NodeIPv6EgressRecord>> readAll() async => Map.of(map);
+
+  @override
+  Future<void> writeResult(
+    String dedupKey,
+    NodeIPv6Egress status, {
+    DateTime? probedAt,
+  }) async {
+    map[dedupKey] = NodeIPv6EgressRecord(
+      status: status,
+      probedAt: probedAt ?? DateTime.now(),
+    );
+  }
+}
+
 /// 让广播流的事件送达监听方。
 Future<void> _pumpEvents() async {
   await Future<void>.delayed(Duration.zero);
@@ -290,6 +312,7 @@ void main() {
     WindowsPortOwner? portOwner,
     GeoipDatabase? geoipDatabase,
     HopPortStore? hopPortStore,
+    NodeIPv6EgressStore? ipv6EgressStore,
   }) => CoreService(
     plugin: plugin,
     validator: validator,
@@ -305,6 +328,7 @@ void main() {
     portOwner: portOwner,
     geoipDatabase: geoipDatabase ?? fakeGeoip,
     hopPortStore: hopPortStore,
+    ipv6EgressStore: ipv6EgressStore,
   );
 
   group('applyNodes', () {
@@ -452,6 +476,65 @@ void main() {
       expect(global.ok, isTrue);
       expect(fakeGeoip.calls, 0);
       expect(fakeGeoip.geositeCalls, 0);
+      service.dispose();
+    });
+  });
+
+  group('rebuildIfSelectedEgressChanged（0.1.46，P1-4）', () {
+    test('没 apply 过：直接 false，不重建', () async {
+      final service = makeService();
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.hasIPv6,
+        ),
+        isFalse,
+      );
+      service.dispose();
+    });
+
+    test('选中节点状态变了才重建；没变/换名不重建', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      // apply 时落盘表还是空的：上次选中节点的探测状态是 unknown。
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
+      // 测速入口的顺序是“先写落盘、再请重建”（见 _probeIPv6Egress）：
+      // 这里同样先把新状态写进落盘，再请重建——重建后记下的状态
+      // 才与落盘一致，下次同状态不再重建。
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.hasIPv6);
+      // unknown→hasIPv6：变了，重建成功。
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.hasIPv6,
+        ),
+        isTrue,
+      );
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.hasIPv6);
+      // 再传同样的状态：没变，不重建。
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.hasIPv6,
+        ),
+        isFalse,
+      );
+      // 名字对不上（不是上次 apply 的选中节点）：不重建。
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.noIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '乙-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isFalse,
+      );
       service.dispose();
     });
   });

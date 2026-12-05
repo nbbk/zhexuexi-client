@@ -10,6 +10,7 @@ import '../../core/app_motion.dart';
 import '../../core/app_theme.dart';
 import '../../core/app_tokens.dart';
 import '../../core/ipv6_support.dart';
+import '../../core/node_ipv6_egress.dart';
 import '../../core/node_model.dart';
 import '../../services/content_intake.dart';
 import '../../services/nodes_notifier.dart';
@@ -1209,6 +1210,35 @@ class _NodeRow extends ConsumerWidget {
                     ),
                     child: Text(
                       'IPv6',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: appThemeTokensOf(context).secondaryText,
+                      ),
+                    ),
+                  ),
+                // 出口 v6 徽标（0.1.46，P1-4 / P2-5）：测速后探测出的
+                // 出口 v6 能力——有 ✓、没有 ✗、没测过（或测不出来）未知。
+                // 只在已测出结果时挂（未知不占位置，列表不被没测过的
+                // 徽标刷屏）；v4/v6 入站都可能有 v6 出口，徽标与上面
+                // 的“IPv6 入站角标”是两回事（入站族 vs 出口能力）。
+                if (node.ipv6Egress != NodeIPv6Egress.unknown)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: theme.colorScheme.outline.withValues(
+                          alpha: 0.5,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      node.ipv6Egress == NodeIPv6Egress.hasIPv6
+                          ? '出口✓'
+                          : '出口✗',
                       style: TextStyle(
                         fontSize: 11,
                         color: appThemeTokensOf(context).secondaryText,

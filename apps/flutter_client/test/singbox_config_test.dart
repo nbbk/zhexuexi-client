@@ -34,14 +34,17 @@ Map<String, Map<String, dynamic>> _outboundsByTag(
 
 void main() {
   group('DNS（客户端自生成，新格式）', () {
-    test('两台服务器：直连 AliDNS DoH＋代理 8.8.8.8 DoH，优先解析 IPv6', () async {
+    test('两台服务器：直连 AliDNS DoH＋代理 8.8.8.8 DoH，默认 IPv4 优先', () async {
       final body = await _fixture('singbox_137.json');
       final nodes = parseSingboxJson(body).nodes;
       final result = SingboxConfigBuilder.build(nodes);
       expect(result.skipped, isEmpty);
 
       final dns = result.config['dns'] as Map<String, dynamic>;
-      expect(dns['strategy'], 'prefer_ipv6');
+      // 0.1.46，P2-5：没选中节点时按出口优先开关，默认是 prefer_ipv4
+      //（0.1.45 的默认是 prefer_ipv6，已改——与 Hiddify 默认关 v6
+      // 的保守策略一致）。
+      expect(dns['strategy'], 'prefer_ipv4');
       // 未列入规则的域名走代理 DNS（有节点时），不再走直连 DoT。
       expect(dns['final'], 'dns-proxy');
 
@@ -1382,13 +1385,16 @@ void main() {
       }
     });
 
-    test('DNS 摘要含 DoH 双路、优先 IPv6、不回落明文、防泄漏不可关闭', () {
+    test('DNS 摘要含 DoH 双路、默认 IPv4 优先、不回落明文、防泄漏不可关闭', () {
       final text = SingboxConfigBuilder.dnsSummary
           .map((e) => '${e.label}：${e.value}')
           .join('\n');
       expect(text, contains('223.5.5.5'));
       expect(text, contains('8.8.8.8/dns-query'));
-      expect(text, contains('prefer_ipv6'));
+      // 0.1.46，P2-5：静态文案不再是“优先 IPv6（prefer_ipv6）”，
+      // 改成“按选中节点与出口优先定（默认 IPv4 优先）”；当前生效值
+      // 是设置页那行动态的“当前解析策略”。
+      expect(text, contains('IPv4 优先'));
       expect(text, contains('不可关闭'));
       // 退场的写法不许再出现在摘要里。
       expect(text.contains('dns.google'), isFalse);
@@ -1638,7 +1644,7 @@ void main() {
       expect(dnsStrategy(result.config), 'prefer_ipv6');
     });
 
-    test('自动选择：选中节点后 strategy 跟节点族走，没选才默认 prefer_ipv6', () {
+    test('自动选择：选中节点后 strategy 跟节点族走，没选才默认 prefer_ipv4', () {
       final nodes = [v4Hy2(), v6Hy2()];
       // 0.1.45 follow-up：自动选择挑中 v4 入站就 prefer_ipv4，挑中
       // v6 入站就 prefer_ipv6——不然自动选中无 v6 的节点时，v6 流量
@@ -1657,24 +1663,27 @@ void main() {
       );
       expect(_outboundsByTag(autoV6.config)['Proxy']!['default'], '测试机-hy2-443-v6-A');
       expect(dnsStrategy(autoV6.config), 'prefer_ipv6');
-      // 没选节点时才是默认规则＋prefer_ipv6。
+      // 没选节点时才是默认规则＋prefer_ipv4（0.1.46，P2-5：默认
+      // 从 prefer_ipv6 改成 prefer_ipv4）。
       final none = SingboxConfigBuilder.build(nodes);
       expect(_outboundsByTag(none.config)['Proxy']!['default'], '测试机-hy2-443-A');
-      expect(dnsStrategy(none.config), 'prefer_ipv6');
+      expect(dnsStrategy(none.config), 'prefer_ipv4');
     });
 
-    test('dnsStrategyForSelection：名字不在列表里回 prefer_ipv6；字面量 v6 地址认 v6', () {
+    test('dnsStrategyForSelection：名字不在列表里回 prefer_ipv4；字面量 v6 地址认 v6', () {
       final nodes = [v4Hy2(), v6Hy2()];
+      // 0.1.46，P2-5：名字不在列表里、没选中时按出口优先开关，默认
+      // 是 prefer_ipv4（0.1.45 是 prefer_ipv6）。
       expect(
         SingboxConfigBuilder.dnsStrategyForSelection(
           nodes,
           '不存在的节点',
         ),
-        'prefer_ipv6',
+        'prefer_ipv4',
       );
       expect(
         SingboxConfigBuilder.dnsStrategyForSelection(nodes, null),
-        'prefer_ipv6',
+        'prefer_ipv4',
       );
       // 字面量 v6 地址（地址含 :）同样认 v6，不依赖名字。
       final literalV6 = Node(
@@ -1695,7 +1704,8 @@ void main() {
         'prefer_ipv6',
       );
       // 0.1.45 follow-up：autoSelect 不再短路——自动选择选中节点后
-      // 同样跟节点族走；只有没选中时才默认 prefer_ipv6。
+      // 同样跟节点族走；只有没选中时才默认 prefer_ipv4（0.1.46，
+      // P2-5：默认从 prefer_ipv6 改成 prefer_ipv4）。
       expect(
         SingboxConfigBuilder.dnsStrategyForSelection(
           nodes,
@@ -1718,7 +1728,7 @@ void main() {
           null,
           autoSelect: true,
         ),
-        'prefer_ipv6',
+        'prefer_ipv4',
       );
     });
   });

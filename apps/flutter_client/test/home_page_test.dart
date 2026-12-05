@@ -118,6 +118,7 @@ class _FakeClashApi extends ClashApiClient {
   Future<ProxyDelayResult> proxyDelayDetailed(
     String proxyName, {
     Duration timeout = const Duration(seconds: 5),
+    String url = ClashApiClient.speedTestUrl,
   }) async => delayResult;
 }
 

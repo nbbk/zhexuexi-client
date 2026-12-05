@@ -15,6 +15,7 @@ import '../../core/app_tokens.dart';
 import '../../core/app_theme.dart';
 import '../../core/core_provider.dart';
 import '../../core/custom_rule.dart';
+import '../../core/egress_preference.dart';
 import '../../core/routing_mode.dart';
 import '../../core/singbox_config.dart';
 import '../../core/singbox_core.dart';
@@ -128,6 +129,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
       // autoSelect 只保留透传）。
       autoSelect: nodesState.autoSelectEnabled,
+      // 出口优先同样带上（0.1.46，P2-5）：不带就回落默认
+      // `IPv4 优先`，等于悄悄改了用户的开关。
+      egressPreference: ref.read(settingsProvider).egressPreference,
       customRules: ref.read(customRulesProvider.notifier).activeRules,
       tunEnabled: value,
       // 局域网代理跟着 TUN 一起进配置：切 TUN 不能悄悄关了它。
@@ -139,6 +143,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!result.ok && mounted) {
       await settings.setTun(prev);
       _showSnack('TUN 切换失败，已保持原设置');
+    }
+  }
+
+  /// 出口优先开关（0.1.46，P2-5）：先记偏好，再重建配置（有节点时；
+  /// 没节点时只记偏好，下次生成配置时生效）。只改默认 DNS 策略与
+  /// TUN v6 路由，不改已选节点。写配置失败时把开关拨回去，不留
+  /// “界面拨了、配置没变”的两张皮。
+  Future<void> _onEgressPreferenceChanged(EgressPreference value) async {
+    final settings = ref.read(settingsProvider.notifier);
+    final prev = ref.read(settingsProvider).egressPreference;
+    if (value == prev) return;
+    await settings.setEgressPreference(value);
+    final ok = await rebuildConfigWithCurrentSettings(ref);
+    if (!mounted) return;
+    if (!ok) {
+      await settings.setEgressPreference(prev);
+      _showSnack('出口优先切换失败，已保持原设置');
     }
   }
 
@@ -882,6 +903,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final lan = ref.watch(lanProxyProvider);
     final lanIp = ref.watch(lanIpProvider).valueOrNull;
     final updateState = ref.watch(appUpdateProvider);
+    final nodesState = ref.watch(nodesProvider);
+
+    // 当前解析策略（0.1.46，P2-5）：按选中节点＋出口优先＋探测结果
+    // 实时算，与线上配置里的 strategy 是同一套输入、同一套算法
+    //（[SingboxConfigBuilder.dnsStrategyForSelection]）——设置页
+    // 显示的值就是配置里实际用的值，不另写一份文案。
+    final effectiveStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
+      nodesState.nodes,
+      nodesState.selectedNodeName,
+      autoSelect: nodesState.autoSelectEnabled,
+      egressPreference: settings.egressPreference,
+      nodeIPv6Egress: {
+        for (final n in nodesState.nodes) n.dedupKey: n.ipv6Egress,
+      },
+    );
+    final effectiveStrategyLabel = switch (effectiveStrategy) {
+      'ipv4_only' => '仅 IPv4（ipv4_only）',
+      'prefer_ipv6' => 'IPv6 优先（prefer_ipv6）',
+      _ => 'IPv4 优先（prefer_ipv4）',
+    };
+    final effectiveStrategyDetail = nodesState.selectedNodeName == null
+        ? '$effectiveStrategyLabel · 未选节点'
+        : '$effectiveStrategyLabel · 当前节点 ${nodesState.selectedNodeName}';
 
     // 夜晚模式（0.1.2）：渐变底（#070F1C→#082E63→#0B3D84）由导航壳
     // （AppShell）的 GlassBackground 统一画，不再露 Scaffold 纯色底。
@@ -971,6 +1015,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             title: const Text('DNS 配置'),
             subtitle: const Text('防泄漏已开启，不可关闭'),
             children: [
+              // 出口优先（0.1.46，P2-5）：三档开关，只改默认 DNS 策略
+              // 与 TUN v6 路由，不改已选节点（选中的节点仍按它自己的
+              // 族走；选中节点已知无 v6 出口时 DNS 是 ipv4_only，与
+              // 这档无关——见 [SingboxConfigBuilder
+              // .dnsStrategyForSelection]）。
+              const ListTile(
+                title: Text('出口优先'),
+                subtitle: Text('只改默认解析策略与 TUN v6 路由，不改已选节点'),
+              ),
+              RadioGroup<EgressPreference>(
+                groupValue: settings.egressPreference,
+                onChanged: (value) {
+                  if (value != null) _onEgressPreferenceChanged(value);
+                },
+                child: Column(
+                  children: [
+                    for (final option in EgressPreference.values)
+                      RadioListTile<EgressPreference>(
+                        title: Text(option.label),
+                        subtitle: Text(option.description),
+                        value: option,
+                      ),
+                  ],
+                ),
+              ),
+              // 当前解析策略（0.1.46，P2-5）：实时算出来的生效值，
+              // 替换 0.1.45 那句静态文案“优先 IPv6（prefer_ipv6）”
+              //（静态文案与钉死后的实际策略对不上）。
+              ListTile(
+                title: const Text('当前解析策略'),
+                subtitle: Text(effectiveStrategyDetail),
+              ),
               for (final entry in SingboxConfigBuilder.dnsSummary)
                 ListTile(
                   title: Text(entry.label),

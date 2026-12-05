@@ -1,5 +1,6 @@
 // 0.1.41，③ IPv6 客户端侧：SS 字面量 IPv6 去括号、v6 节点判定、
-// 本机无 v6 时隐藏、DNS prefer_ipv6 回归。
+// 本机无 v6 时隐藏、DNS prefer_ipv6 回归（0.1.46：默认改成
+// prefer_ipv4，选中 v6 入站时仍是 prefer_ipv6，见下）。
 //
 // 背景：面板出的 v6 链接用域名（域名＋AAAA 路线，不用字面量
 // IPv6），名字带 `-v6-`（放 A/B 前，如 `…-hy2-443-v6-A`）；
@@ -137,7 +138,7 @@ void main() {
   });
 
   group('含 v6 节点的配置生成', () {
-    test('DNS prefer_ipv6、v6 出站 server 不带括号、校验通过', () {
+    test('选中 v6 入站：DNS prefer_ipv6、v6 出站 server 不带括号、校验通过', () {
       final nodes = [
         Node(
           name: '美国01-hy2-443-v6-A',
@@ -156,7 +157,14 @@ void main() {
           uuidOrPassword: '11111111-2222-3333-4444-555555555555',
         ),
       ];
-      final result = SingboxConfigBuilder.build(nodes);
+      // 0.1.46，P2-5：没选中节点时默认是 prefer_ipv4——这个测试的
+      // 本意是“v6 节点被选中时 DNS 是 prefer_ipv6”，所以这里显式
+      // 选中 v6 入站；不选中时默认 prefer_ipv4 见 singbox_config_test
+      // 的 DNS 组。
+      final result = SingboxConfigBuilder.build(
+        nodes,
+        selectedNodeName: '美国01-hy2-443-v6-A',
+      );
       expect(result.skipped, isEmpty);
       final dns = result.config['dns'] as Map<String, dynamic>;
       expect(dns['strategy'], 'prefer_ipv6');

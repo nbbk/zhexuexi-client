@@ -175,13 +175,22 @@ class ClashApiClient {
   /// （超时）、503（测速失败）与任何网络异常都返回 null。
   static const String speedTestUrl = 'https://www.gstatic.com/generate_204';
 
+  /// 出口 v6 探测地址（0.1.46，P1-4）：与测速同款 `generate_204`
+  /// 服务，但主机名只解析 AAAA（`ipv6.gstatic.com` 没有 A 记录），
+  /// 所以这次拨测只走 IPv6——通了说明该节点出口有 v6，不通（503
+  /// 拨号失败）说明没有。必须是 https（与 [speedTestUrl] 同一限制）。
+  static const String ipv6SpeedTestUrl =
+      'https://ipv6.gstatic.com/generate_204';
+
   Future<int?> proxyDelay(
     String proxyName, {
     Duration timeout = const Duration(seconds: 5),
+    String url = speedTestUrl,
   }) async {
     final result = await proxyDelayDetailed(
       proxyName,
       timeout: timeout,
+      url: url,
     );
     return result.delay;
   }
@@ -198,12 +207,13 @@ class ClashApiClient {
   Future<ProxyDelayResult> proxyDelayDetailed(
     String proxyName, {
     Duration timeout = const Duration(seconds: 5),
+    String url = speedTestUrl,
   }) async {
     final client = _httpClientFactory();
     try {
       final uri = Uri.parse(
         '$_baseUrl/proxies/${Uri.encodeComponent(proxyName)}/delay'
-        '?url=${Uri.encodeQueryComponent(speedTestUrl)}'
+        '?url=${Uri.encodeQueryComponent(url)}'
         '&timeout=${timeout.inMilliseconds}',
       );
       final httpTimeout = timeout + const Duration(seconds: 5);

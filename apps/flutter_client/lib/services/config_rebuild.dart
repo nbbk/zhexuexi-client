@@ -33,6 +33,9 @@ Future<bool> rebuildConfigWithCurrentSettings(WidgetRef ref) async {
       // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
       // autoSelect 只保留透传）。
       autoSelect: nodesState.autoSelectEnabled,
+      // 出口优先同样带上（0.1.46，P2-5）：不带就回落默认
+      // `IPv4 优先`，等于悄悄改了用户的开关。
+      egressPreference: ref.read(settingsProvider).egressPreference,
       customRules: ref.read(customRulesProvider.notifier).activeRules,
       tunEnabled: ref.read(settingsProvider).tun,
       lanProxy: lan.enabled,
