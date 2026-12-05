@@ -384,3 +384,12 @@
 - 升版：`pubspec.yaml` `0.1.42+43` → `0.1.43+44`、`lib/brand/remote_config.dart` `appVersion` → `0.1.43`、`test/settings_page_test.dart` 4 处版本号同步改；`test/app_update_test.dart` 夹具串 17 处同步改 0.1.43（引入版本标注不动）。
 - 测试：脚本生成断言改成新标题三处＋回归断言（带引号的旧标题一个不留）；TUN 地址断言改成两段列表，新增 v6 段用例 1 项。`flutter test` 全量与 `flutter analyze lib test` 结果见 `~/workspace/031-invest/043-changes.md`。真 sing-box check：本地上游 1.14.4 与测试机 166.0.17.193（sing-box 1.14.4）三份配置全过（反向对照见改动记录）。推仓脚本 dry-run 通过（`push-client-079.py`，8 改、0 增、0 删，未推送）。
 - 未核实：真机（0.1.42→0.1.43 这一跳弹窗还会出现一次——旧脚本，预期内；0.1.43 装好后再更新一次，弹窗不再出现、客户端自动拉起；TUN 开启且有 v6 的安卓机上 v6 流量走隧道；Windows 与安卓各一次应用内更新到 0.1.43）。
+
+### v0.1.44 热修复：回滚 0.1.43 的 TUN IPv6 段，修 Windows 上 TUN 全断（2026-12-05）
+
+- 回归（用户 2026-12-05 23:15–23:19 真机报）：Windows 升 0.1.43 后 TUN 必须开（不开没代理）；开 TUN 后所有节点都没网络——v4 节点测速能出延迟数字、但实际没流量；两个 v6 节点（美国01-hy2-443-v6-A、测试机-hy2-443-v6-A）测速直接失败。0.1.42 时全部正常。
+- 根因（已核代码坐实）：0.1.42→0.1.43 跟连接有关的只改了一处——`lib/core/singbox_config.dart` TUN `address` 从 `['172.19.0.1/30']` 改成 `['172.19.0.1/30', 'fdfe:dcba:9876::1/126']`（另一处改动是 Windows 更新脚本标题，与连接无关）；测速走 Clash API 拨测、不走 TUN，所以延迟照常出，真实流量走 TUN、全断。疑似 wintun 下 v6 地址让 TUN 建不起来，等用户诊断包里的核心日志再查。
+- 修法：TUN `address` 改回只有 v4 一段 `['172.19.0.1/30']`，恢复 0.1.42 行为；更新脚本标题的修复（0.1.43 ①）保留不动；TUN 加 v6 先放下，本版不重新加、不做条件判断。
+- 升版：`pubspec.yaml` `0.1.43+44` → `0.1.44+45`、`lib/brand/remote_config.dart` `appVersion` → `0.1.44`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.44（引入版本标注不动）。
+- 测试：TUN 断言改回 v4 一段，0.1.43 新增的 v6 段用例改写成 0.1.44 回归用例（只一段、无 `:`）。`flutter test` 全量 **961/961 全过，EXIT=0**；`flutter analyze lib test` **No issues found**。真 sing-box check：本地上游 1.14.4 与测试机 166.0.17.193（sing-box 1.14.4）三份配置全过，出站与 043 逐字一致（反向对照见改动记录）。推仓脚本 dry-run 通过（`push-client-081.py`，未推送）。
+- 未核实：真机（Windows 升 0.1.44 后开 TUN：v4 节点能上网、v6 节点测速与连接恢复到 0.1.42 水平；安卓各一次应用内更新到 0.1.44）。
