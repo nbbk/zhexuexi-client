@@ -2087,7 +2087,7 @@ void main() {
     });
 
     test('buildLaunchCommand：cmd /c start /min＋空标题＋powershell（0.1.39 加 -WindowStyle Hidden）', () {
-      const script = r'D:\Users\Documents\updates\updater-0.1.42.ps1';
+      const script = r'D:\Users\Documents\updates\updater-0.1.43.ps1';
       expect(
         PowerShellWindowsUpdateRunner.buildLaunchCommand(script),
         [
@@ -2109,7 +2109,7 @@ void main() {
     });
 
     test('buildLaunchCommand：带空格的脚本路径原样透传', () {
-      const script = r'C:\Users\John Doe\updates\updater-0.1.42.ps1';
+      const script = r'C:\Users\John Doe\updates\updater-0.1.43.ps1';
       final command =
           PowerShellWindowsUpdateRunner.buildLaunchCommand(script);
       expect(command.last, script);
@@ -2118,7 +2118,7 @@ void main() {
     });
 
     test('waitForLogFile：日志已在 → 立刻返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.42.log');
+      final log = File('${tmpDir.path}/update-0.1.43.log');
       await log.writeAsString('line1');
       final stopwatch = Stopwatch()..start();
       expect(
@@ -2130,7 +2130,7 @@ void main() {
     });
 
     test('waitForLogFile：日志中途出现 → 返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.42.log');
+      final log = File('${tmpDir.path}/update-0.1.43.log');
       final waiting = PowerShellWindowsUpdateRunner.waitForLogFile(
         log,
         timeout: const Duration(seconds: 2),
@@ -2141,7 +2141,7 @@ void main() {
     });
 
     test('waitForLogFile：日志一直不出现 → 超时返回 false', () async {
-      final log = File('${tmpDir.path}/update-0.1.42.log');
+      final log = File('${tmpDir.path}/update-0.1.43.log');
       final stopwatch = Stopwatch()..start();
       expect(
         await PowerShellWindowsUpdateRunner.waitForLogFile(
@@ -2156,8 +2156,8 @@ void main() {
 
     test('启动器：脚本跑起来（日志出现）→ 调起命令是 cmd/start、exit(0)',
         () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.42.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.42.log');
+      final scriptPath = '${tmpDir.path}/updater-0.1.43.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.43.log');
       List<String>? launched;
       int? exitCode;
       final runner = PowerShellWindowsUpdateRunner(
@@ -2178,8 +2178,8 @@ void main() {
     });
 
     test('启动器：脚本没跑起来（日志一直不出现）→ 抛错、不退出', () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.42.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.42.log');
+      final scriptPath = '${tmpDir.path}/updater-0.1.43.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.43.log');
       var exitCalled = false;
       final runner = PowerShellWindowsUpdateRunner(
         isWindows: true,
@@ -2214,8 +2214,8 @@ void main() {
       final runner = PowerShellWindowsUpdateRunner(isWindows: false);
       await expectLater(
         runner.launchUpdaterAndExit(
-          'updater-0.1.42.ps1',
-          logFile: File('${tmpDir.path}/update-0.1.42.log'),
+          'updater-0.1.43.ps1',
+          logFile: File('${tmpDir.path}/update-0.1.43.log'),
         ),
         throwsA(
           isA<UpdateException>().having(
@@ -2227,25 +2227,32 @@ void main() {
       );
     });
 
-    test('脚本生成：拉起新版走 cmd /c start＋--no-console＋按路径验进程（0.1.42）', () {
+    test('脚本生成：拉起新版走 cmd /c start＋--no-console＋按路径验进程（0.1.43）', () {
       final script = WindowsSelfUpdater.buildUpdaterScript(
         pid: 12345,
-        stagingDir: '${tmpDir.path}/staging-0.1.42',
+        stagingDir: '${tmpDir.path}/staging-0.1.43',
         installDir: '${tmpDir.path}/install',
         exeName: '哲学系.exe',
-        backupDir: '${tmpDir.path}/backup-0.1.42',
-        logFile: '${tmpDir.path}/update-0.1.42.log',
-        failedFile: '${tmpDir.path}/update-0.1.42.failed',
-        version: '0.1.42',
+        backupDir: '${tmpDir.path}/backup-0.1.43',
+        logFile: '${tmpDir.path}/update-0.1.43.log',
+        failedFile: '${tmpDir.path}/update-0.1.43.failed',
+        version: '0.1.43',
       );
       // 三处拉起都走 cmd /c start（拉起新版＋回滚两处），都不再用
-      // Start-Process；标题写死 zhexuexi-update（不能留空：PowerShell
-      // 5.1 调原生命令时会丢掉空字符串参数）。注释里也会提到这些词，
+      // Start-Process；标题写死 `zhexuexi update`（不能留空：PowerShell
+      // 5.1 调原生命令时会丢掉空字符串参数；0.1.43 起标题还必须含空格：
+      // 不含空格的引号 5.1 也会剥掉，cmd 收到 `start zhexuexi-update …`
+      // 会把标题当程序名——0.1.42 真机更新完弹“找不到文件
+      // 'zhexuexi-update'”就是这么来的）。注释里也会提到这些词，
       // 所以按可执行行的完整形态断言。
       expect(
-        'cmd /c start "zhexuexi-update"'.allMatches(script).length,
+        'cmd /c start "zhexuexi update"'.allMatches(script).length,
         3,
       );
+      // 回归：旧的不含空格标题一个都不许留（带引号的旧标题形态）。
+      // 上面已断言新标题形态一共三处（拉起新版＋回滚两处），注释里
+      // 出现 `cmd /c start` 不带标题、不计入。
+      expect(script, isNot(contains('start "zhexuexi-update"')));
       expect(script, isNot(contains('Start-Process -FilePath')));
       expect(script, isNot(contains('-WorkingDirectory \$installDir')));
       // 新版拉起带 --no-console（main.cpp 见到跳过 AttachConsole），

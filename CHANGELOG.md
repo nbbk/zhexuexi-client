@@ -374,3 +374,14 @@
 - 升版：`pubspec.yaml` `0.1.41+42` → `0.1.42+43`、`lib/brand/remote_config.dart` `appVersion` → `0.1.42`、`test/settings_page_test.dart` 4 处版本号同步改；`test/app_update_test.dart` 夹具串同步改成 0.1.42（引入版本标注不动）。
 - 测试：新增 `test/hop_ports_test.dart` 12 项（段解析、归一化、随机选端口落在段内／排除／全排除返回 null／固定种子可复现、HopPortStore 写读清一轮、读坏 JSON 当空表）与解析三路用例 6 项、配置生成覆盖端口用例 5 项、核心重试用例 7 项（换端口后通、3 次都失败、再 start 预算清零、非跳跃节点不重试、拨测通过不换端口、落盘端口下次生成即用、成组节点跳跃）；`flutter test` **960/960 全过，EXIT=0**（0.1.41 基线 930＋本版净新增 30 项；最终树重跑，日志 `~/workspace/test-042-full-final.log`）；`flutter analyze lib test` **No issues found**。真 sing-box check：本地上游 1.14.4 三份配置（规则／全局／局域网代理）全过，rc=0（反向对照：strategy 改 bogus 报 FATAL、EXIT 1，校验本身是真的）；**测试机 166.0.17.193 那一腿没跑成**——沙箱出口代理对节点 IP 的 SSH（CONNECT :22）回 403、直连 TCP 被关，见改动记录 `~/workspace/031-invest/042-changes.md`，须主代理另行补跑。见 `~/workspace/031-invest/check-042.sh` 与 `~/workspace/sb-check-042.log`。推仓脚本 dry-run 通过（`push-client-078.py`，12 改、2 增、未推送）。
 - 未核实：真机（用防火墙临时封 443 模拟被封场景，客户端应自动换端口重连成功；正常情况下 443 主力不变、测速看到的端口与实际一致；Windows 与安卓各一次应用内更新到 0.1.42）。
+
+### v0.1.43 修 Windows 更新后弹“找不到文件 'zhexuexi-update'”＋TUN 补 IPv6 地址段（2026-12-05）
+
+- ① Windows 应用内更新拉起修法（用户 2026-12-05 晚真机报）：0.1.42 应用内更新本身成功（文件已换成新版），但更新完弹 Windows 报错框“Windows 找不到文件 'zhexuexi-update'”，客户端也没拉起来，点确定后什么窗口都没有，只能手动双击图标启动。
+- 成因（已核代码坐实）：更新脚本 `buildUpdaterScript` 里拉起新版与两处回滚都用 `cmd /c start "zhexuexi-update" /d <安装目录> <exe>`（0.1.39 起，标题不能留空）；但脚本是经 `Process.run('powershell', …)` 跑的，即 Windows PowerShell 5.1；5.1 调原生命令时会把不含空格的参数的引号剥掉，于是 cmd 收到的是 `start zhexuexi-update /d …`，`start` 把第一个裸词当程序名、找不到文件——报错框的标题与报文都对得上。更新本身已成功，只是拉起失败。
+- 修法：标题改成带空格的 `"zhexuexi update"`（5.1 会保留含空格参数的引号，cmd 收到的标题仍是带引号的，`start` 正确认作标题）。三处（拉起新版＋两处回滚）一起改；`--no-console`、`/d`、拉起后验进程、失败标记逻辑一律不动。
+- 重要限制：更新脚本由运行中的版本生成，所以 0.1.42→0.1.43 这一跳仍用 0.1.42 的旧脚本，弹窗还会出现一次；0.1.43 装好后，以后的更新才干净。
+- ③ TUN 补 IPv6 地址段（0.1.41 只做了角标／藏 v6 节点／prefer_ipv6，TUN 里一直只有 v4 地址，v6 流量进不了隧道）：TUN 入站 `address` 从裸字符串 `'172.19.0.1/30'` 改成两段列表 `['172.19.0.1/30', 'fdfe:dcba:9876::1/126']`（v6 用 ULA，与 schema 快照里 address 的示例值逐字一致，string 或 list 都认）；gvisor 栈、auto_route、strict_route、MTU 1500 一律不动。
+- 升版：`pubspec.yaml` `0.1.42+43` → `0.1.43+44`、`lib/brand/remote_config.dart` `appVersion` → `0.1.43`、`test/settings_page_test.dart` 4 处版本号同步改；`test/app_update_test.dart` 夹具串 17 处同步改 0.1.43（引入版本标注不动）。
+- 测试：脚本生成断言改成新标题三处＋回归断言（带引号的旧标题一个不留）；TUN 地址断言改成两段列表，新增 v6 段用例 1 项。`flutter test` 全量与 `flutter analyze lib test` 结果见 `~/workspace/031-invest/043-changes.md`。真 sing-box check：本地上游 1.14.4 与测试机 166.0.17.193（sing-box 1.14.4）三份配置全过（反向对照见改动记录）。推仓脚本 dry-run 通过（`push-client-079.py`，8 改、0 增、0 删，未推送）。
+- 未核实：真机（0.1.42→0.1.43 这一跳弹窗还会出现一次——旧脚本，预期内；0.1.43 装好后再更新一次，弹窗不再出现、客户端自动拉起；TUN 开启且有 v6 的安卓机上 v6 流量走隧道；Windows 与安卓各一次应用内更新到 0.1.43）。

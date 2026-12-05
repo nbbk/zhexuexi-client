@@ -773,7 +773,13 @@ static SingboxConfigResult build(
               // 手机物理 MTU 约 1500，大包分片/黑洞风险；拨测不走
               // TUN 所以它不是拨测全灭的主因，只是叠加因素，顺手修）。
               'mtu': 1500,
-              'address': '172.19.0.1/30',
+              // 0.1.43：TUN 地址补一段 IPv6（与 v4 同款做法）。原来只
+              // 有 v4 `172.19.0.1/30`，TUN 模式下 v6 流量没有隧道地址
+              // 可走；现在写成两段，v6 用 ULA `fdfe:dcba:9876::1/126`
+              //（schema 快照里 address 的示例值本身就是这两段，string
+              // 或 list 都认）。auto_route/strict_route 不动，v6 路由
+              // 随接口地址一起走。
+              'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
               'stack': 'gvisor',
               'auto_route': true,
               'strict_route': true,

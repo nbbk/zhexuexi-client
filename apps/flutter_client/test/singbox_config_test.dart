@@ -1306,8 +1306,32 @@ void main() {
       final tun =
           (on.config['inbounds'] as List)[1] as Map<String, dynamic>;
       expect(tun['stack'], 'gvisor');
-      // 其余 tun 字段不动：地址仍是裸字符串（schema 的 Listable 认）。
-      expect(tun['address'], '172.19.0.1/30');
+      // 0.1.43：地址改成两段列表（v4 不动＋新增 v6 ULA），不再是
+      // 裸字符串；schema 的 address 本来就是 string 或 list 都认。
+      expect(tun['address'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
+      expect(tun['strict_route'], isTrue);
+      expect(tun['mtu'], 1500);
+    });
+
+    test('TUN 地址含 IPv6 段（0.1.43，③ TUN 补 v6）', () {
+      // 0.1.41 只做了角标／藏 v6 节点／prefer_ipv6，TUN 里一直只有
+      // v4 地址，v6 流量进不了隧道；本版补上，与 v4 同款做法。
+      final on = SingboxConfigBuilder.build(
+        [ruleNode('甲-直连', NodeSource.direct)],
+        tunEnabled: true,
+      );
+      final tun =
+          (on.config['inbounds'] as List)[1] as Map<String, dynamic>;
+      final addresses = tun['address'] as List;
+      expect(addresses.length, 2);
+      expect(addresses[0], '172.19.0.1/30');
+      // v6 段是 ULA（fdfe:dcba:9876::/120 内，/126 只取 4 个地址），
+      // 与 schema 快照里 address 的示例值逐字一致。
+      expect(addresses[1], 'fdfe:dcba:9876::1/126');
+      expect((addresses[1] as String).contains(':'), isTrue);
+      // 其余 TUN 字段不动：gvisor 栈、自动路由、严格路由、MTU 1500。
+      expect(tun['stack'], 'gvisor');
+      expect(tun['auto_route'], isTrue);
       expect(tun['strict_route'], isTrue);
       expect(tun['mtu'], 1500);
     });

@@ -389,8 +389,13 @@ class WindowsSelfUpdater {
   /// 一关客户端跟着死；`cmd /c start` 起的新进程父进程是随即退出
   /// 的 cmd.exe，跟更新脚本的控制台、进程树彻底没关系。start 的标
   /// 题不能留空：PowerShell 5.1 调原生命令时会丢掉空字符串参数，
-  /// 空标题会被当成程序名、exe 路径被误读成标题，所以标题写死
-  /// `zhexuexi-update`。
+  /// 空标题会被当成程序名、exe 路径被误读成标题。
+  /// 0.1.43：标题必须含空格（写死 `zhexuexi update`）。5.1 调原生
+  /// 命令时还会把不含空格的参数的引号剥掉——0.1.39 的 `zhexuexi-update`
+  /// 不含空格，cmd 收到的是 `start zhexuexi-update /d …`，start 把
+  /// 第一个裸词当程序名，0.1.42 真机更新完弹“Windows 找不到文件
+  /// 'zhexuexi-update'”、客户端没拉起来；带空格时 5.1 会把引号保留
+  /// 下来，cmd 收到的标题仍是带引号的，start 才认作标题。
   /// - 新版拉起时带 `--no-console`：新版 main.cpp 见到标记跳过
   /// AttachConsole（确定性保险，Dart 层看不到这个标记）；回滚拉起
   /// 的是旧版、不认这个标记，所以回滚那两处不带它。
@@ -524,10 +529,13 @@ try {
   # 退出得比客户端初始化快，且新版 main.cpp 见到 --no-console 会
   # 跳过 AttachConsole，两层保险。/d 指到安装目录（0.1.34 的
   # -WorkingDirectory 同款作用）；标题不能留空（PowerShell 5.1
-  # 调原生命令时会丢掉空字符串参数，空标题会被当成程序名）。
+  # 调原生命令时会丢掉空字符串参数，空标题会被当成程序名），且
+  # 0.1.43 起标题必须含空格（不含空格的引号 5.1 也会剥掉，cmd
+  # 收到 `start zhexuexi-update …` 会把标题当程序名——0.1.42 真机
+  # 弹“找不到文件 'zhexuexi-update'”就是这么来的）。
   # start 不回进程对象，拉起后按 exe 路径验进程在不在——拉起失败
   # 要写进日志、不再静默（这里是诊断手段，不是主修）。
-  cmd /c start "zhexuexi-update" /d "\$installDir" "\$exePath" --no-console
+  cmd /c start "zhexuexi update" /d "\$installDir" "\$exePath" --no-console
   Start-Sleep -Seconds 2
   \$procName = [System.IO.Path]::GetFileNameWithoutExtension(\$exeName)
   \$newProc = Get-Process -Name \$procName -ErrorAction SilentlyContinue | Where-Object { \$_.Path -eq \$exePath } | Select-Object -First 1
@@ -546,12 +554,12 @@ try {
   # 同款脱离控制台；不带 --no-console——旧版不认这个标记）。
   \$oldExe = Join-Path \$installDir \$exeName
   if (Test-Path -LiteralPath \$oldExe) {
-    cmd /c start "zhexuexi-update" /d "\$installDir" "\$oldExe"
+    cmd /c start "zhexuexi update" /d "\$installDir" "\$oldExe"
   } elseif (Test-Path -LiteralPath (Join-Path \$backupDir \$exeName)) {
     # 安装目录已空（备份搬走了、复制没成）：先把备份搬回来再拉起。
     Get-ChildItem -LiteralPath \$backupDir -Force |
       Move-Item -Destination \$installDir -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath \$oldExe) { cmd /c start "zhexuexi-update" /d "\$installDir" "\$oldExe" }
+    if (Test-Path -LiteralPath \$oldExe) { cmd /c start "zhexuexi update" /d "\$installDir" "\$oldExe" }
   }
 } finally {
   Remove-Item -LiteralPath \$PSCommandPath -Force -ErrorAction SilentlyContinue
