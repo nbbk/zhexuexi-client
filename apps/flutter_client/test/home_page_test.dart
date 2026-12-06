@@ -171,6 +171,14 @@ class _PickerStubNodesNotifier extends _StubNodesNotifier {
   /// testAllSpeeds 被调了几次。
   int testAllCalls = 0;
 
+  /// cancelSpeedTest 被调了几次（0.1.49：测速中点“取消测速”）。
+  int cancelCalls = 0;
+
+  @override
+  void cancelSpeedTest() {
+    cancelCalls++;
+  }
+
   /// testAllSpeeds 测到后给全部节点写的延迟。
   int allLatencyMs = 55;
 
@@ -1188,7 +1196,7 @@ void main() {
     expect(find.text('55ms'), findsNWidgets(2));
   });
 
-  testWidgets('节点弹窗测速全部：测速中按钮禁用，测完才恢复', (tester) async {
+  testWidgets('节点弹窗测速全部：测速中按钮变“取消测速”，点了取消测速', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [_node('甲-直连'), _node('乙-中转')],
       selected: '甲-直连',
@@ -1198,14 +1206,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('测速全部'));
     await tester.pump();
-    // 测速中：“测速全部”变成“测速中…”且禁用，再点也不会多调一次。
-    expect(find.text('测速中…'), findsOneWidget);
+    // 测速中：“测速全部”变成“取消测速”且可用，点了只取消、不多测一次。
+    expect(find.text('取消测速'), findsOneWidget);
     final button = tester.widget<TextButton>(
-      find.widgetWithText(TextButton, '测速中…'),
+      find.widgetWithText(TextButton, '取消测速'),
     );
-    expect(button.onPressed, isNull);
-    await tester.tap(find.text('测速中…'), warnIfMissed: false);
+    expect(button.onPressed, isNotNull);
+    await tester.tap(find.text('取消测速'));
     await tester.pump();
+    expect(stub.cancelCalls, 1);
     expect(stub.testAllCalls, 1);
     stub.testAllGate!.complete(true);
     await tester.pumpAndSettle();

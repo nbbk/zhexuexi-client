@@ -34,7 +34,7 @@ class _StubNodesNotifier extends NodesNotifier {
   Future<bool> testAllSpeeds() async => true;
 
   @override
-  Future<bool> autoSelect() async => true;
+  Future<bool> autoSelect({String? groupKey}) async => true;
 
   @override
   Future<bool> selectNode(

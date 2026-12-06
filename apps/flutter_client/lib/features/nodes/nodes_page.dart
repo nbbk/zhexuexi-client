@@ -159,8 +159,18 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                   // 一键测速：开关开着走核心的真实端到端拨测（代理延迟）；
                   // 开关关着时 Windows 起测量核心、移动端走直连拨测
                   // （直连延迟，仅供参考），不动主开关；测速中禁用防重复点。
-                  onPressed: !hasNodes || structure.testing
+                  // 测速中时这按钮变“取消测速”（0.1.49）：点一下停掉本轮
+                  // （在途的单次拨测等它回来，不硬杀），已测出的结果保留，
+                  // 没测到的还是“未测速”；进度还显示在按钮文案里。
+                  onPressed: !hasNodes
                       ? null
+                      : structure.testing
+                      ? () {
+                          ref
+                              .read(nodesProvider.notifier)
+                              .cancelSpeedTest();
+                          _showSnack('已取消测速（在途的测完即停）');
+                        }
                       : () async {
                           final ok = await ref
                               .read(nodesProvider.notifier)
@@ -175,7 +185,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                   icon: const AppIcon(icon: AppIcons.gauge),
                   label: Text(
                     structure.testing
-                        ? '测速中 ${structure.tested}/${structure.total}'
+                        ? '取消测速 ${structure.tested}/${structure.total}'
                         : '一键测速',
                   ),
                 ),
@@ -183,28 +193,20 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               const SizedBox(width: AppTokens.spacingSm),
               Expanded(
                 child: OutlinedButton.icon(
-                  // 自动选择：延迟最低的可用节点；没测过先测一轮再选。
+                  // 全部自动选择：延迟最低的可用节点；没测过先测一轮再选。
+                  // 0.1.49 改名（原来叫“自动选择”）：作用是全局挑最快，
+                  // 名字写清范围，免得误点；只在某一组里挑用组头的
+                  // “自动选择”。
                   onPressed: !hasNodes || structure.testing
                       ? null
                       : () async {
                           final ok = await ref
                               .read(nodesProvider.notifier)
                               .autoSelect();
-                          if (mounted) {
-                            final reason = ref
-                                .read(nodesProvider)
-                                .selectionReason;
-                            if (reason != null) _showSnack(reason);
-                            if (!ok) {
-                              final error = ref
-                                  .read(nodesProvider)
-                                  .speedTestError;
-                              if (error != null) _showSnack(error);
-                            }
-                          }
+                          if (mounted) _afterAutoSelect(ok);
                         },
                   icon: const AppIcon(icon: AppIcons.sparkles),
-                  label: const Text('自动选择'),
+                  label: const Text('全部自动选择'),
                 ),
               ),
             ],
@@ -332,6 +334,32 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   void _showSnack(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// 只在该组里自动选择（组头“自动选择”入口，0.1.49）：只测该组、
+  /// 只在该组里挑延迟最低的；测速中该组头按钮变“选择中…”、
+  /// 其他测速入口禁用。失败/取消的原因用 SnackBar 提示
+  /// （见 [_afterAutoSelect]）。
+  Future<void> _autoSelectGroup(String groupKey) async {
+    final state = ref.read(nodesProvider);
+    if (state.testingSpeed || state.testingSingleNodeKey != null) return;
+    final ok = await ref
+        .read(nodesProvider.notifier)
+        .autoSelect(groupKey: groupKey);
+    if (!mounted) return;
+    _afterAutoSelect(ok);
+  }
+
+  /// 自动选择之后（顶部“全部自动选择”与组头“自动选择”共用）：
+  /// 选上了就显示原因，没选上（失败/取消）也把原因或错误弹出来。
+  void _afterAutoSelect(bool ok) {
+    final state = ref.read(nodesProvider);
+    final reason = state.selectionReason;
+    if (reason != null) _showSnack(reason);
+    if (!ok) {
+      final error = state.speedTestError;
+      if (error != null) _showSnack(error);
+    }
   }
 
   /// 只测一订阅组（组头“测速”入口，见 [_GroupHeader]）：只测该组
@@ -831,15 +859,12 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     ];
   }
 
-  /// 分组键：订阅 id 优先（同名不同订阅不混组）；id 没有时用订阅名；
-  /// 两者都没有时归到同一组（标题见 [_subscriptionGroupTitle]）。
-  String _subscriptionGroupKey(Node node) {
-    final id = node.subscriptionId?.trim();
-    if (id != null && id.isNotEmpty) return id;
-    final name = node.subscriptionName?.trim();
-    if (name != null && name.isNotEmpty) return name;
-    return '';
-  }
+  /// 分组键：与 [NodesNotifier.subscriptionGroupKey] 同一个定义
+  /// （订阅 id 优先，同名不同订阅不混组；id 没有时用订阅名；
+  /// 两者都没有时归到同一组），只在这里转调一次，免得两处各写
+  /// 一份、以后改了一处漏一处。
+  String _subscriptionGroupKey(Node node) =>
+      NodesNotifier.subscriptionGroupKey(node);
 
   /// 组头标题：订阅名优先，没有订阅名时回落订阅 id；
   /// 单节点那组自带订阅名“手动添加”（单节点存储里写死的显示名），
@@ -889,6 +914,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             }
           }),
           onTestGroup: () => _testGroup(groupKey, nodes),
+          onAutoSelectGroup: () => _autoSelectGroup(groupKey),
           refreshable: refreshable,
           refreshing: _refreshingGroups.contains(groupKey),
           onRefreshGroup: () => _refreshGroup(groupKey, title),
@@ -933,13 +959,18 @@ class _NodesPageState extends ConsumerState<NodesPage> {
 /// 右侧有个“测速”小按钮：只测该组内的节点（0.1.15，照抄首页节点
 /// 弹窗组头的做法）；测速中变“测速中…”、其他测速入口禁用时它也
 /// 禁用；点它不触发展开/收起（按钮自己吃掉点击）。
+/// “测速”右边还有个“自动选择”小按钮（0.1.49）：只测该组、
+/// 只在该组里挑延迟最低的；进行中变“选择中…”、其他测速入口
+/// 禁用时它也禁用；点它同样不触发展开/收起。
 /// “测速”左边还有个“更新”小按钮（0.1.23，只订阅组有）：只重拉该组
 /// 对应的那一条订阅；更新中变“更新中…”、该组测速按钮禁用，测速中时
 /// 更新按钮也禁用；点它同样不触发展开/收起。
 /// 测速态自己 select（只读 testingGroupKey／testingSpeed／
-/// testingSingleNodeKey 三个字段）：一键测速与组测速进行中时
-/// testingSpeed 为真，组头按钮禁用；正在测这一组时 testingGroupKey
-/// 是本组 key，按钮变“测速中…”；不经过整页重建（见文件头注释）。
+/// testingSingleNodeKey／autoSelecting 四个字段）：一键测速与组测速
+/// 进行中时 testingSpeed 为真，组头按钮禁用；正在测这一组时
+/// testingGroupKey 是本组 key，按钮变“测速中…”；正在这组里自动
+/// 选择时 autoSelecting 为真，自动选择按钮变“选择中…”；
+/// 不经过整页重建（见文件头注释）。
 /// 更新态不经过 provider：正在更新的组记在页面 State 里（见
 /// [_NodesPageState._refreshingGroups]），经构造参数传进来。
 class _GroupHeader extends ConsumerWidget {
@@ -950,6 +981,7 @@ class _GroupHeader extends ConsumerWidget {
     required this.expanded,
     required this.onTap,
     required this.onTestGroup,
+    required this.onAutoSelectGroup,
     required this.refreshable,
     required this.refreshing,
     required this.onRefreshGroup,
@@ -963,6 +995,9 @@ class _GroupHeader extends ConsumerWidget {
 
   /// 点“测速”只测这一组。
   final VoidCallback onTestGroup;
+
+  /// 点“自动选择”只在这一组里挑最快的。
+  final VoidCallback onAutoSelectGroup;
 
   /// 该组有没有可刷新的订阅（订阅组才有；手动单节点组与未分组组没有）。
   final bool refreshable;
@@ -981,11 +1016,14 @@ class _GroupHeader extends ConsumerWidget {
           groupKey: s.testingGroupKey,
           speed: s.testingSpeed,
           singleKey: s.testingSingleNodeKey,
+          autoSelecting: s.autoSelecting,
         ),
       ),
     );
     // 正在测这一组（按钮变“测速中…”）。
     final testingGroup = testing.groupKey == groupKey;
+    // 正在这组里自动选择（自动选择按钮变“选择中…”）。
+    final autoSelectingGroup = testingGroup && testing.autoSelecting;
     // 任何一轮测速进行中（按钮禁用）。
     final testingAny =
         testing.speed ||
@@ -1047,6 +1085,15 @@ class _GroupHeader extends ConsumerWidget {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               child: Text(testingGroup ? '测速中…' : '测速'),
+            ),
+            TextButton(
+              onPressed:
+                  (testingAny || refreshing) ? null : onAutoSelectGroup,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(autoSelectingGroup ? '选择中…' : '自动选择'),
             ),
           ],
         ),

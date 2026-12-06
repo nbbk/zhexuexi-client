@@ -1166,6 +1166,9 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
                         });
                       },
                       onTestGroup: () => _testGroup(group),
+                      onCancelTest: () => ref
+                          .read(nodesProvider.notifier)
+                          .cancelSpeedTest(),
                     ),
                     if (_expandedGroups.contains(group.key))
                       for (final node in group.nodes)
@@ -1199,9 +1202,12 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             TextButton(
-              onPressed: testingAll ? null : _testAll,
+              onPressed: testingAll
+                  ? () =>
+                        ref.read(nodesProvider.notifier).cancelSpeedTest()
+                  : _testAll,
               style: _dialogActionStyle,
-              child: Text(testingAll ? '测速中…' : '测速全部'),
+              child: Text(testingAll ? '取消测速' : '测速全部'),
             ),
             TextButton(
               onPressed:
@@ -1235,8 +1241,9 @@ final _dialogActionStyle = TextButton.styleFrom(
 /// 订阅分组的组头：点一下展开/收起该组（箭头跟着转）。
 /// 标题只写订阅名，节点数另起一格，避免标题带数字后
 /// `find.text(订阅名)` 认不出来。右侧有个“测速”小按钮：
-/// 只测该组内的节点（0.1.14），测速中变“测速中…”、其他测速入口
-/// 禁用时它也禁用；点它不触发展开/收起（按钮自己吃掉点击）。
+/// 只测该组内的节点（0.1.14），测速中变“取消”（0.1.49：点一下
+/// 停掉本轮测速）、其他测速入口禁用时它也禁用；点它不触发展开/收起
+/// （按钮自己吃掉点击）。
 class _GroupHeader extends StatelessWidget {
   const _GroupHeader({
     required this.title,
@@ -1246,6 +1253,7 @@ class _GroupHeader extends StatelessWidget {
     required this.testingGroup,
     required this.testingAny,
     required this.onTestGroup,
+    required this.onCancelTest,
   });
 
   final String title;
@@ -1253,7 +1261,7 @@ class _GroupHeader extends StatelessWidget {
   final bool expanded;
   final VoidCallback onTap;
 
-  /// 正在测这一组（按钮变“测速中…”）。
+  /// 正在测这一组（按钮变“取消”）。
   final bool testingGroup;
 
   /// 任何一轮测速进行中（按钮禁用）。
@@ -1261,6 +1269,9 @@ class _GroupHeader extends StatelessWidget {
 
   /// 点“测速”只测这一组。
   final VoidCallback onTestGroup;
+
+  /// 正在测这一组时点“取消”：停掉本轮测速。
+  final VoidCallback onCancelTest;
 
   @override
   Widget build(BuildContext context) {
@@ -1299,12 +1310,16 @@ class _GroupHeader extends StatelessWidget {
               ),
             ),
             TextButton(
-              onPressed: testingAny ? null : onTestGroup,
+              onPressed: testingGroup
+                  ? onCancelTest
+                  : testingAny
+                  ? null
+                  : onTestGroup,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: Text(testingGroup ? '测速中…' : '测速'),
+              child: Text(testingGroup ? '取消' : '测速'),
             ),
           ],
         ),

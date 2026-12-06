@@ -180,6 +180,9 @@ class _FakeSecureStorage extends FlutterSecureStorage {
 class _StubSubscriptionService extends SubscriptionService {
   List<Node> nodes = [];
 
+  /// 按完整订阅地址给节点（0.1.49 两组测试用）；没配的地址走 [nodes]。
+  final Map<String, List<Node>> nodesByUrl = {};
+
   @override
   Future<String?> readSubscriptionUrl() async =>
       'https://example.com/sub';
@@ -188,7 +191,7 @@ class _StubSubscriptionService extends SubscriptionService {
   Future<NodeListResult> fetchNodes({
     required String subscriptionUrl,
   }) async => NodeListResult(
-    nodes: nodes,
+    nodes: nodesByUrl[subscriptionUrl] ?? nodes,
     failedCount: 0,
     userinfo: null,
     format: SubscriptionFormat.singbox,
@@ -286,6 +289,26 @@ Node _node(
 /// 地址各不相同：多订阅合并按内容去重（去重键不含名字），
 /// 同地址＋同 UUID 的节点会被当成同一条。
 List<Node> _fiveNodes() => [
+  _node('香港-中转', NodeSource.relay, address: '203.0.113.1'),
+  _node('智利-直连', NodeSource.direct, address: '203.0.113.2'),
+  _node('日本-直连', NodeSource.direct, address: '203.0.113.3'),
+  _node('坏节点-直连', NodeSource.direct, address: '203.0.113.4'),
+  _node(
+    'grpc-直连',
+    NodeSource.direct,
+    transport: 'grpc',
+    address: '203.0.113.5',
+  ),
+];
+
+/// 同样五个节点，分到两个订阅组（0.1.49 按组自动选择用）：
+/// 主订阅（默认名“主订阅”）：香港-中转 300ms、智利-直连 86ms；
+/// 手动加的“第三方机场”：日本-直连 210ms、坏节点-直连失败、
+/// grpc-直连配置里没有出站（测速失败）。
+/// 注意：夹具里不预置 subscriptionId/subscriptionName——refresh()
+/// 时 _tagNodes 按订阅 entry 重打来源，预置的值会被盖掉；
+/// 两组是 loadGroupedNodes() 里用两条真实订阅建出来的。
+List<Node> _groupedFiveNodes() => [
   _node('香港-中转', NodeSource.relay, address: '203.0.113.1'),
   _node('智利-直连', NodeSource.direct, address: '203.0.113.2'),
   _node('日本-直连', NodeSource.direct, address: '203.0.113.3'),
@@ -594,6 +617,220 @@ void main() {
     expect(container.read(nodesProvider).nodes.length, 5);
     return notifier;
   }
+
+  /// 两个订阅组的五个节点（0.1.49 按组自动选择用）：主订阅（默认名
+  /// “主订阅”）拿前两个，手动加的“第三方机场”拿后三个。走真实的
+  /// SubscriptionStore 加第二条订阅＋按地址分发的桩——refresh() 时
+  /// _tagNodes 按订阅 entry 打来源，两组节点的 subscriptionId 才
+  /// 真实分开（只在夹具里预置会被盖掉，见 _groupedFiveNodes 注释）。
+  /// 主订阅不改名：testPrefs 是整文件共用的 mock，改名会漏到后面的用例。
+  Future<NodesNotifier> loadGroupedNodes() async {
+    const customUrl = 'https://airport.example.com/sub/abcdef123456';
+    final store = container.read(subscriptionStoreProvider);
+    final added = await store.addCustom(customUrl);
+    expect(added.error, isNull);
+    expect(await store.rename(added.entry!.id, '第三方机场'), isTrue);
+    final grouped = _groupedFiveNodes();
+    subscription.nodesByUrl['https://example.com/sub'] =
+        grouped.sublist(0, 2);
+    subscription.nodesByUrl[customUrl] = grouped.sublist(2);
+    final notifier = container.read(nodesProvider.notifier);
+    await notifier.refresh();
+    final nodes = container.read(nodesProvider).nodes;
+    expect(nodes.length, 5);
+    return notifier;
+  }
+
+  /// 某个节点所在订阅组的 key（从当前状态里按节点名取——entry id
+  /// 是 `primary`／`custom_<时间戳>`，不在用例里写死）。
+  String groupKeyOf(String nodeName) =>
+      NodesNotifier.subscriptionGroupKey(
+        container.read(nodesProvider).nodes.firstWhere(
+          (n) => n.name == nodeName,
+        ),
+      );
+
+  group('自动选择按组与取消（0.1.49）', () {
+    test('组头自动选择：只测该组、只在该组里挑，原因写清组名', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadGroupedNodes();
+      final groupA = groupKeyOf('智利-直连');
+      expect(await notifier.autoSelect(groupKey: groupA), isTrue);
+
+      final state = container.read(nodesProvider);
+      expect(state.selectedNodeName, '智利-直连');
+      expect(state.autoSelectEnabled, isTrue);
+      expect(state.autoSelectGroupKey, groupA);
+      expect(state.selectionReason, contains('智利-直连'));
+      expect(state.selectionReason, contains('86ms'));
+      expect(state.selectionReason, contains('主订阅'));
+      expect(state.selectionReason, contains('共测 2 个'));
+      expect(state.selectionReason, contains('0 个失败'));
+      final byName = {for (final n in state.nodes) n.name: n};
+      // 另一组一个没动：延迟还是空、也没标失败。
+      expect(byName['日本-直连']!.latencyMs, isNull);
+      expect(byName['日本-直连']!.latencyFailed, isFalse);
+      expect(byName['坏节点-直连']!.latencyMs, isNull);
+      expect(byName['坏节点-直连']!.latencyFailed, isFalse);
+      expect(byName['grpc-直连']!.latencyMs, isNull);
+      expect(byName['grpc-直连']!.latencyFailed, isFalse);
+    });
+
+    test('组头自动选择：已有结果时不再重测，直接在组里选', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadGroupedNodes();
+      final groupA = groupKeyOf('智利-直连');
+      await notifier.testAllSpeeds();
+      // 把假服务器的延迟改掉：如果重测，选出来的会变。
+      delays['日本-直连'] = 10;
+      expect(await notifier.autoSelect(groupKey: groupA), isTrue);
+      expect(container.read(nodesProvider).selectedNodeName, '智利-直连');
+      // B 组没重测：日本还是 210。
+      final japan = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '日本-直连');
+      expect(japan.latencyMs, 210);
+    });
+
+    test('组头自动选择：该组全失败时不选，原因写清是该组', () async {
+      core.statusValue = CoreStatus.started;
+      delays.clear();
+      final notifier = await loadGroupedNodes();
+      final before = container.read(nodesProvider).selectedNodeName;
+      expect(await notifier.autoSelect(groupKey: groupKeyOf('智利-直连')), isFalse);
+      final state = container.read(nodesProvider);
+      expect(state.selectedNodeName, before); // 默认规则，没动
+      expect(state.selectionReason, '该组节点测速失败，无法自动选择');
+      expect(state.autoSelectEnabled, isFalse);
+      expect(putBodies, isEmpty);
+    });
+
+    test('全部自动选择：仍全局挑最快，范围记 null', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadGroupedNodes();
+      expect(await notifier.autoSelect(), isTrue);
+      final state = container.read(nodesProvider);
+      expect(state.selectedNodeName, '智利-直连');
+      expect(state.autoSelectEnabled, isTrue);
+      expect(state.autoSelectGroupKey, isNull);
+      // 全局文案与原来一字不差（不加“全部”二字）。
+      expect(state.selectionReason, contains('共测 5 个'));
+      expect(state.selectionReason, contains('2 个失败'));
+      expect(state.selectionReason, isNot(contains('组')));
+    });
+
+    test('手动点节点：关掉自动选择开关，也清掉作用范围', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadGroupedNodes();
+      final groupA = groupKeyOf('智利-直连');
+      await notifier.autoSelect(groupKey: groupA);
+      expect(container.read(nodesProvider).autoSelectGroupKey, groupA);
+      final japan = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '日本-直连');
+      expect(await notifier.selectNode(japan), isTrue);
+      final state = container.read(nodesProvider);
+      expect(state.selectedNodeName, '日本-直连');
+      expect(state.autoSelectEnabled, isFalse);
+      expect(state.autoSelectGroupKey, isNull);
+    });
+
+    test('后台重测：只重测自动选择的组，不碰其他组', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadGroupedNodes();
+      await notifier.autoSelect(groupKey: groupKeyOf('智利-直连'));
+      // 改表：香港改 250——A 组确实重测了（值会变），但仍比智利慢、不切换；
+      // 日本改 10——如果重测是全量，日本会被测出 10ms；只重测 A 组，
+      // 日本还是从来没测过（延迟空、也没标失败）。
+      delays['日本-直连'] = 10;
+      delays['香港-中转'] = 250;
+      await notifier.retestOnce();
+      final state = container.read(nodesProvider);
+      expect(state.selectedNodeName, '智利-直连');
+      final hongKong = state.nodes.firstWhere((n) => n.name == '香港-中转');
+      expect(hongKong.latencyMs, 250);
+      final japan = state.nodes.firstWhere((n) => n.name == '日本-直连');
+      expect(japan.latencyMs, isNull);
+      expect(japan.latencyFailed, isFalse);
+    });
+
+    test('后台重测：组里出现更快的节点就切换，只在组里找', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadGroupedNodes();
+      final groupA = groupKeyOf('智利-直连');
+      await notifier.autoSelect(groupKey: groupA);
+      // 组内出现更快的（20ms，比 86ms 快够 50ms 门槛）。
+      delays['香港-中转'] = 20;
+      await notifier.retestOnce();
+      final state = container.read(nodesProvider);
+      expect(state.selectedNodeName, '香港-中转');
+      expect(state.selectionReason, isNot(contains('第三方机场')));
+      expect(state.selectionReason, contains('主订阅组'));
+      expect(state.autoSelectGroupKey, groupA);
+    });
+
+    test('取消一键测速：已测的保留，没测的还是未测速，入口恢复可用', () async {
+      _apiDelay = const Duration(milliseconds: 300);
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      final run = notifier.testAllSpeeds();
+      // 等第一批两个测完再取消（假 API 每请求约 330ms）。
+      for (
+        var i = 0;
+        i < 100 && container.read(nodesProvider).speedTestedCount < 2;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(container.read(nodesProvider).speedTestedCount, 2);
+      notifier.cancelSpeedTest();
+      expect(await run, isTrue);
+      final state = container.read(nodesProvider);
+      expect(state.testingSpeed, isFalse);
+      expect(state.speedTestedCount, lessThan(5));
+      expect(state.speedTestedCount, greaterThanOrEqualTo(2));
+      final byName = {for (final n in state.nodes) n.name: n};
+      // 第一批已测的保留。
+      expect(byName['香港-中转']!.latencyMs, 300);
+      expect(byName['智利-直连']!.latencyMs, 86);
+      // 没轮到的还是未测速（grpc 在最后一批，没标失败）。
+      expect(byName['grpc-直连']!.latencyMs, isNull);
+      expect(byName['grpc-直连']!.latencyFailed, isFalse);
+    });
+
+    test('取消自动选择：不选，原因写“已取消自动选择”', () async {
+      _apiDelay = const Duration(milliseconds: 300);
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      final run = notifier.autoSelect();
+      // 等测速跑起来再取消（testingSpeed 置上才算开始）。
+      for (
+        var i = 0;
+        i < 100 && !container.read(nodesProvider).testingSpeed;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(container.read(nodesProvider).testingSpeed, isTrue);
+      notifier.cancelSpeedTest();
+      expect(await run, isFalse);
+      final state = container.read(nodesProvider);
+      expect(state.autoSelectEnabled, isFalse);
+      expect(state.selectionReason, '已取消自动选择');
+      expect(state.selectedNodeName, '智利-直连'); // 默认规则，没动
+      expect(putBodies, isEmpty);
+    });
+
+    test('不在测速中时点取消：什么都不做，下一次测速正常跑', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      notifier.cancelSpeedTest();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect(container.read(nodesProvider).speedTestedCount, 5);
+    });
+  });
 
   test('一键测速：全部测到，失败的标灰、不丢节点', () async {
     core.statusValue = CoreStatus.started;

@@ -62,6 +62,8 @@ class NodesState {
     this.speedTestAt,
     this.speedTestKind,
     this.autoSelectEnabled = false,
+    this.autoSelectGroupKey,
+    this.autoSelecting = false,
     this.addressNotice,
     this.subscriptionSummaries = const [],
     this.testingSingleNodeKey,
@@ -122,6 +124,19 @@ class NodesState {
   /// 后为 false。true 时后台每 5 分钟重测一次（仅已连接时），
   /// 有明显更快的节点才自动切换。
   final bool autoSelectEnabled;
+
+  /// 自动选择的作用范围（0.1.49）：订阅分组键（见
+  /// [NodesNotifier.subscriptionGroupKey]）；null＝全部组。
+  /// 组头“自动选择”点哪个组就记哪个组，顶部“全部自动选择”
+  /// 记 null；后台重测只重测这个范围。手动点节点时清掉
+  /// （跟 [autoSelectEnabled] 一起关）。只放内存里：自动选择
+  /// 本身重启后就不保持（见 [autoSelectEnabled]），光存范围
+  /// 没有意义。
+  final String? autoSelectGroupKey;
+
+  /// 正在自动选择（挑选中；测速进行中不算——那是 [testingSpeed]）。
+  /// 组头“自动选择”按钮变“选择中…”靠它认。
+  final bool autoSelecting;
 
   /// 订阅地址刚被远程配置换过时的提示（切片 7）：
   /// “订阅地址已变，已自动切换到新地址”，节点页顶部显示一次，
@@ -185,6 +200,8 @@ class NodesState {
     Object? speedTestAt = _unset,
     Object? speedTestKind = _unset,
     bool? autoSelectEnabled,
+    Object? autoSelectGroupKey = _unset,
+    bool? autoSelecting,
     Object? addressNotice = _unset,
     List<SubscriptionSummary>? subscriptionSummaries,
     Object? testingSingleNodeKey = _unset,
@@ -218,6 +235,10 @@ class NodesState {
           ? this.speedTestKind
           : speedTestKind as LatencyKind?,
       autoSelectEnabled: autoSelectEnabled ?? this.autoSelectEnabled,
+      autoSelectGroupKey: autoSelectGroupKey == _unset
+          ? this.autoSelectGroupKey
+          : autoSelectGroupKey as String?,
+      autoSelecting: autoSelecting ?? this.autoSelecting,
       addressNotice: addressNotice == _unset
           ? this.addressNotice
           : addressNotice as String?,
@@ -321,6 +342,45 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 对齐）。
   static const Duration _speedTestTimeout = Duration(seconds: 10);
 
+  /// 订阅分组键（0.1.49）：订阅 id 优先（同名不同订阅不混组）；
+  /// id 没有时用订阅名；两者都没有时归到同一组（''）。
+  /// 与节点页 `_subscriptionGroupKey` 同源——自动选择按组时用它
+  /// 从 state.nodes 里算出组内节点（组头只传 key，不传节点列表，
+  /// 列表以 notifier 的最新状态为准）。
+  static String subscriptionGroupKey(Node node) {
+    final id = node.subscriptionId?.trim();
+    if (id != null && id.isNotEmpty) return id;
+    final name = node.subscriptionName?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    return '';
+  }
+
+  /// 组标题（0.1.49，自动选择的原因文案用）：组内第一个非空订阅名，
+  /// 没有时回落分组键本身；空键是“未分组”。与节点页
+  /// `_subscriptionGroupTitle` 同口径（那边另有 _groupNames 缓存，
+  /// 算出来一样）。
+  static String subscriptionGroupTitle(List<Node> nodes, String groupKey) {
+    if (groupKey.isEmpty) return '未分组';
+    for (final node in nodes) {
+      if (subscriptionGroupKey(node) != groupKey) continue;
+      final name = node.subscriptionName?.trim();
+      if (name != null && name.isNotEmpty) return name;
+    }
+    return groupKey;
+  }
+
+  /// 取消进行中的测速（一键/组/自动选择）：在途的单次拨测等它回来
+  /// （不硬杀），下一批不再起；已测出的结果保留，没测到的仍是
+  /// “未测速”。每轮测速开始时清掉；不在测速中时点它什么都不做。
+  bool _speedTestCancelRequested = false;
+
+  /// 点“取消测速”：只置标志，真正停在下一批开始前
+  /// （见 [_testNodeBatch]／[_testDirectBatch] 的批间检查）。
+  void cancelSpeedTest() {
+    if (!state.testingSpeed) return;
+    _speedTestCancelRequested = true;
+  }
+
   /// 备用池里单个地址的超时（0.1.47）：3 秒。
   ///
   /// v4 测速与 v6 探测的池子共用。死地址不等它拖满——原来单地址是
@@ -360,14 +420,36 @@ class NodesNotifier extends Notifier<NodesState> {
 
   /// 后台重测的一次 tick：只在“开着自动选择＋已连接＋有节点＋
   /// 不在测速中”时才测；测完有明显更快的节点才自动切换。
+  /// 作用范围跟自动选择当时选的组走（见 [retestOnce]）。
   Future<void> _onRetestTick() async {
     if (!state.autoSelectEnabled) return;
     if (state.nodes.isEmpty || state.testingSpeed) return;
     final core = ref.read(coreServiceProvider);
     if (core.status != CoreStatus.started) return;
-    final ok = await testAllSpeeds();
+    await retestOnce();
+  }
+
+  /// 后台重测的一次（定时器 tick 的本体；测试直接调它，不用等 5 分钟）。
+  ///
+  /// 只重测自动选择的作用范围（0.1.49）：组头“自动选择”点哪个组，
+  /// 就只重测那个组、在组里挑；顶部“全部自动选择”才全量重测
+  /// （[NodesState.autoSelectGroupKey] 为 null）。范围里没节点
+  /// （组被删了、订阅停用了）时不测、不切。
+  /// 有明显更快的节点（快 50ms 以上）才自动切换，抖动不折腾。
+  @visibleForTesting
+  Future<void> retestOnce() async {
+    final scopeKey = state.autoSelectGroupKey;
+    final scopeNodes = scopeKey == null
+        ? state.nodes
+        : state.nodes
+              .where((n) => subscriptionGroupKey(n) == scopeKey)
+              .toList();
+    if (scopeNodes.isEmpty) return;
+    final ok = scopeKey == null
+        ? await testAllSpeeds()
+        : await testGroupSpeeds(scopeKey, scopeNodes);
     if (!ok || !state.autoSelectEnabled) return;
-    final candidates = state.nodes
+    final candidates = scopeNodes
         .where((n) => n.latencyMs != null)
         .toList();
     if (candidates.isEmpty) return;
@@ -386,9 +468,12 @@ class NodesNotifier extends Notifier<NodesState> {
         : current.latencyFailed || current.latencyMs == null
         ? '${current.name}（测速失败）'
         : '${current.name} ${current.latencyMs}ms';
+    final scopeText = scopeKey == null
+        ? ''
+        : '（${subscriptionGroupTitle(state.nodes, scopeKey)}组）';
     await selectNode(
       best,
-      reason: '后台重测：${best.name} 更快（${best.latencyMs}ms，'
+      reason: '后台重测$scopeText：${best.name} 更快（${best.latencyMs}ms，'
           '当前 $currentText），已自动切换',
       auto: true,
     );
@@ -1280,6 +1365,8 @@ class NodesNotifier extends Notifier<NodesState> {
         state.testingGroupKey != null) {
       return false;
     }
+    // 新一轮开始：上一轮取消的标志清掉（取消只对正在跑的那轮有效）。
+    _speedTestCancelRequested = false;
     final (session, failureReason) = await _ensureSpeedTestApi();
     _ensureRetestTimer();
     final nodes = state.nodes;
@@ -1367,6 +1454,8 @@ class NodesNotifier extends Notifier<NodesState> {
         state.testingGroupKey != null) {
       return false;
     }
+    // 新一轮开始：上一轮取消的标志清掉（取消只对正在跑的那轮有效）。
+    _speedTestCancelRequested = false;
     final (session, failureReason) = await _ensureSpeedTestApi();
     final nodes = state.nodes;
     for (final node in groupNodes) {
@@ -1461,6 +1550,9 @@ class NodesNotifier extends Notifier<NodesState> {
     // 再测（见 [_probeV6AllowedForBatch]），不然失败结论永远翻不了身。
     final probeV6Allowed = await _probeV6AllowedForBatch(allNodes);
     for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
+      // 取消（0.1.49）：在途的单次拨测等它回来（不硬杀），
+      // 下一批不再起；已测出的结果保留。
+      if (_speedTestCancelRequested) break;
       final batch = targets.skip(i).take(_speedTestConcurrency).toList();
       await Future.wait(
         batch.map((node) async {
@@ -1568,6 +1660,8 @@ class NodesNotifier extends Notifier<NodesState> {
   ) async {
     var tested = 0;
     for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
+      // 取消（0.1.49）：同 [_testNodeBatch]，批间停、在途的等回来。
+      if (_speedTestCancelRequested) break;
       final batch = targets.skip(i).take(_speedTestConcurrency).toList();
       await Future.wait(
         batch.map((node) async {
@@ -1705,24 +1799,58 @@ class NodesNotifier extends Notifier<NodesState> {
 
   /// 自动选择：延迟最低的可用节点。
   ///
+  /// [groupKey] 为 null 时是顶部“全部自动选择”（全局挑最快）；
+  /// 传组 key 时是组头“自动选择”（0.1.49）：只测那个组、
+  /// 只在那个组里挑。组内节点用 [subscriptionGroupKey] 从
+  /// state.nodes 里算（组头只传 key，不传列表）。
   /// 还没测过时先测一轮再选；已有结果直接选，省时间。
   /// 0.1.25：持久化后重启/刷新会带回上次的结果；过期的不算“已测过”，
   /// 否则自动选择会拿几个小时前的延迟直接选人、不重测——过期
   /// 的结果也不进候选（宁可重测，不要拿旧数选错节点）。
   /// 全部测速失败时不选，原因写进 [NodesState.selectionReason]。
-  /// 选上后打开自动选择开关（后台每 5 分钟重测，仅已连接时）。
+  /// 选上后打开自动选择开关（后台每 5 分钟重测，仅已连接时），
+  /// 作用范围记进 [NodesState.autoSelectGroupKey]（后台重测
+  /// 只重测这个范围）；手动点节点时范围清掉。
   /// 直连测速时配置里没有出站的节点（如 grpc）也能测到延迟，但它
   /// 选不了：候选只取“测到了＋配置里有出站”的节点。
-  Future<bool> autoSelect() async {
+  /// 测速中途被取消时不选，原因写“已取消自动选择”。
+  Future<bool> autoSelect({String? groupKey}) async {
     if (state.nodes.isEmpty) return false;
-    final hasFresh = state.nodes.any(
+    if (state.testingSpeed ||
+        state.testingSingleNodeKey != null ||
+        state.testingGroupKey != null) {
+      return false;
+    }
+    state = state.copyWith(autoSelecting: true);
+    try {
+      return await _autoSelectInner(groupKey: groupKey);
+    } finally {
+      state = state.copyWith(autoSelecting: false);
+    }
+  }
+
+  Future<bool> _autoSelectInner({String? groupKey}) async {
+    final scopeNodes = groupKey == null
+        ? state.nodes
+        : state.nodes
+              .where((n) => subscriptionGroupKey(n) == groupKey)
+              .toList();
+    if (scopeNodes.isEmpty) return false;
+    final hasFresh = scopeNodes.any(
       (n) => n.latencyMs != null && SpeedResultStore.isFresh(n.latencyAt),
     );
     if (!hasFresh) {
-      final ok = await testAllSpeeds();
+      final ok = groupKey == null
+          ? await testAllSpeeds()
+          : await testGroupSpeeds(groupKey, scopeNodes);
       if (!ok) return false;
+      // 测速中途被取消：不拿半截结果硬挑，直接停。
+      if (_speedTestCancelRequested) {
+        state = state.copyWith(selectionReason: '已取消自动选择');
+        return false;
+      }
     }
-    final candidates = state.nodes
+    final candidates = scopeNodes
         .where(
           (n) => n.latencyMs != null && SpeedResultStore.isFresh(n.latencyAt),
         )
@@ -1732,18 +1860,26 @@ class NodesNotifier extends Notifier<NodesState> {
         .toList();
     if (candidates.isEmpty) {
       state = state.copyWith(
-        selectionReason: '全部节点测速失败，无法自动选择',
+        selectionReason: groupKey == null
+            ? '全部节点测速失败，无法自动选择'
+            : '该组节点测速失败，无法自动选择',
       );
       return false;
     }
     candidates.sort(_compareByLatency);
     final best = candidates.first;
-    final failed = state.nodes.where((n) => n.latencyFailed).length;
+    final failed = scopeNodes.where((n) => n.latencyFailed).length;
+    // 全部时文案与原来一字不差；按组时写清是哪个组。
+    final scopeText = groupKey == null
+        ? ''
+        : '在 ${subscriptionGroupTitle(state.nodes, groupKey)} 组';
     // 口径按选上的节点走：直连测出来的就写直连延迟（0.1.31），
     // 别把直连数说成代理延迟。
     final reason = '已选 ${best.name}：延迟最低 ${best.latencyMs}ms'
-        '（${best.latencyKind.label}，共测 ${state.nodes.length} 个，$failed 个失败）';
-    return selectNode(best, reason: reason, auto: true);
+        '（${best.latencyKind.label}，$scopeText共测 ${scopeNodes.length} 个，$failed 个失败）';
+    final ok = await selectNode(best, reason: reason, auto: true);
+    if (ok) state = state.copyWith(autoSelectGroupKey: groupKey);
+    return ok;
   }
 
   /// 手动点一个节点选中它（[auto] 为 true 时是自动选择触发的，
@@ -1838,6 +1974,10 @@ class NodesNotifier extends Notifier<NodesState> {
     state = state.copyWith(
       selectedNodeName: node.name,
       autoSelectEnabled: auto,
+      // 作用范围（0.1.49）：自动选择（auto:true）时保持原范围
+      // （autoSelect 选上后自己再写新范围；后台重测改选时不动范围），
+      // 手动点节点（auto:false）时跟开关一起清掉。
+      autoSelectGroupKey: auto ? state.autoSelectGroupKey : null,
       selectionReason: reason ?? '已选择 ${node.name}',
     );
     // 0.1.38：这次选中落盘，下次启动/刷新时恢复——只写磁盘配置的

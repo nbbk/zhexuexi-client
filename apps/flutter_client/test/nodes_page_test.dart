@@ -103,10 +103,19 @@ class _StubNodesNotifier extends NodesNotifier {
     return refreshSubResult;
   }
 
+  /// autoSelect 最后一次传的组 key（0.1.49：null＝全部自动选择）。
+  String? lastAutoSelectGroupKey;
+
   @override
-  Future<bool> autoSelect() async {
+  Future<bool> autoSelect({String? groupKey}) async {
     calls.add('auto');
+    lastAutoSelectGroupKey = groupKey;
     return true;
+  }
+
+  @override
+  void cancelSpeedTest() {
+    calls.add('cancel');
   }
 
   @override
@@ -466,7 +475,7 @@ void main() {
     expect(find.text('重新拉取'), findsOneWidget);
   });
 
-  testWidgets('一键测速与自动选择按钮可用，点了调对应方法', (tester) async {
+  testWidgets('一键测速与全部自动选择按钮可用，点了调对应方法', (tester) async {
     final stub = await _pumpPage(
       tester,
       NodesState(
@@ -477,9 +486,27 @@ void main() {
     await tester.tap(find.text('一键测速'));
     await tester.pumpAndSettle();
     expect(stub.calls, contains('test'));
+    await tester.tap(find.text('全部自动选择'));
+    await tester.pumpAndSettle();
+    expect(stub.calls, contains('auto'));
+    // 顶部是全局：组 key 传 null。
+    expect(stub.lastAutoSelectGroupKey, isNull);
+  });
+
+  testWidgets('组头“自动选择”：点后调 autoSelect 并传该组 key', (tester) async {
+    final stub = await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [_node('智利-直连', NodeSource.direct)],
+        status: NodesStatus.loaded,
+      ),
+    );
+    // 组头一直可见（折叠时也显示），不用先展开。
     await tester.tap(find.text('自动选择'));
     await tester.pumpAndSettle();
     expect(stub.calls, contains('auto'));
+    // 该节点没订阅 id/名，分组键是 ''。
+    expect(stub.lastAutoSelectGroupKey, '');
   });
 
   testWidgets('测速结果：测到的延迟数字本身是绿色，失败的只显示红色圆点', (tester) async {
@@ -650,8 +677,8 @@ void main() {
     expect(stub.calls, isNot(contains('select:智利-直连')));
   });
 
-  testWidgets('测速中：按钮显示进度且禁用', (tester) async {
-    await _pumpPage(
+  testWidgets('测速中：一键测速按钮变“取消测速”且可用，点了取消测速', (tester) async {
+    final stub = await _pumpPage(
       tester,
       NodesState(
         nodes: [_node('智利-直连', NodeSource.direct)],
@@ -661,14 +688,17 @@ void main() {
         speedTestTotal: 3,
       ),
     );
-    expect(find.text('测速中 1/3'), findsOneWidget);
-    final testButton = tester.widget<OutlinedButton>(
+    expect(find.text('取消测速 1/3'), findsOneWidget);
+    final cancelButton = tester.widget<OutlinedButton>(
       find.ancestor(
-        of: find.text('测速中 1/3'),
+        of: find.text('取消测速 1/3'),
         matching: find.byType(OutlinedButton),
       ),
     );
-    expect(testButton.onPressed, isNull);
+    expect(cancelButton.onPressed, isNotNull);
+    await tester.tap(find.text('取消测速 1/3'));
+    await tester.pumpAndSettle();
+    expect(stub.calls, contains('cancel'));
   });
 
   testWidgets('选择原因与测速失败原因常驻显示', (tester) async {
