@@ -30,6 +30,7 @@ import '../../services/settings_notifier.dart';
 import '../../services/single_node_store.dart';
 import '../../features/announcements/announcement_list_page.dart';
 import '../../widgets/announcement_marquee.dart';
+import '../../widgets/egress_detail_dialog.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/power_button.dart';
 
@@ -91,10 +92,9 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 正在手动重新拨测（按钮防重复点）。
   bool _probing = false;
 
-  /// 出口自检结果（0.1.46，P2-5）：首页“当前出口”卡片的检测结果；
-  /// null 表示还没检测过。检测中为 [_egressChecking]。
-  EgressCheckResult? _egressCheck;
-  bool _egressChecking = false;
+  /// 出口自检状态（0.1.46，P2-5；0.1.48 起放共享 provider
+  /// [egressCheckProvider]，首页卡片与节点弹窗都读它，不再放
+  /// 首页 State 里）。
 
   /// 本轮连接开始的时间（“已连接 HH:MM:SS”用；断开后清掉）。
   DateTime? _connectedSince;
@@ -175,36 +175,38 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 它不走隧道（防环路），自检量的是手机卡直连网络。检测中按钮防
   /// 重复点；两路各 5 秒超时，失败的那族显示“无”，不拖另一路。
   Future<void> _onEgressCheck() async {
-    if (_egressChecking) return;
-    setState(() {
-      _egressChecking = true;
-    });
-    try {
-      final lan = ref.read(lanProxyProvider);
-      final result = await EgressCheckService().check(
-        coreRunning: _status == CoreStatus.started,
-        mixedPort: lan.port,
-        proxyCredentials: lan.authCredentials,
-      );
-      if (mounted) {
-        setState(() => _egressCheck = result);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _egressChecking = false);
-      }
-    }
+    final lan = ref.read(lanProxyProvider);
+    final currentNode = ref.read(nodesProvider).selectedNode;
+    await ref.read(egressCheckProvider.notifier).check(
+          coreRunning: _status == CoreStatus.started,
+          nodeKey: currentNode?.dedupKey,
+          mixedPort: lan.port,
+          proxyCredentials: lan.authCredentials,
+        );
   }
 
   /// “当前出口”卡片的副标题（0.1.46，P2-5）：没检测过时写入口
   /// 说明；检测中写“检测中…”；有结果时两族各写 IP 或“无”，再加
   /// 经隧道/直连的口径——不标口径，“查到 v6”会被误读成“节点有 v6”。
-  String _egressSubtitle() {
-    if (_egressChecking) return '检测中…';
-    final result = _egressCheck;
+  /// 结果只在“测出它时选中的节点＝当前选中节点”时有效
+  /// （见 [egressResultValid]）：切节点后旧结果不复用，显示入口
+  /// 说明而不是上一个节点的 IP。
+  String _egressSubtitle(EgressCheckState egress, String? nodeKey) {
+    if (egress.checking) return '检测中…';
+    final result =
+        egressResultValid(egress, nodeKey) ? egress.result : null;
     if (result == null) return '点“检测”查当前两族出口';
     final via = result.viaTunnel ? '经隧道' : '直连';
     return 'IPv4 ${result.ipv4 ?? '无'} · IPv6 ${result.ipv6 ?? '无'}（$via）';
+  }
+
+  /// 点“当前出口”卡片弹详情弹窗（0.1.48）：顶上是当前节点全名
+  /// （允许换行）＋口径，下面 v4/v6 各一行带复制按钮。
+  Future<void> _showEgressDetail() async {
+    await showAppDialog<void>(
+      context: context,
+      builder: (context) => const EgressDetailDialog(),
+    );
   }
 
   /// 连接时长计时：运行中开始每秒刷一次，离开运行中就停并清掉起点。
@@ -555,6 +557,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final announcementList = announcements.valueOrNull;
     final info = nodesState.userinfo;
     final currentNode = nodesState.selectedNode;
+    final egress = ref.watch(egressCheckProvider);
     final switching =
         _status == CoreStatus.starting ||
         _status == CoreStatus.stopping ||
@@ -786,19 +789,29 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 的出口 IP，分别显示两族出口或“无”。核心在跑时经本地 mixed
         // 入站查当前节点的出口，核心没跑时直连查本机出口，副标题里
         // 标口径（经隧道/直连）。
+        // 0.1.48：卡片显示不动（单行省略照旧），点卡片其他区域弹
+        // 详情弹窗（当前节点全名＋v4/v6 各一行带复制）；点“检测”
+        // 只跑检测、不弹弹窗（内层按钮手势优先，见节点页延迟芯片）。
         GlassCard(
           height: _homeCardHeight,
-          child: ListTile(
-            leading: const AppIcon(icon: AppIcons.globe),
-            title: const Text('当前出口'),
-            subtitle: Text(
-              _egressSubtitle(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: TextButton(
-              onPressed: _egressChecking ? null : _onEgressCheck,
-              child: Text(_egressChecking ? '检测中…' : '检测'),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
+              onTap: _showEgressDetail,
+              child: ListTile(
+                leading: const AppIcon(icon: AppIcons.globe),
+                title: const Text('当前出口'),
+                subtitle: Text(
+                  _egressSubtitle(egress, currentNode?.dedupKey),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: TextButton(
+                  onPressed: egress.checking ? null : _onEgressCheck,
+                  child: Text(egress.checking ? '检测中…' : '检测'),
+                ),
+              ),
             ),
           ),
         ),

@@ -17,6 +17,7 @@ import '../../services/nodes_notifier.dart';
 import '../../services/single_node_store.dart';
 import '../../services/speed_result_store.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/node_info_dialog.dart';
 import 'node_detail_page.dart';
 import 'scan_page.dart';
 import 'subscriptions_page.dart';
@@ -1054,6 +1055,15 @@ class _GroupHeader extends ConsumerWidget {
   }
 }
 
+/// 点协议圆圈弹节点详情弹窗（0.1.48）：只看被点节点的详情
+/// （全名＋地址/端口/出口 IP），不选中、不切节点、不碰 selector。
+Future<void> _showNodeInfo(BuildContext context, Node node) {
+  return showAppDialog<void>(
+    context: context,
+    builder: (context) => NodeInfoDialog(node: node),
+  );
+}
+
 /// 节点行：毛玻璃卡片＋协议简称圆圈＋名称＋延迟＋铅笔详情按钮。
 ///
 /// 圆圈里是协议简称（最多 3 个字符，见 [NodeProtocolLabel.shortLabel]，
@@ -1155,25 +1165,36 @@ class _NodeRow extends ConsumerWidget {
             ),
             child: Row(
               children: [
-                // 协议简称：细线圆圈里放 2–3 个字符的简称（13px 半粗体，
-                // 最宽 HY2 也放得进 44px 圆圈，不折行、不溢出）。
-                Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: theme.colorScheme.outline.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  child: Text(
-                    node.protocol.shortLabel,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: appThemeTokensOf(context).secondaryText,
+                // 协议简称圆圈（0.1.48）：点圆圈弹节点详情弹窗（全名＋
+                // 地址/端口/出口 IP，各带复制）；点行其他位置照常选
+                // 节点。内层 InkWell 手势优先于行的 InkWell（与延迟
+                // 芯片、铅笔按钮同款做法），点圆圈不选中。
+                Tooltip(
+                  message: '查看节点详情',
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => _showNodeInfo(context, node),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: theme.colorScheme.outline.withValues(
+                            alpha: 0.5,
+                          ),
+                        ),
+                      ),
+                      child: Text(
+                        node.protocol.shortLabel,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: appThemeTokensOf(context).secondaryText,
+                        ),
+                      ),
                     ),
                   ),
                 ),

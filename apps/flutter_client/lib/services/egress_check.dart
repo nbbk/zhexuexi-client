@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 /// 出口自检（0.1.46，P2-5；0.1.47 改走核心）：同时请求一个 v4 与
 /// 一个 v6 的查 IP 接口，分别显示两族出口或“无”。
 ///
@@ -41,6 +43,71 @@ class EgressCheckResult {
   /// 经核心时才标“经隧道”——直连查到的 IP 绝不能标成节点出口。
   final bool viaTunnel;
 }
+
+/// 自检结果的共享状态（0.1.48）：首页“当前出口”卡片与节点弹窗
+/// 都读它。`nodeKey` 是测出这份结果时选中节点的去重键
+/// （null＝没选节点时直连测的）；切节点后旧结果不再复用，
+/// 见 [egressResultValid]。
+class EgressCheckState {
+  const EgressCheckState({this.result, this.nodeKey, this.checking = false});
+
+  /// 上次自检的结果；null＝还没测过。
+  final EgressCheckResult? result;
+
+  /// 测出 [result] 时选中节点的去重键。
+  final String? nodeKey;
+
+  /// 正在检测中。
+  final bool checking;
+}
+
+/// 自检结果对当前选中节点是否有效：结果必须是当时选中节点测的。
+/// 切节点后旧结果不复用——界面显示“还没检测”，而不是上一个节点的 IP。
+bool egressResultValid(EgressCheckState state, String? currentNodeKey) =>
+    state.result != null && state.nodeKey == currentNodeKey;
+
+/// 出口自检的共享状态机（0.1.48）。
+///
+/// 之前结果只放在首页 State 里，节点弹窗读不到；现在放 provider：
+/// 首页“检测”按钮写它，首页卡片与节点弹窗读它。检测本身还是
+/// [EgressCheckService]，这里只管状态与“结果属于哪个节点”的标记。
+class EgressCheckNotifier extends Notifier<EgressCheckState> {
+  @override
+  EgressCheckState build() => const EgressCheckState();
+
+  /// 跑一次自检并把结果写进 state（带上当时选中节点的 [nodeKey]）。
+  ///
+  /// 检测中先清掉旧结果（不等它跑完，不让旧节点的 IP 继续摆着）；
+  /// 跑完写新结果；异常（理论上到不了，service 内部已吞掉单路
+  /// 失败）时只清检测中标记。重复调用直接返回，不并行跑两轮。
+  /// [service] 只给测试注入 fake 用，平时不传。
+  Future<void> check({
+    required bool coreRunning,
+    required String? nodeKey,
+    int mixedPort = 2080,
+    ({String username, String password})? proxyCredentials,
+    EgressCheckService? service,
+  }) async {
+    if (state.checking) return;
+    state = EgressCheckState(nodeKey: nodeKey, checking: true);
+    try {
+      final result = await (service ?? EgressCheckService()).check(
+        coreRunning: coreRunning,
+        mixedPort: mixedPort,
+        proxyCredentials: proxyCredentials,
+      );
+      state = EgressCheckState(result: result, nodeKey: nodeKey);
+    } catch (_) {
+      state = EgressCheckState(nodeKey: nodeKey);
+    }
+  }
+}
+
+/// 全项目共用的出口自检状态（首页卡片、首页出口弹窗、节点弹窗）。
+final egressCheckProvider =
+    NotifierProvider<EgressCheckNotifier, EgressCheckState>(
+  EgressCheckNotifier.new,
+);
 
 /// 出口自检服务（可注入 fake HttpClient 做测试）。
 class EgressCheckService {
