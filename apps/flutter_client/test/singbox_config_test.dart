@@ -2036,4 +2036,179 @@ void main() {
       expect(byTag['测试机-reality-443-A']!['server_port'], 443);
     });
   });
+
+  group('0.1.54：只给 -v6 域名出站挂 ipv6_only 解析器', () {
+    // 根因：-v6 链接的服务器是域名，解析走全局 dns.strategy，全局
+    // 策略只跟选中节点走。选 9929（无 v6）时 prefer_ipv4／探测模式
+    // 下 ipv4_only，-v6 拨号被解析到 A 记录（hy2test 的 A 还是错的
+    // 154.37.217.13），要么测不通、要么测到的是 v4 的数。
+    // 修法：只给 -v6 域名出站挂 domain_resolver 对象式
+    // {server: dns-direct, strategy: ipv6_only}，绕过全局策略；
+    // 单点、批量、urltest 组扫测都走出站自己的解析，各测各的通道。
+    // 纠正（2026-12-07 06:31，主代理再核面板代码＋面板实见收回）：
+    // v4 链接（-A）的服务器一律是节点 IP（backendInboundLink 用
+    // node.Address；HY2 的 -A 链接里域名只作 SNI、不解析），根本
+    // 没有域名型的 v4 出站——之前说的“v4 HY2 坏了、A 记录为 v4 链接
+    // 而改、要做 dns-v4 对称修法”全是错的。v4 HY2 没坏、不靠 A
+    // 记录；错的 A 记录只坏两件事：-v6 链接在 v4 策略下的解析，和
+    // 弹窗里显示的 IPv4。0.1.54 只做 -v6 这边，不做 dns-v4，不给
+    // v4 出站加 domain_resolver。
+    // 不用单独的 dns-v6 服务器：1.14.4 的 DNS 服务器没有
+    // strategy 字段（真机 sing-box check：unknown field
+    // "strategy"，rc=1）。
+
+    test('-v6 HY2 域名出站挂 ipv6_only 解析器，SNI 不变，不加 dns-v6', () {
+      final v6 = Node(
+        name: '测试机-hy2-443-v6-A',
+        protocol: NodeProtocol.hysteria2,
+        address: 'hy2test.example.com',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'hy2test.example.com',
+        alpn: 'h3',
+      );
+      final result = SingboxConfigBuilder.build([v6]);
+      expect(result.skipped, isEmpty);
+      final out = _outboundsByTag(result.config)['测试机-hy2-443-v6-A']!;
+      expect(out['domain_resolver'], {
+        'server': 'dns-direct',
+        'strategy': 'ipv6_only',
+      });
+      // TLS 的 SNI 仍是域名本身，证书校验不受影响。
+      expect((out['tls'] as Map)['server_name'], 'hy2test.example.com');
+      // 没有新增 DNS 服务器：还是直连＋代理两台。
+      final servers = _dnsServers(result.config);
+      expect(servers.map((s) => s['tag']), ['dns-direct', 'dns-proxy']);
+    });
+
+    test('-v6 VLESS 域名出站同样挂 ipv6_only', () {
+      final v6 = Node(
+        name: '美国01-reality-443-v6-A',
+        protocol: NodeProtocol.vless,
+        address: 'us01.example.com',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        transport: 'tcp',
+        tls: true,
+        sni: 'www.microsoft.com',
+      );
+      final result = SingboxConfigBuilder.build([v6]);
+      expect(result.skipped, isEmpty);
+      final out =
+          _outboundsByTag(result.config)['美国01-reality-443-v6-A']!;
+      expect(out['domain_resolver'], {
+        'server': 'dns-direct',
+        'strategy': 'ipv6_only',
+      });
+      expect((out['tls'] as Map)['server_name'], 'www.microsoft.com');
+    });
+
+    test('v4 域名出站也不挂解析器（纠正：v4 链接服务器一律是节点 IP，域名只作 SNI）', () {
+      final v4 = Node(
+        name: '测试机-hy2-443-A',
+        protocol: NodeProtocol.hysteria2,
+        address: 'hy2test.example.com',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'hy2test.example.com',
+        alpn: 'h3',
+      );
+      final result = SingboxConfigBuilder.build([v4]);
+      expect(result.skipped, isEmpty);
+      final out = _outboundsByTag(result.config)['测试机-hy2-443-A']!;
+      // v4 出站不挂解析器（不做 dns-v4；真实订阅里 v4 链接的服务器
+      // 本来就是节点 IP，根本不走 DNS）。
+      expect(out.containsKey('domain_resolver'), isFalse);
+      expect((out['tls'] as Map)['server_name'], 'hy2test.example.com');
+    });
+
+    test('-v6 字面量 IPv6 出站不挂解析器（不解析）', () {
+      final v6 = Node(
+        name: '测试机-hy2-443-v6-A',
+        protocol: NodeProtocol.hysteria2,
+        address: '2001:db8::1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'hy2test.example.com',
+        alpn: 'h3',
+      );
+      final result = SingboxConfigBuilder.build([v6]);
+      expect(result.skipped, isEmpty);
+      expect(
+        _outboundsByTag(result.config)['测试机-hy2-443-v6-A']!
+            .containsKey('domain_resolver'),
+        isFalse,
+      );
+    });
+
+    test('v4 字面量 IPv4 出站不挂解析器（不解析）', () {
+      final v4 = Node(
+        name: '美国-洛杉矶9929-reality-443-A',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        transport: 'tcp',
+        tls: true,
+        sni: 'www.microsoft.com',
+      );
+      final result = SingboxConfigBuilder.build([v4]);
+      expect(result.skipped, isEmpty);
+      expect(
+        _outboundsByTag(result.config)['美国-洛杉矶9929-reality-443-A']!
+            .containsKey('domain_resolver'),
+        isFalse,
+      );
+    });
+
+    test('全局策略不动：选 v4 节点时仍是 prefer_ipv4，-v6 出站挂 ipv6_only', () {
+      final v6 = Node(
+        name: '测试机-hy2-443-v6-A',
+        protocol: NodeProtocol.hysteria2,
+        address: 'hy2test.example.com',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'hy2test.example.com',
+        alpn: 'h3',
+      );
+      final v4 = Node(
+        name: '美国-洛杉矶9929-reality-443-A',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        transport: 'tcp',
+        tls: true,
+        sni: 'www.microsoft.com',
+      );
+      final result = SingboxConfigBuilder.build(
+        [v6, v4],
+        selectedNodeName: '美国-洛杉矶9929-reality-443-A',
+      );
+      expect(result.skipped, isEmpty);
+      final dns = result.config['dns'] as Map<String, dynamic>;
+      expect(dns['strategy'], 'prefer_ipv4');
+      expect(
+        _outboundsByTag(result.config)['测试机-hy2-443-v6-A']!['domain_resolver'],
+        {'server': 'dns-direct', 'strategy': 'ipv6_only'},
+      );
+      // 字面量 v4 出站不挂解析器。
+      expect(
+        _outboundsByTag(result.config)['美国-洛杉矶9929-reality-443-A']!
+            .containsKey('domain_resolver'),
+        isFalse,
+      );
+    });
+  });
 }

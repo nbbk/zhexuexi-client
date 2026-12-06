@@ -105,6 +105,41 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('含 -v6 域名出站的配置通过 schema（0.1.54）', () async {
+      // domain_resolver 对象式 {server, strategy: ipv6_only} 必须被
+      // 插件内置 schema 认（DomainResolver 的 strategy 含 ipv6_only）；
+      // 字符串式只挂 tag 不改策略、单独的 dns-v6 服务器写 strategy
+      // 会被真机 sing-box check 拒（unknown field "strategy"），
+      // 两条都不能走。v4 出站不挂解析器（纠正：v4 链接服务器一律是
+      // 节点 IP，域名只作 SNI）。
+      final config = SingboxConfigBuilder.build([
+        Node(
+          name: '测试机-hy2-443-v6-A',
+          protocol: NodeProtocol.hysteria2,
+          address: 'hy2test.example.com',
+          port: 443,
+          source: NodeSource.direct,
+          uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+          tls: true,
+          sni: 'hy2test.example.com',
+          alpn: 'h3',
+        ),
+        Node(
+          name: '测试机-hy2-443-A',
+          protocol: NodeProtocol.hysteria2,
+          address: 'hy2test.example.com',
+          port: 443,
+          source: NodeSource.direct,
+          uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+          tls: true,
+          sni: 'hy2test.example.com',
+          alpn: 'h3',
+        ),
+      ]).config;
+      final validator = SingBoxSchemaConfigValidator();
+      expect(await validator.validate(config), isEmpty);
+    });
+
     test('空节点配置也通过 schema', () async {
       final config = SingboxConfigBuilder.build([]).config;
       final validator = SingBoxSchemaConfigValidator();

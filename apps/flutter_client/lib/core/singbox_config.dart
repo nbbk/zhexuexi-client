@@ -744,6 +744,10 @@ static SingboxConfigResult build(
           // 跟节点族走；没选中时按开关（默认档 → `prefer_ipv4`）。
           // 0.1.41：域名型 v6 节点要回 AAAA 记录；只回 A 的域名
           // 照常用 A，v4 节点不受影响。
+          // 0.1.54：-v6 域名型出站的解析不再指望全局策略——
+          // [_nodeOutbound] 只给 -v6 出站挂 ipv6_only 的
+          // domain_resolver，各测各的通道；v4 出站服务器是节点
+          // IP，不走 DNS；全局策略只管选中节点流量。
           'strategy': dnsStrategyForSelection(
             keptNodes,
             selectedNodeName,
@@ -1125,6 +1129,45 @@ static SingboxConfigResult build(
     );
   }
 
+  /// 只给 -v6 域名型出站挂解析器（0.1.54）。
+  ///
+  /// -v6 链接的服务器是域名（面板 backendInboundV6Link：host 用域名
+  /// ＋AAAA 路线），挂 `{server: dns-direct, strategy: ipv6_only}`，
+  /// 要么拨 v6、要么诚实失败，不回落 A——彻底跟全局 dns.strategy
+  /// 脱钩（全局策略只跟选中节点走，测速量单点／批量／组扫测的却是
+  /// 全部节点）。
+  ///
+  /// v4 出站不挂：v4 链接（-A）的服务器一律是节点 IP（面板
+  /// backendInboundLink 用 node.Address；HY2 的 -A 链接里域名只作
+  /// SNI、不解析），根本没有域名型的 v4 出站，v4 拨号不走 DNS。
+  /// 字面量 IP 的出站也不解析，不用挂。
+  ///
+  /// 对象式 `{server: dns-direct, strategy: ipv6_only}`：复用一直
+  /// 都在的直连 DoH（223.5.5.5），只给这次解析强制族策略。为什么不
+  /// 用单独的 `dns-v6` 服务器：sing-box 1.14.4 的 DNS 服务器没有
+  /// `strategy` 字段（schema 十四个变体全无；真机 `sing-box check`
+  /// 亲测 `dns.servers[1].strategy: json: unknown field "strategy"`，
+  /// rc=1）。对象式 domain_resolver 的 `strategy`（DomainStrategy，
+  /// 含 ipv4_only／ipv6_only）才是 1.14.4 认的出站级解析策略；
+  /// 字符串式只挂 tag、不改策略，治不了本案。
+  /// TLS 的 SNI 仍是域名本身（见 [_tlsObject]），挂解析器不影响
+  /// 证书校验。
+  static Map<String, dynamic>? _v6DomainResolver(Node node) {
+    if (!isIPv6Node(node)) return null;
+    if (_isIpLiteral(node.address)) return null;
+    return {
+      'server': 'dns-direct',
+      'strategy': 'ipv6_only',
+    };
+  }
+
+  /// 是不是 IP 字面量（v4 点分十进制，或含 `:` 的 v6 字面量）；
+  /// 不是就是域名，须走 DNS 解析。
+  static bool _isIpLiteral(String address) {
+    if (address.contains(':')) return true;
+    return RegExp(r'^(\d{1,3}\.){3}\d{1,3}$').hasMatch(address);
+  }
+
   /// 单个节点转出站；转不了返回 null（原因见 [_skipReason]）。
   /// [hopPortOverrides]（0.1.42，②）：去重键→生效端口，只 HY2/TUIC
   /// 用（见 [_effectivePort] 的守卫）；其余协议即使传了也忽略。
@@ -1143,7 +1186,7 @@ static SingboxConfigResult build(
         !_transportSupported(node)) {
       return null;
     }
-    return switch (node.protocol) {
+    final outbound = switch (node.protocol) {
       NodeProtocol.vless => {
         'type': 'vless',
         'tag': tag,
@@ -1236,6 +1279,13 @@ static SingboxConfigResult build(
             },
       NodeProtocol.unknown => null,
     };
+    if (outbound == null) return null;
+    // 0.1.54：只给 -v6 域名型出站挂 ipv6_only 解析器（见 [_v6DomainResolver]），
+    // 绕过全局 dns.strategy——全局策略只跟选中节点走，测速（单点／批量／
+    // 组扫测）量的却是全部节点。v4 出站服务器一律是节点 IP，不走 DNS，不挂。
+    final resolver = _v6DomainResolver(node);
+    if (resolver != null) outbound['domain_resolver'] = resolver;
+    return outbound;
   }
 
   /// HY2/TUIC 的生效端口（0.1.42，②）。
