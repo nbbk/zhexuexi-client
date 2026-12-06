@@ -888,23 +888,47 @@ class NodesNotifier extends Notifier<NodesState> {
     );
   }
 
-  /// 测速批开始前算 v6 探测能不能跑（0.1.47，P0）。
+  /// 探测模式重建失败时的整批失败原因（0.1.50）：重建后控制接口
+  /// 在预算内没回来——不是节点的问题，不许按“核心没有响应”
+  /// 逐个标节点；整批只记这一句。
+  static const probeRebuildFailureReason = '核心重建后控制接口无响应，请稍后重试';
+
+  /// 测速批开始前算 v6 探测能不能跑（0.1.47，P0；0.1.50 返回
+  /// record：重建失败要和“不允许探测”区分开——重建失败是整批
+  /// 失败、须立刻恢复正常配置；不允许探测只是跳过 v6 探测）。
   ///
   /// - 批开始策略不是 `ipv4_only`：直接能跑。
   /// - 策略是 `ipv4_only` 且原因是选中节点被标无 v6（forcedNoIPv6）：
   ///   当前配置 AAAA 本来就是空答，探测会是假阴性——先请核心临时
   ///   重建成探测模式（选中节点当 unknown，见
   ///   [CoreService.rebuildConfigForProbe]），重建成才跑；重建
-  ///   失败（核心没起过/没 apply 过）就不跑，下次再测。批尾
-  ///   [_rebuildIfSelectedEgressChanged] 会把配置恢复回来。
+  ///   成功但接口在预算内没回来（apiNotBack）时返回 rebuildFailed，
+  ///   调用方立刻恢复正常配置、整批按失败处理，不发 delay 调用。
+  ///   重建失败（核心没起过/没 apply 过）就不跑，下次再测。批尾
+  ///   [_restoreProbeConfig] 会把配置恢复回来。
   /// - 策略是 `ipv4_only` 且原因是出口优先“关闭”（disabled）：不跑
   ///   ——用户显式关了 v6，必须尊重。
-  Future<bool> _probeV6AllowedForBatch(List<Node> nodes) async {
+  Future<({bool allowed, bool rebuildFailed})> _probeV6AllowedForBatch(
+    List<Node> nodes,
+  ) async {
     final decision = _batchDnsDecision(nodes);
-    if (decision.strategy != 'ipv4_only') return true;
-    if (decision.source != DnsStrategySource.forcedNoIPv6) return false;
+    if (decision.strategy != 'ipv4_only') {
+      return (allowed: true, rebuildFailed: false);
+    }
+    if (decision.source != DnsStrategySource.forcedNoIPv6) {
+      return (allowed: false, rebuildFailed: false);
+    }
     final core = ref.read(coreServiceProvider);
-    return core.rebuildConfigForProbe(state.selectedNodeName);
+    return switch (await core.rebuildConfigForProbe(
+      state.selectedNodeName,
+    )) {
+      ProbeRebuildResult.ready => (allowed: true, rebuildFailed: false),
+      ProbeRebuildResult.notNeeded => (
+        allowed: false,
+        rebuildFailed: false,
+      ),
+      ProbeRebuildResult.apiNotBack => (allowed: false, rebuildFailed: true),
+    };
   }
 
   /// 出口 v6 探测（0.1.46，P1-4；0.1.47 改备用池、失败不再锁死）：
@@ -996,6 +1020,62 @@ class NodesNotifier extends Notifier<NodesState> {
       selected.name,
       selected.ipv6Egress,
     );
+  }
+
+  /// 测速批收尾：把探测模式（如果建过）恢复成正常配置，并校验
+  /// （0.1.50）。一键／组／单节点三条测速路都在 finally 里调——
+  /// 批内抛异常也恢复。恢复就是按落盘状态重建一次（见
+  /// [_rebuildIfSelectedEgressChanged] 的注释：探测模式重建记下
+  /// 的“上次状态”是 unknown，与落盘的真实状态不一致，必然触发
+  /// 重建）；没建过探测模式时它直接返回，不闪断。
+  /// 恢复后校验 live 配置确实回到正常（见 [_probeConfigConsistent]）；
+  /// 校验不过或恢复抛错时留一条可查的原因，不静默滞留探测模式。
+  Future<void> _restoreProbeConfig() async {
+    try {
+      await _rebuildIfSelectedEgressChanged();
+    } on Object catch (e) {
+      _noteRestoreFailure('测速后配置未能恢复成正常配置：$e');
+      return;
+    }
+    if (!await _probeConfigConsistent()) {
+      _noteRestoreFailure('测速后配置未能恢复成正常配置，请重新打开代理开关');
+    }
+  }
+
+  /// 校验 live 配置是不是正常配置（0.1.50）：上次 apply 记下的
+  /// 选中节点出口 v6 状态，须与落盘里新鲜的结论一致。探测模式
+  /// 重建时记下的是 unknown；恢复重建后应回到落盘值（noIPv6／
+  /// hasIPv6／unknown 均可——只要与落盘一致）。没选中节点、或
+  /// 选中节点与上次 apply 的不一致时认为一致（无从校验，也不存在
+  /// 探测模式）。落盘读失败时按不一致算（宁可误报，不静默滞留）。
+  Future<bool> _probeConfigConsistent() async {
+    final core = ref.read(coreServiceProvider);
+    final selectedName = core.lastSelectedNodeName;
+    if (selectedName == null) return true;
+    final selected = state.selectedNode;
+    if (selected == null || selected.name != selectedName) return true;
+    Map<String, NodeIPv6EgressRecord> stored;
+    try {
+      stored = await ref.read(nodeIPv6EgressStoreProvider).readAll();
+    } on Object {
+      return false;
+    }
+    final record = stored[selected.dedupKey];
+    final expected =
+        record != null &&
+            NodeIPv6EgressStore.isFresh(record, DateTime.now())
+        ? record.status
+        : NodeIPv6Egress.unknown;
+    return core.lastSelectedNodeEgress == expected;
+  }
+
+  /// 批尾恢复失败时留一条可查的原因（0.1.50）：只在批本身没记
+  /// 失败原因时写，不覆盖批的真正失败原因；同时打一行日志。
+  void _noteRestoreFailure(String reason) {
+    debugPrint('[NodesNotifier] $reason');
+    if (state.speedTestError == null) {
+      state = state.copyWith(speedTestError: reason);
+    }
   }
 
   /// 把落盘的上次选中恢复到刚重建的节点上（0.1.38）。
@@ -1367,7 +1447,20 @@ class NodesNotifier extends Notifier<NodesState> {
     }
     // 新一轮开始：上一轮取消的标志清掉（取消只对正在跑的那轮有效）。
     _speedTestCancelRequested = false;
-    final (session, failureReason) = await _ensureSpeedTestApi();
+    // 0.1.50：先同步占住测速入口——ensureApi 要先活检（一次 HTTP
+    // 往返），不等它回来就让出事件循环的话，第二路会趁虚而入
+    // （两路同时测速；互斥原来靠 ensureApi 一轮微任务就回来，活检
+    // 把它拉长了）。占住后各路的 guard 都认 testingSpeed；下面各
+    // 出口都把 testingSpeed 复位，活检抛错时这里复位再重抛。
+    state = state.copyWith(testingSpeed: true);
+    final (SpeedTestApiSession?, String?) apiResult;
+    try {
+      apiResult = await _ensureSpeedTestApi();
+    } on Object {
+      state = state.copyWith(testingSpeed: false);
+      rethrow;
+    }
+    final (session, failureReason) = apiResult;
     _ensureRetestTimer();
     final nodes = state.nodes;
     for (final node in nodes) {
@@ -1403,6 +1496,7 @@ class NodesNotifier extends Notifier<NodesState> {
       }
       state = state.copyWith(
         nodes: List.of(nodes),
+        testingSpeed: false,
         speedTestedCount: nodes.length,
         speedTestTotal: nodes.length,
         speedTestError: failureReason,
@@ -1421,15 +1515,17 @@ class NodesNotifier extends Notifier<NodesState> {
       await _testNodeBatch(nodes, nodes, api: session.client);
     } finally {
       await session.release();
+      // 0.1.50：批尾恢复放 finally 里——批内抛异常也恢复探测模式
+      // （0.1.46，P1-4：测速里探测出的出口 v6 状态变了就重建配置，
+      // DNS 策略 / v6 拒绝规则跟着换；没变不重建）；恢复后校验，
+      // 失败留一条可查的原因。
+      await _restoreProbeConfig();
+      state = state.copyWith(
+        testingSpeed: false,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.proxy,
+      );
     }
-    state = state.copyWith(
-      testingSpeed: false,
-      speedTestAt: DateTime.now(),
-      speedTestKind: LatencyKind.proxy,
-    );
-    // 0.1.46，P1-4：测速里探测出的出口 v6 状态变了就重建配置
-    // （DNS 策略 / v6 拒绝规则跟着换）；没变不重建。
-    await _rebuildIfSelectedEgressChanged();
     return true;
   }
 
@@ -1456,7 +1552,16 @@ class NodesNotifier extends Notifier<NodesState> {
     }
     // 新一轮开始：上一轮取消的标志清掉（取消只对正在跑的那轮有效）。
     _speedTestCancelRequested = false;
-    final (session, failureReason) = await _ensureSpeedTestApi();
+    // 0.1.50：同 testAllSpeeds，同步占住（testingSpeed＋testingGroupKey）。
+    state = state.copyWith(testingSpeed: true, testingGroupKey: groupKey);
+    final (SpeedTestApiSession?, String?) apiResult;
+    try {
+      apiResult = await _ensureSpeedTestApi();
+    } on Object {
+      state = state.copyWith(testingSpeed: false, testingGroupKey: null);
+      rethrow;
+    }
+    final (session, failureReason) = apiResult;
     final nodes = state.nodes;
     for (final node in groupNodes) {
       node.latencyMs = null;
@@ -1490,6 +1595,8 @@ class NodesNotifier extends Notifier<NodesState> {
       }
       state = state.copyWith(
         nodes: List.of(nodes),
+        testingSpeed: false,
+        testingGroupKey: null,
         speedTestedCount: groupNodes.length,
         speedTestTotal: groupNodes.length,
         speedTestError: failureReason,
@@ -1509,15 +1616,15 @@ class NodesNotifier extends Notifier<NodesState> {
       await _testNodeBatch(groupNodes, nodes, api: session.client);
     } finally {
       await session.release();
+      // 0.1.50：同 testAllSpeeds——批尾恢复放 finally 里。
+      await _restoreProbeConfig();
+      state = state.copyWith(
+        testingSpeed: false,
+        testingGroupKey: null,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.proxy,
+      );
     }
-    state = state.copyWith(
-      testingSpeed: false,
-      testingGroupKey: null,
-      speedTestAt: DateTime.now(),
-      speedTestKind: LatencyKind.proxy,
-    );
-    // 0.1.46，P1-4：同上（组测速也可能测到选中节点的新状态）。
-    await _rebuildIfSelectedEgressChanged();
     return true;
   }
 
@@ -1531,6 +1638,30 @@ class NodesNotifier extends Notifier<NodesState> {
     List<Node> allNodes, {
     required ClashApiClient api,
   }) async {
+    // 0.1.46，P1-4：v6 探测的 ipv4_only 门控在批开始前算一次、整批
+    // 共用（见 [_batchDnsDecision]）；批内不重算。0.1.47：策略是
+    // ipv4_only 且原因是选中节点被标无 v6 时，先临时重建成探测模式
+    // 再测（见 [_probeV6AllowedForBatch]），不然失败结论永远翻不了身。
+    // 0.1.50：门控放 warmup 之前——重建要重启核心，warmup 本来就
+    // 会被重启作废；且重建失败时整批不跑，warmup 也不发。
+    final probe = await _probeV6AllowedForBatch(allNodes);
+    if (probe.rebuildFailed) {
+      // 0.1.50：探测模式重建后控制接口没回来——整批不跑 delay 调用，
+      // 不许再出现 12 个“核心没有响应”；原因只记这一句。恢复由
+      // 调用方的 finally（[_restoreProbeConfig]）做。
+      for (final node in targets) {
+        node.latencyMs = null;
+        node.latencyFailed = true;
+        node.latencyFailureReason = probeRebuildFailureReason;
+        node.latencyAt = DateTime.now();
+      }
+      state = state.copyWith(
+        nodes: List.of(allNodes),
+        speedTestError: probeRebuildFailureReason,
+      );
+      return;
+    }
+    final probeV6Allowed = probe.allowed;
     // 预热（2026-11-26 0.1.2 根因 B）：开批前先对当前默认出站
     // （selector `Proxy`）做一次拨测，把冷拨号的首次握手＋落地
     // 解析＋TLS 提前暖起来，后面的单节点测速就不用全走冷链路。
@@ -1544,11 +1675,6 @@ class NodesNotifier extends Notifier<NodesState> {
       'failure=${warmup.failure}',
     );
     var tested = 0;
-    // 0.1.46，P1-4：v6 探测的 ipv4_only 门控在批开始前算一次、整批
-    // 共用（见 [_batchDnsDecision]）；批内不重算。0.1.47：策略是
-    // ipv4_only 且原因是选中节点被标无 v6 时，先临时重建成探测模式
-    // 再测（见 [_probeV6AllowedForBatch]），不然失败结论永远翻不了身。
-    final probeV6Allowed = await _probeV6AllowedForBatch(allNodes);
     for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
       // 取消（0.1.49）：在途的单次拨测等它回来（不硬杀），
       // 下一批不再起；已测出的结果保留。
@@ -1587,7 +1713,17 @@ class NodesNotifier extends Notifier<NodesState> {
         state.testingSingleNodeKey != null) {
       return false;
     }
-    final (session, failureReason) = await _ensureSpeedTestApi();
+    // 0.1.50：同 testAllSpeeds，同步占住（testingSingleNodeKey）——
+    // ensureApi 活检拉长了拿 API 的时间，不占住第二路单测会趁虚而入。
+    state = state.copyWith(testingSingleNodeKey: node.dedupKey);
+    final (SpeedTestApiSession?, String?) apiResult;
+    try {
+      apiResult = await _ensureSpeedTestApi();
+    } on Object {
+      state = state.copyWith(testingSingleNodeKey: null);
+      rethrow;
+    }
+    final (session, failureReason) = apiResult;
     final nodes = state.nodes;
     node.latencyMs = null;
     node.latencyKind = LatencyKind.proxy;
@@ -1614,6 +1750,7 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyFailureReason = failureReason;
       state = state.copyWith(
         nodes: List.of(nodes),
+        testingSingleNodeKey: null,
         speedTestError: failureReason,
         speedTestAt: DateTime.now(),
       );
@@ -1628,24 +1765,36 @@ class NodesNotifier extends Notifier<NodesState> {
       // 0.1.46，P1-4：单节点也按批开始前的策略算一次门控（与批量同口径）。
       // 0.1.47：ipv4_only 且原因是选中节点被标无 v6 时，先临时重建
       // 成探测模式再测（见 [_probeV6AllowedForBatch]）。
-      final probeV6Allowed = await _probeV6AllowedForBatch(nodes);
-      await _testOneNode(
-        node,
-        nodes,
-        api: session.client,
-        probeV6Allowed: probeV6Allowed,
-      );
+      final probe = await _probeV6AllowedForBatch(nodes);
+      if (probe.rebuildFailed) {
+        // 0.1.50：重建后控制接口没回来——不发 delay 调用，只记原因。
+        node.latencyMs = null;
+        node.latencyFailed = true;
+        node.latencyFailureReason = probeRebuildFailureReason;
+        node.latencyAt = DateTime.now();
+        state = state.copyWith(
+          nodes: List.of(nodes),
+          speedTestError: probeRebuildFailureReason,
+        );
+      } else {
+        await _testOneNode(
+          node,
+          nodes,
+          api: session.client,
+          probeV6Allowed: probe.allowed,
+        );
+      }
     } finally {
       await session.release();
+      // 0.1.50：同批量——批尾恢复放 finally 里（见 testAllSpeeds）。
+      await _restoreProbeConfig();
+      state = state.copyWith(
+        nodes: List.of(nodes),
+        testingSingleNodeKey: null,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.proxy,
+      );
     }
-    state = state.copyWith(
-      nodes: List.of(nodes),
-      testingSingleNodeKey: null,
-      speedTestAt: DateTime.now(),
-      speedTestKind: LatencyKind.proxy,
-    );
-    // 0.1.46，P1-4：同上（单节点测速也可能测到选中节点的新状态）。
-    await _rebuildIfSelectedEgressChanged();
     return true;
   }
 

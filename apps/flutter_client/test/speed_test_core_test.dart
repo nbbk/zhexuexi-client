@@ -210,12 +210,17 @@ void main() {
       factoryClient = ClashApiClient(baseUrl: 'http://127.0.0.1:9091');
     });
 
-    SpeedTestCore build({required bool isWindows}) => SpeedTestCore(
+    SpeedTestCore build({required bool isWindows, bool liveApiOk = true}) =>
+        SpeedTestCore(
           core: core,
           liveApi: () => liveClient,
           ops: ops,
           apiClientFactory: (_) => factoryClient,
           isWindows: () => isWindows,
+          // 0.1.50：活检默认注入“通”（真接口 127.0.0.1:9090 在测试
+          // 环境里不存在，默认真 ping 会把“核心在跑”的测试拖垮）；
+          // 验活检本身的那一项单独传 false。
+          liveApiProbe: () async => liveApiOk,
         );
 
     test('核心在跑：返回 live API，release 是空操作', () async {
@@ -227,6 +232,17 @@ void main() {
       expect(ops.starts, 0);
       await session.release();
       expect(ops.disposes, 0);
+    });
+
+    test('核心在跑但活检不通：不发 live 客户端，返回控制接口无响应（0.1.50）', () async {
+      core.statusValue = CoreStatus.started;
+      final (session, reason) = await build(
+        isWindows: true,
+        liveApiOk: false,
+      ).ensureApi();
+      expect(session, isNull);
+      expect(reason, SpeedTestCoreReadiness.apiUnresponsiveReason);
+      expect(ops.starts, 0);
     });
 
     test('核心没在跑（Windows）：起测量核心，release 停掉它', () async {

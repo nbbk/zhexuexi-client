@@ -154,6 +154,9 @@ class _FakeClashApi extends ClashApiClient {
   ProxyDelayResult delayResult = const ProxyDelayResult(delay: 123);
   final List<ProxyDelayResult> delayQueue = [];
   int delayCalls = 0;
+  // 0.1.50 活检：默认通；测试可关掉，模拟重建后接口没回来。
+  bool pingResult = true;
+  int pingCalls = 0;
   final List<String> delayTags = [];
   Duration? lastDelayTimeout;
   List<ConnectionEntry> connectionEntries = const [];
@@ -186,6 +189,12 @@ class _FakeClashApi extends ClashApiClient {
   }) async {
     if (error != null) throw error!;
     return const TrafficSample(up: 0, down: 0);
+  }
+
+  @override
+  Future<bool> ping({Duration timeout = const Duration(seconds: 2)}) async {
+    pingCalls++;
+    return pingResult;
   }
 
   @override
@@ -313,6 +322,7 @@ void main() {
     GeoipDatabase? geoipDatabase,
     HopPortStore? hopPortStore,
     NodeIPv6EgressStore? ipv6EgressStore,
+    Duration controlApiWaitTimeout = const Duration(seconds: 10),
   }) => CoreService(
     plugin: plugin,
     validator: validator,
@@ -329,6 +339,7 @@ void main() {
     geoipDatabase: geoipDatabase ?? fakeGeoip,
     hopPortStore: hopPortStore,
     ipv6EgressStore: ipv6EgressStore,
+    controlApiWaitTimeout: controlApiWaitTimeout,
   );
 
   group('applyNodes', () {
@@ -480,10 +491,13 @@ void main() {
     });
   });
 
-  group('rebuildConfigForProbe（0.1.47：探测模式重建）', () {
-    test('没 apply 过：直接 false，不重建', () async {
+  group('rebuildConfigForProbe（0.1.47：探测模式重建；0.1.50：返回枚举、重建后等接口）', () {
+    test('没 apply 过：直接 notNeeded，不重建', () async {
       final service = makeService();
-      expect(await service.rebuildConfigForProbe('甲-直连'), isFalse);
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.notNeeded,
+      );
       service.dispose();
     });
 
@@ -510,7 +524,11 @@ void main() {
       expect(service.lastSelectedNodeEgress, NodeIPv6Egress.noIPv6);
       // 批开始策略是 ipv4_only（因为选中节点被标无 v6），请核心
       // 重建成探测模式：放开 AAAA，好让 v6 探测跑起来。
-      expect(await service.rebuildConfigForProbe('甲-直连'), isTrue);
+      // 核心停着时只写盘、没重启，不等接口，直接 ready。
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.ready,
+      );
       // 探测模式下，选中节点的探测状态记回 unknown——批尾任何真实
       // 结论都会触发一次重建，把配置恢复成正确的样子。
       expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
@@ -537,7 +555,75 @@ void main() {
       );
       // 选中节点有 v6，批开始策略不是“因为无 v6 才 ipv4_only”，
       // 不用探测模式。
-      expect(await service.rebuildConfigForProbe('甲-直连'), isFalse);
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.notNeeded,
+      );
+      service.dispose();
+    });
+
+    test('核心在跑、重建后接口一直不回来：返回 apiNotBack（0.1.50）', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(
+        ipv6EgressStore: store,
+        controlApiWaitTimeout: const Duration(milliseconds: 300),
+      );
+      await service.init();
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      expect(service.status, CoreStatus.started);
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.noIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      // 接口始终不通：重建本身成功（探测模式已写盘、记回 unknown），
+      // 但等不到接口回来——调用方须按失败处理、恢复正常配置。
+      fakeApi.pingResult = false;
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.apiNotBack,
+      );
+      expect(fakeApi.pingCalls, greaterThan(0));
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
+      service.dispose();
+    });
+
+    test('核心在跑、重建后接口回来：返回 ready', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      expect(service.status, CoreStatus.started);
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.noIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.ready,
+      );
+      expect(fakeApi.pingCalls, 1);
       service.dispose();
     });
   });

@@ -721,4 +721,43 @@ void main() {
       expect(downResult.ok, isFalse);
     });
   });
+
+  group('ping（0.1.50：控制接口活检）', () {
+    test('GET /version 回 200 时为 true', () async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        try {
+          if (request.uri.path == '/version') {
+            request.response.write('{"version": "1.14.4"}');
+          } else {
+            request.response.statusCode = HttpStatus.notFound;
+          }
+          await request.response.close();
+        } catch (_) {}
+      });
+      final client = ClashApiClient(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+      );
+      expect(await client.ping(), isTrue);
+    });
+
+    test('/version 非 200 与连不上时为 false，不抛错', () async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        try {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+        } catch (_) {}
+      });
+      final client = ClashApiClient(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+      );
+      expect(await client.ping(), isFalse);
+      final probe = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final port = probe.port;
+      await probe.close();
+      final down = ClashApiClient(baseUrl: 'http://127.0.0.1:$port');
+      expect(await down.ping(), isFalse);
+    });
+  });
 }

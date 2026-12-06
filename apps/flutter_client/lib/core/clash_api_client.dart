@@ -233,6 +233,27 @@ class ClashApiClient {
     'https://ipv6.google.com/',
   ];
 
+  /// 活检（0.1.50）：核心控制接口通不通。GET /version，200 即通，
+  /// 其余状态码、超时、连接失败都算不通；只返回 bool，不抛错。
+  /// 调用方（测速批、[SpeedTestCore]）拿它在发 delay 调用前先
+  /// 确认接口还活着，避免把死的接口当成“核心没有响应”逐个标节点。
+  Future<bool> ping({Duration timeout = const Duration(seconds: 2)}) async {
+    final client = _httpClientFactory();
+    try {
+      final request = await client
+          .getUrl(Uri.parse('$_baseUrl/version'))
+          .timeout(timeout);
+      final response = await request.close().timeout(timeout);
+      // body 不用读：状态码就是结论；读不读都不影响连接复用（短连接）。
+      await response.drain<void>();
+      return response.statusCode == HttpStatus.ok;
+    } on Object {
+      return false;
+    } finally {
+      client.close();
+    }
+  }
+
   /// 备用池拨测（0.1.47）：按顺序试 [urls]，第一个测出延迟就返回，
   /// 不再试后面的；某个地址 503/超时就试下一个。
   ///

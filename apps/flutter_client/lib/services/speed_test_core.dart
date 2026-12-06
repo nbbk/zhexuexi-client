@@ -67,6 +67,13 @@ class SpeedTestCoreReadiness {
   /// 入口按它认，不按字面量字符串比对）。
   static const coreNotStartedReason = '核心未启动，打开代理开关后再测速';
 
+  /// 核心已启动、但控制接口活检不通时的原因（0.1.50）：启动探活
+  /// 只在启动时跑一次，接口之后挂了旧标志看不出来；[SpeedTestCore]
+  /// 发 live API 前先活检，不通就按 fail 回这个原因，不发死的
+  /// 客户端。调用方拿到它不回落直连探测（只在
+  /// [coreNotStartedReason] 时才回落）。
+  static const apiUnresponsiveReason = '核心已启动但控制接口无响应，请重启应用或重新打开代理开关后重试';
+
   /// [status] 核心状态；[probeFailed]/[probeError] 启动探活位与原因；
   /// [isWindows] 平台。返回（动作，失败原因——fail 时才有）。
   static (SpeedTestCoreAction, String?) decide({
@@ -251,13 +258,18 @@ class SpeedTestCore {
     MeasurementCoreOps? ops,
     ClashApiClient Function(String baseUrl)? apiClientFactory,
     bool Function()? isWindows,
+    // 0.1.50：live API 活检（默认对 127.0.0.1:9090/version 做一次
+    // 短超时 ping）；测试可注入 fake，不碰真接口。
+    Future<bool> Function()? liveApiProbe,
   }) : _ops = ops ?? WindowsMeasurementCoreOps(),
        _apiClientFactory =
            apiClientFactory ?? ((url) => ClashApiClient(baseUrl: url)),
-       _isWindows = isWindows ?? (() => Platform.isWindows);
+       _isWindows = isWindows ?? (() => Platform.isWindows),
+       _liveApiProbe = liveApiProbe ?? (() => _liveApi().ping());
 
   final CoreService _core;
   final ClashApiClient Function() _liveApi;
+  final Future<bool> Function() _liveApiProbe;
   final MeasurementCoreOps _ops;
   final ClashApiClient Function(String baseUrl) _apiClientFactory;
   final bool Function() _isWindows;
@@ -277,6 +289,13 @@ class SpeedTestCore {
     );
     switch (action) {
       case SpeedTestCoreAction.useLiveApi:
+        // 0.1.50：启动探活只在核心启动时跑一次，接口之后挂了旧标志
+        // 看不出来；先活检，确认接口还活着再发 live 客户端。不通
+        // 就按 fail 回，不回落直连探测（调用方只在
+        // coreNotStartedReason 时才回落）。
+        if (!await _liveApiProbe()) {
+          return (null, SpeedTestCoreReadiness.apiUnresponsiveReason);
+        }
         return (
           SpeedTestApiSession(
             client: _liveApi(),

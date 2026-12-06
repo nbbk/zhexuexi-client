@@ -117,15 +117,22 @@ class _StubCoreService extends CoreService {
   }
 
   /// 0.1.47：测速批开始时策略是 ipv4_only 且原因是选中节点被标无
-  /// v6，就请核心临时重建成探测模式。桩里记调用次数供断言，并回
-  /// true（当作重建成功、探测能跑）；真实现的决策在
-  /// core_service_test 里测。
+  /// v6，就请核心临时重建成探测模式。桩里记调用次数供断言，并按
+  /// [rebuildProbeResult] 回（默认 ready＝重建成功、探测能跑）；
+  /// 真实现的决策在 core_service_test 里测。0.1.50：结果可控——
+  /// 测 apiNotBack 的用例把它置成 [ProbeRebuildResult.apiNotBack]，
+  /// 测批中抛异常的用例置 [rebuildProbeError]。
   int rebuildProbeCalls = 0;
+  ProbeRebuildResult rebuildProbeResult = ProbeRebuildResult.ready;
+  Object? rebuildProbeError;
 
   @override
-  Future<bool> rebuildConfigForProbe(String? selectedNodeName) async {
+  Future<ProbeRebuildResult> rebuildConfigForProbe(
+    String? selectedNodeName,
+  ) async {
     rebuildProbeCalls++;
-    return true;
+    if (rebuildProbeError != null) throw rebuildProbeError!;
+    return rebuildProbeResult;
   }
 }
 
@@ -532,6 +539,16 @@ void main() {
             segments[0] == 'proxies') {
           putBodies.add(await utf8.decoder.bind(request).join());
           request.response.statusCode = putStatus;
+          await request.response.close();
+          return;
+        }
+        if (request.method == 'GET' &&
+            segments.length == 1 &&
+            segments[0] == 'version') {
+          // 0.1.50：控制接口活检——SpeedTestCore.ensureApi 发 live
+          // API 前先 ping（GET /version），CoreService 重建后等接口
+          // 回来也靠它；假服务器回 200 表示接口活着。
+          request.response.write('{"version": "1.14.4"}');
           await request.response.close();
           return;
         }
@@ -1034,6 +1051,98 @@ void main() {
         prefs: testPrefs,
       ).readAll();
       expect(stored.containsKey(byName['智利-直连']!.dedupKey), isFalse);
+    });
+  });
+
+  group('重建后等接口＋批尾恢复（0.1.50）', () {
+    /// 第一轮把选中节点（智利-直连，默认选中）标成 noIPv6：v6 表里
+    /// 不放它，5 个地址全 503 → noIPv6；第二轮批开始策略就是
+    /// ipv4_only（forcedNoIPv6），门控会请核心重建成探测模式。
+    Future<NodesNotifier> loadNodesWithNoIPv6Selected() async {
+      core.statusValue = CoreStatus.started;
+      v6Delays = {'香港-中转': 280, '日本-直连': 200};
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.noIPv6);
+      expect(core.rebuildProbeCalls, 0);
+      return notifier;
+    }
+
+    test('重建成功：delay 能测出，不报“核心没有响应”', () async {
+      final notifier = await loadNodesWithNoIPv6Selected();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect(core.rebuildProbeCalls, 1);
+
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['智利-直连']!.latencyMs, 86);
+      expect(
+        container.read(nodesProvider).nodes.any(
+          (n) => n.latencyFailureReason == '核心没有响应',
+        ),
+        isFalse,
+      );
+    });
+
+    test('重建后接口不回来：整批不发 delay、不标“核心没有响应”、原因写重建失败', () async {
+      final notifier = await loadNodesWithNoIPv6Selected();
+      core.rebuildProbeResult = ProbeRebuildResult.apiNotBack;
+      final hitsBefore = delayHits;
+      final egressBefore = core.rebuildEgressCalls;
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      // 一个 delay 调用都没发（连 warmup 都没有），不是 12 个
+      // “核心没有响应”。
+      expect(delayHits, hitsBefore);
+      final state = container.read(nodesProvider);
+      expect(
+        state.nodes.every(
+          (n) =>
+              n.latencyFailed &&
+              n.latencyFailureReason ==
+                  NodesNotifier.probeRebuildFailureReason,
+        ),
+        isTrue,
+      );
+      expect(state.speedTestError, NodesNotifier.probeRebuildFailureReason);
+      // 批尾恢复在 finally 里跑了（配置恢复成正常）。
+      expect(core.rebuildEgressCalls, egressBefore + 1);
+    });
+
+    test('批中途抛异常：恢复仍跑、测速中标志复位', () async {
+      final notifier = await loadNodesWithNoIPv6Selected();
+      core.rebuildProbeError = StateError('模拟重建抛错');
+      final egressBefore = core.rebuildEgressCalls;
+      await expectLater(
+        notifier.testAllSpeeds(),
+        throwsA(isA<StateError>()),
+      );
+      expect(core.rebuildEgressCalls, egressBefore + 1);
+      expect(container.read(nodesProvider).testingSpeed, isFalse);
+    });
+
+    test('单节点：重建失败只记原因、不发 delay', () async {
+      final notifier = await loadNodesWithNoIPv6Selected();
+      core.rebuildProbeResult = ProbeRebuildResult.apiNotBack;
+      final hitsBefore = delayHits;
+      final nodes = container.read(nodesProvider).nodes;
+      final chili = nodes.firstWhere((n) => n.name == '智利-直连');
+      expect(await notifier.testSingleSpeed(chili), isTrue);
+
+      expect(delayHits, hitsBefore);
+      expect(chili.latencyFailed, isTrue);
+      expect(
+        chili.latencyFailureReason,
+        NodesNotifier.probeRebuildFailureReason,
+      );
+      expect(
+        container.read(nodesProvider).speedTestError,
+        NodesNotifier.probeRebuildFailureReason,
+      );
     });
   });
 

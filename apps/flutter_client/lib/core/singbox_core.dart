@@ -85,6 +85,19 @@ class ConfigApplyResult {
 ///   不调重载，旧配置继续跑（这就是本片的保证）；
 /// - 校验分两层：插件内置的官方 JSON Schema（纯离线）＋结构检查
 ///   （legacy 写法、tag 重复、default_domain_resolver 缺失等）。
+/// 探测模式重建的结果（0.1.50）：调用方据此决定批能不能开始。
+enum ProbeRebuildResult {
+  /// 不用重建（已是探测模式，或核心没在跑）。
+  notNeeded,
+
+  /// 已重建，且 Clash API 已回来——可以开始测速。
+  ready,
+
+  /// 重建后控制接口在预算内没回来——调用方须立刻恢复正常配置、
+  /// 整批按失败标原因，不许发 delay 调用。
+  apiNotBack,
+}
+
 class CoreService {
   CoreService({
     FlutterSingBox? plugin,
@@ -107,6 +120,10 @@ class CoreService {
     this.probeTimeout = const Duration(seconds: 10),
     this.probeWarmup = const Duration(seconds: 2),
     this.probeRetryDelay = const Duration(seconds: 2),
+    // 探测模式重建后等 Clash API 回来的预算（0.1.50）：serviceReload
+    // 是重启，接口要一会儿才回来；默认 10 秒，与启动探活的口径一致；
+    // 测试可传短预算，不用真等 10 秒。
+    this.controlApiWaitTimeout = const Duration(seconds: 10),
     Future<bool> Function()? realTrafficProbe,
     // 0.1.9 采样时序（见 [_startSampling] 的注释）：默认每 20 秒
     // 采一次、环形缓冲只留最近 90 条（≈30 分钟），测试可传短间隔。
@@ -200,6 +217,9 @@ class CoreService {
   /// [_lastSelectedNodeEgress]）；测速入口用它判断探测结果变了
   /// 没有，变了才重建配置。
   NodeIPv6Egress? get lastSelectedNodeEgress => _lastSelectedNodeEgress;
+
+  /// 上次 apply 时的选中节点名（0.1.50：批尾恢复校验用）。
+  String? get lastSelectedNodeName => _lastSelectedNodeName;
   List<CustomRule> _lastCustomRules = const [];
   bool _lastTunEnabled = false;
   bool _lastLanProxy = false;
@@ -218,6 +238,9 @@ class CoreService {
 
   /// 拨测失败后、重试前的等待（默认 2 秒）。
   final Duration probeRetryDelay;
+
+  /// 探测模式重建后等 Clash API 回来的预算（0.1.50，见构造函数注释）。
+  final Duration controlApiWaitTimeout;
 
   /// delay 通过后的真实流量复核（可注入 fake 做测试；不注入时走
   /// [_probeRealTraffic] 的真实现）。
@@ -584,11 +607,17 @@ class CoreService {
   /// 只在调用方确认“当前策略是 ipv4_only 且原因是选中节点的
   /// noIPv6 标记（不是出口优先‘关闭’）”时调——“关闭”是用户显式
   /// 关 v6，必须尊重，不探测。没 apply 过、没选中节点、选中节点
-  /// 在列表里找不到时返回 false。
-  Future<bool> rebuildConfigForProbe(String? selectedNodeName) async {
-    if (selectedNodeName == null) return false;
+  /// 在列表里找不到、或选中节点当前不是 noIPv6 时返回
+  /// [ProbeRebuildResult.notNeeded]；重建成功且 Clash API 回来
+  /// 后返回 [ProbeRebuildResult.ready]；重建后接口在预算内没回
+  /// 来返回 [ProbeRebuildResult.apiNotBack]（调用方须立刻恢复
+  /// 正常配置、整批按失败处理，不许发 delay 调用）。
+  Future<ProbeRebuildResult> rebuildConfigForProbe(
+    String? selectedNodeName,
+  ) async {
+    if (selectedNodeName == null) return ProbeRebuildResult.notNeeded;
     final nodes = _lastAppliedNodes;
-    if (nodes == null) return false;
+    if (nodes == null) return ProbeRebuildResult.notNeeded;
     Node? selected;
     for (final node in nodes) {
       if (node.name == selectedNodeName) {
@@ -596,13 +625,13 @@ class CoreService {
         break;
       }
     }
-    if (selected == null) return false;
+    if (selected == null) return ProbeRebuildResult.notNeeded;
     final override = await _ipv6EgressMap();
     // 0.1.47 follow-up：只有选中节点当前被标成无 v6 才需要探测模式
     // （批开始策略是 ipv4_only 的原因就是它）。有 v6／未知时策略
     // 本来就不是“因为无 v6 才 ipv4_only”，重建是白白闪断一次。
     if (override[selected.dedupKey] != NodeIPv6Egress.noIPv6) {
-      return false;
+      return ProbeRebuildResult.notNeeded;
     }
     override[selected.dedupKey] = NodeIPv6Egress.unknown;
     final result = await applyNodes(
@@ -619,7 +648,34 @@ class CoreService {
       lanProxyPassword: _lastLanProxyPassword,
       ipv6EgressOverride: override,
     );
-    return result.ok;
+    if (!result.ok) return ProbeRebuildResult.notNeeded;
+    // 核心没在跑时 apply 只写盘、没重启——没有接口要等，直接 ready
+    //（Windows 测量核心路径下核心本身就是停着的，测速走独立测量核心
+    // 的会话，等 9090 只会白白拖满预算再误判 apiNotBack）。
+    if (_status != CoreStatus.started) return ProbeRebuildResult.ready;
+    // 0.1.50：serviceReload 是重启，Clash API 要一会儿才回来；
+    // 不等它就发 delay 调用，全撞上接口未起——0.1.49 真机 12 个
+    // “核心没有响应”的根因。等回来再返回 ready，超时返回
+    // apiNotBack，调用方恢复正常配置、整批按失败处理。
+    return await _waitForControlApi()
+        ? ProbeRebuildResult.ready
+        : ProbeRebuildResult.apiNotBack;
+  }
+
+  /// 轮询 Clash API 直到通（GET /version），或预算用完。
+  ///
+  /// 0.1.50：探测模式重建（serviceReload＝重启）后用；与启动探活
+  /// 同款口径（200ms 一拍、默认 10 秒），预算走
+  /// [controlApiWaitTimeout]，测试可注入短预算。
+  Future<bool> _waitForControlApi() async {
+    final deadline = DateTime.now().add(controlApiWaitTimeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (await _clashApi.ping(timeout: const Duration(seconds: 2))) {
+        return true;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    return await _clashApi.ping(timeout: const Duration(seconds: 2));
   }
 
   /// 选中节点的出口 v6 探测状态变了就重建配置（0.1.46，P1-4）。

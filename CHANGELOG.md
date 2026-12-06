@@ -447,3 +447,14 @@
 - 升版：`pubspec.yaml` `0.1.48+49` → `0.1.49+50`、`lib/brand/remote_config.dart` `appVersion` → `0.1.49`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.49（引入版本标注不动）。TUTORIAL.md 自动选择一节顺手提一句按组与取消。
 - 测试：`flutter analyze lib test` **No issues found**。`flutter test --no-pub` 全量 **1048/1048 全过，EXIT=0**（0.1.48 基线 1037＋新增 11 项：speed_test 新组 10 项＋nodes_page 组头自动选择 1 项；其余是已有测试改写）。推仓脚本 dry-run 通过（`push-client-086.py`，未推送）。
 - 未核实：真机（每组自动选择只测该组、顶部改名、后台重测只重测该组、取消后已测结果保留、Windows/安卓）。
+
+### v0.1.50 测速“核心没有响应”＋探测模式配置滞留（2026-12-06）
+
+- 背景（用户 2026-12-06 14:31 报，诊断包 14:37 定位）：安卓 0.1.49 开着开关测速，12 个节点全报“核心没有响应”，油管也打不开，重启也一样。根因是两处连在一起：① 选中节点 9929 被标无 v6，测速批开始前 `_probeV6AllowedForBatch` 请核心临时重建成探测模式（`serviceReload`＝重启），`applyNodes` 不等 Clash API（127.0.0.1:9090）回来就开测，warmup＋delay 全撞上接口未起；② 批尾恢复 `_rebuildIfSelectedEgressChanged` 放在 try/finally 之后，批内一抛异常就跳过，live 配置滞留探测模式（`prefer_ipv4`、无 v6 拒绝规则），Chrome 拿油管 AAAA 走 v6/QUIC，9929 没 v6 出口 → 油管打不开。附带：`SpeedTestCore.ensureApi` 只看启动探活的旧标志就发 live API，接口启动后挂了也照发死的客户端。
+- 重建后等接口回来再测：`CoreService.rebuildConfigForProbe` 改返回 `ProbeRebuildResult`（notNeeded／ready／apiNotBack）；serviceReload 后轮询 `GET /version`（200ms 一拍、默认 10 秒，与启动探活同口径，`controlApiWaitTimeout` 可注入短预算），通了才返回 ready；10 秒没回来返回 apiNotBack，调用方立刻恢复正常配置、整批不跑 delay 调用，原因只写一句“核心重建后控制接口无响应”，不再出现 12 个“核心没有响应”。核心停着时只写盘、没重启，不等接口直接 ready（Windows 测量核心路径下核心本身就是停着的，等 9090 只会白等再误判）。
+- 批尾恢复放 finally 里并校验：一键／组／单节点三条测速路，恢复（新 `_restoreProbeConfig`）都进 finally，批抛异常也恢复；恢复后校验上次 apply 记下的选中节点出口 v6 状态与落盘新鲜结论一致（不一致＝还滞留在探测模式），失败留一条可查的原因（`speedTestError`，批本身已有失败原因时不覆盖），不静默滞留。
+- 发 live API 前先活检：`SpeedTestCore.ensureApi` 的 useLiveApi 分支先对 `http://127.0.0.1:9090/version` 做一次短超时（约 2 秒）活检（新 `ClashApiClient.ping()`，`liveApiProbe` 可注入）；不通就按 fail 回“核心已启动但控制接口无响应，请重启应用或重新打开代理开关后重试”，不发死的客户端、不回落直连探测（调用方只在“核心未启动”时才回落）。
+- 附带修（活检引入的真竞态）：活检把拿 API 的时间从一轮微任务拉长成一次 HTTP 往返，原来靠“第一路先把 testingSpeed 置上”的三路互斥被打穿——互斥测试 3 项红（第二路趁虚而入、两路同时测速）。三路入口现在同步先占住标志（`testingSpeed`／`testingGroupKey`／`testingSingleNodeKey`），拿 API 抛错时复位再重抛；拿不到 API 的失败出口也都复位，不留“测速中”卡死。探测池、出口优先四档、0.1.48 弹窗、0.1.49 按组自动选择与取消一律没动，没加新的常驻后台任务或轮询。
+- 升版：`pubspec.yaml` `0.1.49+50` → `0.1.50+51`、`lib/brand/remote_config.dart` `appVersion` → `0.1.50`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.50（引入版本标注不动）。TUTORIAL.md 常见错法加一句“核心没有响应”已修的说明。
+- 测试：`flutter analyze lib test` **No issues found**。`flutter test --no-pub` 全量 **1057/1057 全过，EXIT=0**（0.1.49 基线 1048＋新增 9 项：ping 2 项、rebuild 枚举＋apiNotBack 2 项、ensureApi 活检 1 项、speed_test 新组 4 项）。推仓脚本 dry-run 通过（`push-client-087.py`，未推送）。
+- 未核实：真机（选 9929 测速不再全灭、测完配置恢复成 ipv4_only＋v6 拒绝规则、油管能开、切美国01 仍正常、Windows＋安卓）。
