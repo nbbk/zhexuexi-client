@@ -365,6 +365,133 @@ void main() {
     });
   });
 
+  group('proxyDelayPool 按次超时（0.1.52）', () {
+    /// 假服务器：按 url 子串配行为（延迟毫秒，状态码，body），并按
+    /// 请求的 timeout 参数模拟真 sing-box 的服务端超时——响应晚于
+    /// timeout 就回 408，不等到 body 写出来。记每次试了哪个 url、
+    /// 每个请求带的 timeout（毫秒）。
+    Future<(String, List<String>, List<String>)> startTimedPoolServer(
+      Map<String, (int delayMs, int status, String body)> behavior,
+    ) async {
+      final tried = <String>[];
+      final timeouts = <String>[];
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        try {
+          final segments = request.uri.pathSegments;
+          if (request.method == 'GET' &&
+              segments.length == 3 &&
+              segments[0] == 'proxies' &&
+              segments[2] == 'delay') {
+            final url = request.uri.queryParameters['url'] ?? '';
+            final requestedTimeoutMs =
+                int.tryParse(
+                  request.uri.queryParameters['timeout'] ?? '',
+                ) ??
+                0;
+            tried.add(url);
+            timeouts.add(request.uri.queryParameters['timeout'] ?? '');
+            MapEntry<String, (int, int, String)>? hit;
+            for (final entry in behavior.entries) {
+              if (url.contains(entry.key)) {
+                hit = entry;
+                break;
+              }
+            }
+            final (delayMs, status, body) =
+                hit?.value ??
+                (0, HttpStatus.serviceUnavailable, '{"message":"err"}');
+            final waitMs = delayMs > requestedTimeoutMs
+                ? requestedTimeoutMs
+                : delayMs;
+            await Future<void>.delayed(Duration(milliseconds: waitMs));
+            final response = request.response;
+            response.headers.contentType = ContentType.json;
+            if (delayMs > requestedTimeoutMs) {
+              response.statusCode = HttpStatus.requestTimeout;
+              response.write('{"message":"Timeout"}');
+            } else {
+              response.statusCode = status;
+              response.write(body);
+            }
+            await response.close();
+            return;
+          }
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+        } catch (_) {}
+      });
+      return ('http://127.0.0.1:${server.port}', tried, timeouts);
+    }
+
+    const slowOk = 'https://slow-ok.example/generate_204';
+    const slowDead = 'https://slow-dead.example/generate_204';
+    const fastOk = 'https://fast-ok.example/generate_204';
+
+    test('第 1 次用 5 秒、第 2 次起用 3 秒（看 timeout 参数）', () async {
+      final (baseUrl, tried, timeouts) = await startTimedPoolServer({
+        'slow-dead.example': (
+          0,
+          HttpStatus.serviceUnavailable,
+          '{"message":"err"}',
+        ),
+        'fast-ok.example': (0, HttpStatus.ok, '{"delay":55}'),
+      });
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [slowDead, fastOk],
+      );
+      expect(result.delay, 55);
+      expect(result.ok, isTrue);
+      expect(allFailed, isFalse);
+      expect(attempts, 2);
+      expect(tried, [slowDead, fastOk]);
+      expect(timeouts, ['5000', '3000']);
+    });
+
+    test('第 1 次 4 秒才回也等（冷拨号多给 2 秒）', () async {
+      final (baseUrl, _, _) = await startTimedPoolServer({
+        'slow-ok.example': (4000, HttpStatus.ok, '{"delay":77}'),
+      });
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final stopwatch = Stopwatch()..start();
+      final (:result, :allFailed, :attempts) =
+          await client.proxyDelayPool(
+            'good-node',
+            [slowOk],
+          );
+      stopwatch.stop();
+      // 旧的 3 秒会在 3 秒时 408；5 秒等到了 4 秒的响应。
+      expect(result.delay, 77);
+      expect(result.ok, isTrue);
+      expect(attempts, 1);
+      expect(stopwatch.elapsed >= const Duration(seconds: 4), isTrue);
+    });
+
+    test('第 2 次起仍是 3 秒（4 秒才回就 408）', () async {
+      final (baseUrl, _, _) = await startTimedPoolServer({
+        'slow-dead.example': (
+          4000,
+          HttpStatus.serviceUnavailable,
+          '{"message":"err"}',
+        ),
+        'slow-ok.example': (4000, HttpStatus.ok, '{"delay":77}'),
+      });
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) =
+          await client.proxyDelayPool(
+            'good-node',
+            [slowDead, slowOk],
+          );
+      // 第 1 次 5 秒：4 秒拿到 503，试下一个；第 2 次 3 秒：4 秒
+      // 的响应没等到就 408，池子走完判超时。
+      expect(result.ok, isFalse);
+      expect(result.failure, ProxyDelayFailure.timeout);
+      expect(attempts, 2);
+    });
+  });
+
   group('selectProxyDetailed / proxyDelayDetailed（问题 7）', () {
     /// 假服务器：PUT 到 MissingGroup 回 404（组本身不存在）、
     /// PUT body 名字是 not-in-group 回 400（sing-box 对组里没有的

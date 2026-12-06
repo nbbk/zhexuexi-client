@@ -266,9 +266,12 @@ class ClashApiClient {
   /// 备用池拨测（0.1.47）：按顺序试 [urls]，第一个测出延迟就返回，
   /// 不再试后面的；某个地址 503/超时就试下一个。
   ///
-  /// [timeout] 是单个地址的超时（3 秒左右——死地址不等它拖满；
-  /// 原来单地址是 10 秒，池子串起来最坏几十秒太慢）。首选地址通
-  /// 了就一次过，不多花一毫秒；只有失败才试下一个。
+  /// [timeout] 是第 2 次起单个地址的超时（3 秒——死地址不等它拖满；
+  /// 原来单地址是 10 秒，池子串起来最坏几十秒太慢）。[firstTimeout]
+  /// 是第 1 次的超时（0.1.52：5 秒——批量里每个节点的第一次拨号
+  /// 都是冷的，DNS＋握手现做，3 秒偏紧，3–5 秒的拨号直接超时成
+  /// “超时不可达”；第 1 次多给 2 秒，后面几次保持 3 秒）。
+  /// 首选地址通了就一次过，不多花一毫秒；只有失败才试下一个。
   ///
   /// 返回第一个成功的结果；全部失败时返回最后一次的结果，并把
   /// [allFailed] 置 true 当且仅当每一次都是 503（拨号失败）——
@@ -281,16 +284,17 @@ class ClashApiClient {
     String proxyName,
     List<String> urls, {
     Duration timeout = const Duration(seconds: 3),
+    Duration firstTimeout = const Duration(seconds: 5),
   }) async {
     var allFailed = true;
     var attempts = 0;
     ProxyDelayResult? last;
-    for (final url in urls) {
+    for (var i = 0; i < urls.length; i++) {
       attempts++;
       final r = await proxyDelayDetailed(
         proxyName,
-        url: url,
-        timeout: timeout,
+        url: urls[i],
+        timeout: i == 0 ? firstTimeout : timeout,
       );
       if (r.ok) {
         return (result: r, allFailed: false, attempts: attempts);

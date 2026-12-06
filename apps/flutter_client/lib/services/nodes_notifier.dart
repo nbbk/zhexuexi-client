@@ -392,6 +392,14 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 10 秒＋重试 10 秒＝20 秒还短。
   static const Duration _poolAttemptTimeout = Duration(seconds: 3);
 
+  /// 池子第 1 次尝试的超时（0.1.52）：5 秒。
+  ///
+  /// 批量里每个节点的第一次拨号都是冷的（DNS＋握手现做），3 秒偏
+  /// 紧——需要 3–5 秒的拨号直接超时成“超时不可达”，单点测试只测
+  /// 一个、核心也暖了，所以容易通。第 1 次多给 2 秒，后面几次
+  /// 保持 3 秒（见 [ClashApiClient.proxyDelayPool] 的 firstTimeout）。
+  static const Duration _poolFirstAttemptTimeout = Duration(seconds: 5);
+
   /// 后台重测的间隔（DEV-PLAN §4.3 1-6：每 5 分钟，仅已连接时）。
   static const Duration _retestInterval = Duration(minutes: 5);
 
@@ -982,11 +990,13 @@ class NodesNotifier extends Notifier<NodesState> {
     if (!probeV6Allowed) return;
     // 备用池拨测（0.1.47）：按顺序试 [ClashApiClient.ipv6SpeedTestUrls]，
     // 第一个测出延迟就判 hasIPv6、立刻停，不再试后面的；某个地址
-    // 503/超时就试下一个。单个地址超时 3 秒（死地址不等它拖满）。
+    // 503/超时就试下一个。单个地址超时第 1 次 5 秒、后面 3 秒
+    // （0.1.52：冷拨号多给 2 秒，见 [_poolFirstAttemptTimeout]）。
     final pool = await api.proxyDelayPool(
       tag,
       ClashApiClient.ipv6SpeedTestUrls,
       timeout: _poolAttemptTimeout,
+      firstTimeout: _poolFirstAttemptTimeout,
     );
     final probe = pool.result;
     if (probe.ok) {
@@ -1005,6 +1015,63 @@ class NodesNotifier extends Notifier<NodesState> {
     await ref
         .read(nodeIPv6EgressStoreProvider)
         .writeResult(node.dedupKey, node.ipv6Egress);
+  }
+
+  /// 在跑的后台 v6 探测（0.1.52）：[_testOneNode] 把 v6 探测放到
+  /// 后台后记在这里，不让未等待的 future 静默丢掉——批尾恢复／
+  /// 释放会话前等它们跑完（见 [_waitForPendingV6Probes]）。
+  final Set<Future<void>> _pendingV6Probes = <Future<void>>{};
+
+  /// v4 测通后把 v6 探测放到后台（0.1.52）：不占测速并发槽，
+  /// [_testOneNode] 在 v4 结果推给界面后即返回；探测跑完把角标
+  /// 写回 state。单点测试也一样（异步即可）。
+  void _scheduleV6Probe(
+    Node node, {
+    required String tag,
+    required ClashApiClient api,
+    required bool probeV6Allowed,
+  }) {
+    final future = _runV6Probe(
+      node,
+      tag: tag,
+      api: api,
+      probeV6Allowed: probeV6Allowed,
+    );
+    _pendingV6Probes.add(future);
+    future.whenComplete(() => _pendingV6Probes.remove(future));
+  }
+
+  /// 后台 v6 探测的执行体：异常全部 catch＋记日志，不向上传播——
+  /// 后台任务不许把 App 拖垮。跑完推一次 state，让角标显示出来
+  /// （节点对象是共享引用，这里只换列表、复用同一批节点对象）。
+  Future<void> _runV6Probe(
+    Node node, {
+    required String tag,
+    required ClashApiClient api,
+    required bool probeV6Allowed,
+  }) async {
+    try {
+      await _probeIPv6Egress(
+        node,
+        tag: tag,
+        api: api,
+        probeV6Allowed: probeV6Allowed,
+      );
+      state = state.copyWith(nodes: List.of(state.nodes));
+    } on Object catch (e) {
+      debugPrint('[NodesNotifier] 后台 v6 探测失败：$e');
+    }
+  }
+
+  /// 等全部后台 v6 探测跑完（0.1.52）：测速批尾 finally 里、释放
+  /// 会话／恢复配置之前调。探测的拨测要趁探测模式配置还活着时做——
+  /// 恢复重建会重启核心、掐断在途探测；Windows 测量核心在 release
+  /// 时停掉，探测没跑完也会被掐断。等完再恢复，配置不会滞留探测
+  /// 模式；探测本身有界（池子 5 个地址×超时），不会无限等。
+  Future<void> _waitForPendingV6Probes() async {
+    while (_pendingV6Probes.isNotEmpty) {
+      await Future.wait(List.of(_pendingV6Probes));
+    }
   }
 
   /// 测速后选中节点的出口 v6 探测状态变了就重建配置（0.1.46，P1-4）。
@@ -1515,6 +1582,9 @@ class NodesNotifier extends Notifier<NodesState> {
     try {
       await _testNodeBatch(nodes, nodes, api: session.client);
     } finally {
+      // 0.1.52：先等后台 v6 探测跑完再释放会话、恢复配置——探测的
+      // 拨测要趁探测模式配置还活着时做（见 [_waitForPendingV6Probes]）。
+      await _waitForPendingV6Probes();
       await session.release();
       // 0.1.50：批尾恢复放 finally 里——批内抛异常也恢复探测模式
       // （0.1.46，P1-4：测速里探测出的出口 v6 状态变了就重建配置，
@@ -1616,6 +1686,9 @@ class NodesNotifier extends Notifier<NodesState> {
     try {
       await _testNodeBatch(groupNodes, nodes, api: session.client);
     } finally {
+      // 0.1.52：同 testAllSpeeds——先等后台 v6 探测跑完再释放会话、
+      // 恢复配置（见 [_waitForPendingV6Probes]）。
+      await _waitForPendingV6Probes();
       await session.release();
       // 0.1.50：同 testAllSpeeds——批尾恢复放 finally 里。
       await _restoreProbeConfig();
@@ -1786,6 +1859,9 @@ class NodesNotifier extends Notifier<NodesState> {
         );
       }
     } finally {
+      // 0.1.52：同批量——先等后台 v6 探测跑完再释放会话、恢复配置
+      // （见 [_waitForPendingV6Probes]）。
+      await _waitForPendingV6Probes();
       await session.release();
       // 0.1.50：同批量——批尾恢复放 finally 里（见 testAllSpeeds）。
       await _restoreProbeConfig();
@@ -1870,8 +1946,9 @@ class NodesNotifier extends Notifier<NodesState> {
     // 503，说明握手根本没建起来（核心版本问题），不是节点慢。
     final stopwatch = Stopwatch()..start();
     // v4 测速走备用池（0.1.47）：按顺序试 [ClashApiClient
-    // .speedTestUrls]，第一个测出延迟就返回，不再试后面的；单个
-    // 地址超时 3 秒（死地址不等它拖满，原来单地址 10 秒那档太慢）。
+    // .speedTestUrls]，第一个测出延迟就返回，不再试后面的；第 1 次
+    // 尝试超时 5 秒、后面 3 秒（0.1.52：冷拨号多给 2 秒，见
+    // [_poolFirstAttemptTimeout]）。
     // 池子本身就是重试——0.1.2 那次“超时重试一次”不用再单拎出来：
     // 第一个地址超时（冷拨号丢包）就试下一个地址，同样是全新拨号，
     // 第二次往往能通；快速 503（拨号失败）也不用等，池子直接试下
@@ -1880,6 +1957,7 @@ class NodesNotifier extends Notifier<NodesState> {
       tag,
       ClashApiClient.speedTestUrls,
       timeout: _poolAttemptTimeout,
+      firstTimeout: _poolFirstAttemptTimeout,
     );
     final result = pool.result;
     stopwatch.stop();
@@ -1915,7 +1993,11 @@ class NodesNotifier extends Notifier<NodesState> {
       // v4 测通后再测一次 v6 出口（0.1.46，P1-4）：只测通了的节点，
       // 失败的节点不测（v4 都不通，v6 结果没意义）；探测本身不影响
       // 延迟结果（失败/跳过时不写，仍是 unknown）。
-      await _probeIPv6Egress(
+      // 0.1.52：探测放后台，不占测速并发槽——没 v6 的节点以前要烧满
+      // 4–5 个地址×3 秒才放行，整批被拖慢；现在 `_testOneNode`
+      // 在 v4 结果推给界面后即返回，探测跑完再把角标写回 state
+      // （见 [_scheduleV6Probe]；批尾 finally 等它跑完才恢复配置）。
+      _scheduleV6Probe(
         node,
         tag: tag,
         api: api,

@@ -348,6 +348,8 @@ void main() {
   late Set<String> v6TimeoutNames;
   late int v6DelayHits;
   late List<String> v6DelayNames;
+  // 0.1.52：v6 探测的拖慢开关——让 v6 探测慢慢回，看批量等不等它。
+  late Duration v6ApiDelay;
   // 0.1.47：v4 备用池按地址模拟——v4DeadUrls 里的地址一律 503
   // （主地址死了，池子切下一个，节点照样测出延迟）。
   late Set<String> v4DeadUrls;
@@ -441,6 +443,8 @@ void main() {
             v6DelayHits++;
             v6DelayNames.add(name);
             v6DelayUrls.add(url);
+            // 0.1.52：拖慢开关——让 v6 探测慢慢回，看批量等不等它。
+            await Future<void>.delayed(v6ApiDelay);
             final response = request.response;
             response.headers.contentType = ContentType.json;
             if (v6DeadUrls.contains(url)) {
@@ -575,6 +579,7 @@ void main() {
     v6TimeoutNames = {};
     v6DelayHits = 0;
     v6DelayNames = [];
+    v6ApiDelay = Duration.zero;
     // 0.1.47：备用池按地址模拟默认全通（没有死地址、没有挂起地址）。
     v4DeadUrls = {};
     v6DeadUrls = {};
@@ -625,6 +630,7 @@ void main() {
       container.dispose();
       await apiServer.close(force: true);
       _apiDelay = Duration.zero;
+      v6ApiDelay = Duration.zero;
     });
   });
 
@@ -868,11 +874,14 @@ void main() {
     // 坏节点只试 1 次）。
     expect(delayHits, 8);
     // 预热先拨当前默认出站（selector `Proxy`），再测各节点；
-    // 预热预算 10 秒（与启动探活 probeTimeout 对齐），池子单地址
-    // 预算 3 秒（0.1.47：死地址不等它拖满）。
+    // 预热预算 10 秒（与启动探活 probeTimeout 对齐），池子第 1 次
+    // 5 秒、后面 3 秒（0.1.52：冷拨号多给 2 秒）。
     expect(delayNames.first, 'Proxy');
     expect(delayTimeouts.first, '10000');
-    expect(delayTimeouts.skip(1), everyElement('3000'));
+    // 顺序不固定（两路并发），按个数断言：4 个节点各第 1 次是
+    // 5000，坏节点后 3 次是 3000。
+    expect(delayTimeouts.skip(1).where((t) => t == '5000').length, 4);
+    expect(delayTimeouts.skip(1).where((t) => t == '3000').length, 3);
     final byName = {for (final n in state.nodes) n.name: n};
     expect(byName['香港-中转']!.latencyMs, 300);
     expect(byName['智利-直连']!.latencyMs, 86);
@@ -1051,6 +1060,68 @@ void main() {
         prefs: testPrefs,
       ).readAll();
       expect(stored.containsKey(byName['智利-直连']!.dedupKey), isFalse);
+    });
+  });
+
+  group('批量测速不等 v6 探测（0.1.52）', () {
+    test('v6 探测再慢也不拖 v4 结果：进度先到 5，角标事后才落', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      // v6 探测每个拖 3 秒（真机上没 v6 的节点要烧满 4–5 个地址×3 秒；
+      // 这里 3 秒已远大于 v4 整批的时间，够证明“不等”）。
+      v6ApiDelay = const Duration(seconds: 3);
+      final stopwatch = Stopwatch()..start();
+      var testDone = false;
+      final run = notifier.testAllSpeeds().then((v) {
+        testDone = true;
+        return v;
+      });
+      // 等 v4 结果齐了（进度到 5），不要等 testAllSpeeds() 本身——
+      // 它在 finally 里等后台 v6 探测跑完才收尾（保恢复重建）。
+      while (container.read(nodesProvider).speedTestedCount < 5) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          stopwatch.elapsed < const Duration(seconds: 10),
+          isTrue,
+          reason: 'v4 结果 10 秒还没齐，说明批量在等 v6 探测',
+        );
+      }
+      // v4 齐了时远不到 3 秒：批量没等 v6 探测。
+      expect(stopwatch.elapsed < const Duration(seconds: 2), isTrue);
+      expect(testDone, isFalse);
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['香港-中转']!.latencyMs, 300);
+      expect(byName['智利-直连']!.latencyMs, 86);
+      expect(byName['日本-直连']!.latencyMs, 210);
+      // v6 探测还没回来：角标还是 unknown。
+      expect(byName['香港-中转']!.ipv6Egress, NodeIPv6Egress.unknown);
+      await run;
+      expect(testDone, isTrue);
+      // 探测跑完后角标落到节点上（默认三节点都有 v6）。
+      final after = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(after['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(after['智利-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(after['日本-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+    });
+
+    test('单点测试仍触发 v6 探测：测完角标也落到节点上', () async {
+      core.statusValue = CoreStatus.started;
+      final notifier = await loadNodes();
+      final node = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '智利-直连');
+      expect(await notifier.testSingleSpeed(node), isTrue);
+      final after = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '智利-直连');
+      expect(after.latencyMs, 86);
+      expect(after.ipv6Egress, NodeIPv6Egress.hasIPv6);
     });
   });
 
