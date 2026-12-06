@@ -115,6 +115,18 @@ class _StubCoreService extends CoreService {
     rebuildEgressCalls++;
     return super.rebuildIfSelectedEgressChanged(selectedNodeName, current);
   }
+
+  /// 0.1.47：测速批开始时策略是 ipv4_only 且原因是选中节点被标无
+  /// v6，就请核心临时重建成探测模式。桩里记调用次数供断言，并回
+  /// true（当作重建成功、探测能跑）；真实现的决策在
+  /// core_service_test 里测。
+  int rebuildProbeCalls = 0;
+
+  @override
+  Future<bool> rebuildConfigForProbe(String? selectedNodeName) async {
+    rebuildProbeCalls++;
+    return true;
+  }
 }
 
 /// 订阅桩：直接给节点列表，不拉网络、不碰密钥库。
@@ -306,6 +318,14 @@ void main() {
   late Set<String> v6TimeoutNames;
   late int v6DelayHits;
   late List<String> v6DelayNames;
+  // 0.1.47：v4 备用池按地址模拟——v4DeadUrls 里的地址一律 503
+  // （主地址死了，池子切下一个，节点照样测出延迟）。
+  late Set<String> v4DeadUrls;
+  // 0.1.47：v6 备用池按地址模拟——v6DeadUrls 里的地址一律 503，
+  // v6TimeoutUrls 里的一律 504；v6DelayUrls 记每次探测试了哪个地址。
+  late Set<String> v6DeadUrls;
+  late Set<String> v6TimeoutUrls;
+  late List<String> v6DelayUrls;
   // 0.1.2：测速调用记录（预热顺序、10 秒预算、并发上限、重试次数）。
   late List<String> delayNames;
   late List<String?> delayTimeouts;
@@ -379,15 +399,34 @@ void main() {
           // 再调 Uri.decodeComponent 会对 raw 非 ASCII 抛错（见复现）。
           final name = segments[1];
           final url = request.uri.queryParameters['url'] ?? '';
-          if (url.contains('ipv6.gstatic.com')) {
-            // 出口 v6 探测（0.1.46，P1-4）：与 v4 测速分开计数——
-            // 已有测试断言 v4 的 delayHits（如一键测速 5 次），探测
-            // 不能把那个数顶掉。表里有的给延迟（有 v6），没有的回
-            // 503（无 v6）；超时名单里的回 504（探测超时，不写结果）。
+          if (ClashApiClient.ipv6SpeedTestUrls.contains(url)) {
+            // 出口 v6 探测（0.1.46，P1-4；0.1.47 改备用池）：与 v4
+            // 测速分开计数——已有测试断言 v4 的 delayHits（如一键测速
+            // 5 次），探测不能把那个数顶掉。表里有的给延迟（有 v6），
+            // 没有的回 503（无 v6）；超时名单里的回 504（探测超时，
+            // 不写结果）。0.1.47：按地址模拟——v6DeadUrls 里的地址
+            // 一律 503（地址死了，探测试下一个）、v6TimeoutUrls 里
+            // 的一律 504（地址挂起），用来测池子切换与“全 503 才判
+            // noIPv6 / 混着超时不写”的语义。
             v6DelayHits++;
             v6DelayNames.add(name);
+            v6DelayUrls.add(url);
             final response = request.response;
             response.headers.contentType = ContentType.json;
+            if (v6DeadUrls.contains(url)) {
+              response.statusCode = HttpStatus.serviceUnavailable;
+              response.write(
+                '{"message":"An error occurred in the delay test"}',
+              );
+              await response.close();
+              return;
+            }
+            if (v6TimeoutUrls.contains(url)) {
+              response.statusCode = HttpStatus.gatewayTimeout;
+              response.write('{"message":"Timeout"}');
+              await response.close();
+              return;
+            }
             if (v6TimeoutNames.contains(name)) {
               response.statusCode = HttpStatus.gatewayTimeout;
               response.write('{"message":"Timeout"}');
@@ -424,6 +463,16 @@ void main() {
           }
           final response = request.response;
           response.headers.contentType = ContentType.json;
+          if (v4DeadUrls.contains(url)) {
+            // 0.1.47：这个 v4 地址死了（503），池子切下一个地址；
+            // 节点本身没问题，不能凭一个死地址就判节点失败。
+            response.statusCode = HttpStatus.serviceUnavailable;
+            response.write(
+              '{"message":"An error occurred in the delay test"}',
+            );
+            await response.close();
+            return;
+          }
           if (name == 'slow-node') {
             // 504：规定时间内没测出延迟（原因与 503 的拨号失败分开）。
             response.statusCode = HttpStatus.gatewayTimeout;
@@ -432,7 +481,8 @@ void main() {
             return;
           }
           if (name == 'flaky-node') {
-            // 第一次 504（超时）、重试后通：0.1.2 只在超时失败时重试一次。
+            // 第一次 504（超时）、试下一个地址后通：0.1.47 池子
+            // 代替了 0.1.2 的“超时重试一次”。
             if (delayHitsByName[name] == 1) {
               response.statusCode = HttpStatus.gatewayTimeout;
               response.write('{"message":"Timeout"}');
@@ -485,6 +535,11 @@ void main() {
     v6TimeoutNames = {};
     v6DelayHits = 0;
     v6DelayNames = [];
+    // 0.1.47：备用池按地址模拟默认全通（没有死地址、没有挂起地址）。
+    v4DeadUrls = {};
+    v6DeadUrls = {};
+    v6TimeoutUrls = {};
+    v6DelayUrls = [];
     delayNames = [];
     delayTimeouts = [];
     delayHitsByName = {};
@@ -503,6 +558,16 @@ void main() {
     // 用例选的节点会被下一个用例的 refresh() 恢复回来（默认选中就
     // 不再是第一个直连节点）。
     await SelectedNodeStore(prefs: testPrefs).clear();
+    // 0.1.47：出口优先开关也走同一个 mock 偏好——“DNS 策略是
+    // ipv4_only 时跳过探测”那个用例会把开关拨到“关闭”并写盘；
+    // 不清掉，后面的用例在第二轮测速时读回的就是 ipv4Only，
+    // 批开始决策变成 (ipv4_only, disabled)，v6 探测整批被跳掉
+    // （上一轮全量失败“第二轮重测 noIPv6 节点”就是这么来的：
+    // 第一轮时设置还没异步读回来、默认跟随节点，探了；第二轮时
+    // 读回来了、变关闭，不探了）。清掉后各用例的开关都是默认
+    // “跟随节点”。
+    await testPrefs.remove('settings_egress_preference');
+    await testPrefs.remove('settings_egress_preference_migrated_047');
     core = _StubCoreService()
       ..currentConfigJsonValue = _measurementSourceConfig;
     measurementOps = _FakeMeasurementOps()..apiBaseUrl = baseUrl;
@@ -543,13 +608,17 @@ void main() {
     expect(state.speedTestError, isNull);
     // 开关开着：走 live API，测量核心没起过。
     expect(measurementOps.starts, 0);
-    // 开关开着：走 Clash API（5 个节点里 grpc 没有出站，只调 4 次，
-    // 再加开批前 1 次预热拨测）。
-    expect(delayHits, 5);
+    // 开关开着：走 Clash API——预热 1 次＋4 个有出站的节点；坏节点
+    // 的 v4 池子 4 个地址全 503（池子要逐个试才确认是节点问题，不
+    // 是单个地址死了），所以是 1＋3＋4＝8 次（0.1.47 以前是 5 次，
+    // 坏节点只试 1 次）。
+    expect(delayHits, 8);
     // 预热先拨当前默认出站（selector `Proxy`），再测各节点；
-    // 预算 10 秒（与启动探活 probeTimeout 对齐）。
+    // 预热预算 10 秒（与启动探活 probeTimeout 对齐），池子单地址
+    // 预算 3 秒（0.1.47：死地址不等它拖满）。
     expect(delayNames.first, 'Proxy');
-    expect(delayTimeouts, everyElement('10000'));
+    expect(delayTimeouts.first, '10000');
+    expect(delayTimeouts.skip(1), everyElement('3000'));
     final byName = {for (final n in state.nodes) n.name: n};
     expect(byName['香港-中转']!.latencyMs, 300);
     expect(byName['智利-直连']!.latencyMs, 86);
@@ -591,14 +660,27 @@ void main() {
         stored[byName['智利-直连']!.dedupKey]?.status,
         NodeIPv6Egress.noIPv6,
       );
-      // v6 探测走了 v6 专属地址，且没顶掉 v4 的计数（预热 1＋3 通
-      // ＋1 失败＝5）；只测通了的 3 个节点。
-      expect(delayHits, 5);
-      expect(v6DelayHits, 3);
+      // v6 探测走了 v6 备用池，且没顶掉 v4 的计数（预热 1＋3 通
+      // ＋坏节点池子 4 次＝8）；只测通了的 3 个节点。v6 池子：香港
+      // 首地址就通（1 次）、智利 5 个地址全 503（5 次）、日本首地址
+      // 就通（1 次），共 7 次。
+      expect(delayHits, 8);
+      expect(v6DelayHits, 7);
       expect(
         v6DelayNames.toSet(),
         {'香港-中转', '智利-直连', '日本-直连'},
       );
+      // 智利试了池子全部 5 个地址（按顺序），才判 noIPv6——单个
+      // 地址死过，不能凭它一个就判死刑。v6DelayNames 与 v6DelayUrls
+      // 是平行列表（同一下标是同一次探测），按名字挑出智利那 5 次。
+      final chiliUrls = [
+        for (var i = 0; i < v6DelayNames.length; i++)
+          if (v6DelayNames[i] == '智利-直连') v6DelayUrls[i],
+      ];
+      expect(chiliUrls, ClashApiClient.ipv6SpeedTestUrls);
+      // 香港与日本都是首地址就通（各 1 次），没往下试。
+      expect(v6DelayNames.where((n) => n == '香港-中转').length, 1);
+      expect(v6DelayNames.where((n) => n == '日本-直连').length, 1);
       // 选中节点（智利-直连）的状态变了（unknown→noIPv6），测速收尾
       // 请核心重建了一次（核心侧“变了才重建”的决策在 core_service_test
       // 里测）。
@@ -638,15 +720,83 @@ void main() {
         isTrue,
       );
       expect(v6DelayHits, 0);
+      // “关闭”是用户显式关 v6，不请核心重建成探测模式（必须尊重）。
+      expect(core.rebuildProbeCalls, 0);
     });
 
-    test('缓存 24 小时内不复测：第二轮不再调 v6 探测', () async {
+    test('缓存 24 小时内成功结论不复测：第二轮不再调 v6 探测', () async {
       core.statusValue = CoreStatus.started;
       final notifier = await loadNodes();
       expect(await notifier.testAllSpeeds(), isTrue);
       expect(v6DelayHits, 3);
       expect(await notifier.testAllSpeeds(), isTrue);
       expect(v6DelayHits, 3);
+    });
+
+    test('失败结论不锁 24 小时：第二轮重测 noIPv6 节点（0.1.47）', () async {
+      core.statusValue = CoreStatus.started;
+      // 智利不在 v6 表里 → 第一轮 5 个地址全 503 → noIPv6。
+      v6Delays = {'香港-中转': 280, '日本-直连': 200};
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect(v6DelayHits, 7);
+      final byName1 = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName1['智利-直连']!.ipv6Egress, NodeIPv6Egress.noIPv6);
+      // 第二轮：香港/日本是新鲜的 hasIPv6，不复测；智利是 noIPv6，
+      // 重测（5 个地址全 503，还是 noIPv6）。批开始策略是 ipv4_only
+      // （选中节点智利被标无 v6），先请核心重建成探测模式再测。
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect(v6DelayHits, 12);
+      expect(core.rebuildProbeCalls, 1);
+      final byName2 = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName2['智利-直连']!.ipv6Egress, NodeIPv6Egress.noIPv6);
+      expect(byName2['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+    });
+
+    test('首地址死了试下一个：第一个 503、第二个通了就判有 v6', () async {
+      core.statusValue = CoreStatus.started;
+      // 主用地址 api6.ipify.org 死了（503），第二个
+      // ipv6.google.com/generate_204 通了。
+      v6DeadUrls = {ClashApiClient.ipv6SpeedTestUrls.first};
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      // 三个节点都有 v6（默认表），主地址死不影响结论。
+      expect(byName['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['日本-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      // 每个节点试了 2 个地址（第 1 个 503、第 2 个通了就停）。
+      expect(v6DelayHits, 6);
+      expect(
+        v6DelayUrls.toSet(),
+        ClashApiClient.ipv6SpeedTestUrls.take(2).toSet(),
+      );
+    });
+
+    test('混着超时不写：部分 503、部分超时时保持未知', () async {
+      core.statusValue = CoreStatus.started;
+      // 智利不在 v6 表里（会 503），但第 2 个地址挂起（504）。
+      v6Delays = {'香港-中转': 280, '日本-直连': 200};
+      v6TimeoutUrls = {ClashApiClient.ipv6SpeedTestUrls[1]};
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      // 智利：4 个 503＋1 个超时，不是“全 503”，不判 noIPv6。
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.unknown);
+      final stored = await NodeIPv6EgressStore(
+        prefs: testPrefs,
+      ).readAll();
+      expect(stored.containsKey(byName['智利-直连']!.dedupKey), isFalse);
     });
   });
 
@@ -681,8 +831,9 @@ void main() {
     );
     expect(clashApi['external_controller'], isNot('127.0.0.1:9090'));
     // 测的是走代理的真实延迟（与开关开着同一口径）：
-    // 香港 300、智利 86、日本 210。
-    expect(delayHits, 5);
+    // 香港 300、智利 86、日本 210。v4 池子：坏节点 4 个地址全 503，
+    // 所以是预热 1＋3 通＋4＝8 次（0.1.47 以前是 5 次）。
+    expect(delayHits, 8);
     final byName = {for (final n in state.nodes) n.name: n};
     expect(byName['香港-中转']!.latencyMs, 300);
     expect(byName['智利-直连']!.latencyMs, 86);
@@ -1071,14 +1222,17 @@ void main() {
     expect(byName['智利-直连']!.latencyMs, 86);
     expect(byName['slow-node']!.latencyFailed, isTrue);
     expect(byName['slow-node']!.latencyFailureReason, '超时不可达');
-    // 504 超时重试了一次（还是超时，原因不变）；503 快速失败不重试。
-    expect(delayHitsByName['slow-node'], 2);
-    expect(delayHitsByName['坏节点-直连'], 1);
+    // 0.1.47：池子代替了 0.1.2 的“超时重试一次”——slow-node 4 个
+    // 地址全超时（还是超时，原因不变），坏节点 4 个地址全 503。
+    expect(delayHitsByName['slow-node'], 4);
+    expect(delayHitsByName['坏节点-直连'], 4);
     expect(byName['坏节点-直连']!.latencyFailed, isTrue);
     expect(byName['坏节点-直连']!.latencyFailureReason, '连接失败');
   });
 
-  test('一键测速：超时失败重试一次，重试通了就记延迟', () async {
+  test('一键测速：第一个地址超时、试下一个地址通了就记延迟', () async {
+    // 0.1.47：池子代替了 0.1.2 的“超时重试一次”——flaky-node 第
+    // 一个地址 504（超时，冷拨号丢包），第二个地址通了（120ms）。
     core.statusValue = CoreStatus.started;
     subscription.nodes = [
       _node('flaky-node', NodeSource.direct, address: '203.0.113.2'),
@@ -1090,6 +1244,24 @@ void main() {
     expect(node.latencyMs, 120);
     expect(node.latencyFailed, isFalse);
     expect(delayHitsByName['flaky-node'], 2);
+  });
+
+  test('一键测速：v4 主地址死了切下一个，节点照样测出延迟', () async {
+    // 0.1.47：v4 也改备用池——www.gstatic.com 死了（503），池子
+    // 切 api4.ipify.org，节点照样测出延迟，不判失败。
+    core.statusValue = CoreStatus.started;
+    v4DeadUrls = {ClashApiClient.speedTestUrls.first};
+    final notifier = await loadNodes();
+    expect(await notifier.testAllSpeeds(), isTrue);
+
+    final byName = {for (final n in container.read(nodesProvider).nodes) n.name: n};
+    expect(byName['香港-中转']!.latencyMs, 300);
+    expect(byName['智利-直连']!.latencyMs, 86);
+    expect(byName['日本-直连']!.latencyMs, 210);
+    // 每个能测通的节点试了 2 个地址（第 1 个 503、第 2 个通了就停）。
+    expect(delayHitsByName['香港-中转'], 2);
+    expect(delayHitsByName['智利-直连'], 2);
+    expect(delayHitsByName['日本-直连'], 2);
   });
 
   test('一键测速：REALITY 节点 1 秒内就 503，原因写核心版本问题', () async {

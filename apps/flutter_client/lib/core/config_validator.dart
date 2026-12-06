@@ -91,11 +91,12 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
       } else {
         errors.add('dns.servers 不是数组');
       }
-      // 0.1.46，P2-5：DNS 策略不再恒为 prefer_ipv6——默认 prefer_ipv4，
-      // 选 v6 入站 / “IPv6 优先”时 prefer_ipv6，选中节点已知无 v6 /
-      // “关闭（仅 IPv4）”时 ipv4_only。三档都是生成器会写的合法值，
-      // 只拦非法值（旧的“必须是 prefer_ipv6”会把 0.1.46 的正常配置
-      // 当成校验失败拦在开关外）。
+      // 0.1.46，P2-5；0.1.47：DNS 策略不再恒为 prefer_ipv6——默认档
+      // 跟节点走（v4 入站 prefer_ipv4、v6 入站 prefer_ipv6），显式
+      // 优先档按开关覆盖，选中节点已知无 v6 / “关闭（仅 IPv4）”时
+      // ipv4_only。三个策略值都是生成器会写的合法值，只拦非法值
+      // （旧的“必须是 prefer_ipv6”会把 0.1.46 的正常配置当成校验
+      // 失败拦在开关外）。
       const legalDnsStrategies = {'prefer_ipv4', 'prefer_ipv6', 'ipv4_only'};
       if (!legalDnsStrategies.contains(dns['strategy'])) {
         errors.add('dns.strategy 不是合法值（prefer_ipv4/prefer_ipv6/ipv4_only）');

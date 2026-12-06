@@ -480,6 +480,68 @@ void main() {
     });
   });
 
+  group('rebuildConfigForProbe（0.1.47：探测模式重建）', () {
+    test('没 apply 过：直接 false，不重建', () async {
+      final service = makeService();
+      expect(await service.rebuildConfigForProbe('甲-直连'), isFalse);
+      service.dispose();
+    });
+
+    test('选中节点已标无 v6：临时重建成探测模式，探测状态记回 unknown', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      // 测速入口的顺序是“先写落盘、再请重建”：先把 noIPv6 写进落盘，
+      // 模拟 0.1.46 探出来的结论。
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.noIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.noIPv6);
+      // 批开始策略是 ipv4_only（因为选中节点被标无 v6），请核心
+      // 重建成探测模式：放开 AAAA，好让 v6 探测跑起来。
+      expect(await service.rebuildConfigForProbe('甲-直连'), isTrue);
+      // 探测模式下，选中节点的探测状态记回 unknown——批尾任何真实
+      // 结论都会触发一次重建，把配置恢复成正确的样子。
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
+      service.dispose();
+    });
+
+    test('选中节点不是无 v6：不重建', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.hasIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.hasIPv6,
+        ),
+        isTrue,
+      );
+      // 选中节点有 v6，批开始策略不是“因为无 v6 才 ipv4_only”，
+      // 不用探测模式。
+      expect(await service.rebuildConfigForProbe('甲-直连'), isFalse);
+      service.dispose();
+    });
+  });
+
   group('rebuildIfSelectedEgressChanged（0.1.46，P1-4）', () {
     test('没 apply 过：直接 false，不重建', () async {
       final service = makeService();

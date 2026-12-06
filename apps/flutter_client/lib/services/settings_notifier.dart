@@ -44,7 +44,7 @@ class SettingsState {
     this.keepAlive = false,
     this.tun = true,
     this.updateChannel = UpdateChannel.auto,
-    this.egressPreference = EgressPreference.preferIPv4,
+    this.egressPreference = EgressPreference.followNode,
   });
 
   /// 订阅自动更新（切片 5）：每天一次、仅 Wi-Fi；关掉后 App 启动
@@ -75,10 +75,10 @@ class SettingsState {
   /// 固定到某一通道后只走它。只存选择本身，通道地址走远程配置。
   final UpdateChannel updateChannel;
 
-  /// 出口优先（0.1.46，P2-5）：三档开关，默认 `IPv4 优先`（与
-  /// Hiddify 默认关 v6 的保守策略一致）。只改默认 DNS 策略与 TUN
-  /// v6 路由，不碰已钉死的节点选择；生效逻辑见
-  /// [SingboxConfigBuilder.dnsStrategyForSelection]。
+  /// 出口优先（0.1.46，P2-5；0.1.47 四档，默认“跟随节点”）：
+  /// 跟选中入站的族走（默认）；手动优先档是显式覆盖；关闭一律
+  /// ipv4_only。只改默认 DNS 策略与 TUN v6 路由，不碰已钉死的节点
+  /// 选择；生效逻辑见 [SingboxConfigBuilder.dnsStrategyForSelection]。
   final EgressPreference egressPreference;
 
   SettingsState copyWith({
@@ -115,6 +115,39 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const String _tunKey = 'settings_tun';
   static const String _updateChannelKey = 'settings_update_channel';
   static const String _egressPreferenceKey = 'settings_egress_preference';
+  // 0.1.47 一次性迁移标记：0.1.46 存的默认档键也是 `prefer_ipv4`，
+  // 与本版显式“IPv4 优先”档的键相同。第一次启动时把旧的默认档改写
+  // 成 `follow_node`（0.1.46 默认实际效果就是跟节点走，行为不变），
+  // 之后再存 `prefer_ipv4` 就是用户显式点的档，不再迁移。
+  static const String _egressPreferenceMigratedKey =
+      'settings_egress_preference_migrated_047';
+
+  /// 读出口优先的存值并做 0.1.47 一次性迁移（见上）。
+  ///
+  /// 只有“存的是 `prefer_ipv4` 且还没迁过”才改写：0.1.46 的默认档
+  /// 就是这个键（用户没动过开关也存它），改成 `follow_node` 后行
+  /// 为不变；0.1.47 里用户显式点的“IPv4 优先”同样存这个键，但那
+  /// 时标记已立，不会再被改写。迁移失败（写盘抛错）也不影响本次读
+  /// 值——下次启动再迁一次。
+  Future<String?> _migratedEgressPreferenceKey(
+    SharedPreferences prefs,
+  ) async {
+    final stored = prefs.getString(_egressPreferenceKey);
+    if (stored != EgressPreference.preferIPv4.key) return stored;
+    if (prefs.getBool(_egressPreferenceMigratedKey) ?? false) {
+      return stored;
+    }
+    try {
+      await prefs.setString(
+        _egressPreferenceKey,
+        EgressPreference.followNode.key,
+      );
+      await prefs.setBool(_egressPreferenceMigratedKey, true);
+      return EgressPreference.followNode.key;
+    } catch (_) {
+      return stored;
+    }
+  }
 
   @override
   SettingsState build() {
@@ -129,7 +162,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         updateChannel:
             UpdateChannel.fromKey(prefs.getString(_updateChannelKey)),
         egressPreference: EgressPreference.fromKey(
-          prefs.getString(_egressPreferenceKey),
+          await _migratedEgressPreferenceKey(prefs),
         ),
       );
     });

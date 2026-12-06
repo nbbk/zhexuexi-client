@@ -32,7 +32,8 @@ class SingboxConfigResult {
 ///   DoH 双路（223.5.5.5 直连解析、8.8.8.8 经代理出站），解析策略
 ///   跟选中入站的地址族走（0.1.45：手动选 v4 入站 `prefer_ipv4`、
 ///   选 v6 入站 `prefer_ipv6`，自动选择选中节点后同样跟节点族走，
-///   没选中时按出口优先开关（默认 `prefer_ipv4`），见 [dnsStrategyForSelection]；0.1.41：域名型 v6 节点要回 AAAA
+///   没选中时按出口优先开关（默认档“跟随节点” → `prefer_ipv4`），
+///   见 [dnsStrategyForSelection]；0.1.41：域名型 v6 节点要回 AAAA
 ///   记录，`ipv4_only` 会把它卡住；只回 A 的域名照常用 A），不回落
 ///   明文 UDP 53；
 ///   两台服务器都必须写 IP、不能写域名：域名要先经
@@ -334,10 +335,11 @@ static SingboxConfigResult build(
   // 守卫在 [_effectivePort]：节点没有合规跳跃段、或落盘端口落在段外
   // 时一律回主端口，不让脏数据写进配置。
   Map<String, int> hopPortOverrides = const {},
-  // 出口优先（0.1.46，P2-5）：设置页三档开关，默认 `IPv4 优先`。
-  // 只定“没选中节点时”的默认 DNS 策略与 TUN v6 路由是否启用；
-  // 选中节点的 DNS 策略仍按 [dnsStrategyForSelection] 的顺序算。
-  EgressPreference egressPreference = EgressPreference.preferIPv4,
+  // 出口优先（0.1.46，P2-5；0.1.47 默认档改成“跟随节点”）：设置页
+  // 四档开关，默认 `跟随节点`。只定“没选中节点时”的默认 DNS 策略
+  // 与 TUN v6 路由是否启用；选中节点的 DNS 策略仍按
+  // [dnsStrategyForSelection] 的顺序算。
+  EgressPreference egressPreference = EgressPreference.followNode,
   // 逐节点出口 v6 探测结果（0.1.46，P1-4）：去重键→探测状态，
   // 由 [CoreService.applyNodes] 从落盘结果读出来传进来；空表
   // 表示都没测过（全部未知，按 0.1.45 的逻辑走）。
@@ -735,11 +737,11 @@ static SingboxConfigResult build(
               ? 'dns-proxy'
               : 'dns-direct',
           // 解析策略（0.1.45：跟选中入站的地址族走；0.1.46：再叠加
-          // 出口优先开关与逐节点探测结果，见
-          // [dnsStrategyForSelection]）：选中节点已知无 v6 出口、
-          // 或出口优先是“关闭（仅 IPv4）”时 `ipv4_only`（AAAA 空答）；
-          // 选中节点有 v6 或未知时跟节点族走；没选中时按出口优先开关
-          //（默认 `IPv4 优先` → `prefer_ipv4`）。
+          // 出口优先开关与逐节点探测结果；0.1.47：开关改真覆盖，默认
+          // 档改成“跟随节点”，见 [dnsStrategyForSelection]）：选中
+          // 节点已知无 v6 出口、或出口优先是“关闭（仅 IPv4）”时
+          // `ipv4_only`（AAAA 空答）；显式优先档按开关覆盖；默认档
+          // 跟节点族走；没选中时按开关（默认档 → `prefer_ipv4`）。
           // 0.1.41：域名型 v6 节点要回 AAAA 记录；只回 A 的域名
           // 照常用 A，v4 节点不受影响。
           'strategy': dnsStrategyForSelection(
@@ -748,7 +750,7 @@ static SingboxConfigResult build(
             autoSelect: autoSelect,
             egressPreference: egressPreference,
             nodeIPv6Egress: nodeIPv6Egress,
-          ),
+          ).strategy,
           // 反向映射（2026-11-26 0.1.2 根因 R1）：TUN 下只有目标
           // IP 时，靠反向映射把解析过的域名找回来，route 的
           // domain_suffix 规则才能命中。
@@ -984,18 +986,28 @@ static SingboxConfigResult build(
         NodeIPv6Egress.noIPv6;
   }
 
-  /// 本次选择对应的 DNS 解析策略（0.1.45：选哪个入站就走哪个；
-  /// 0.1.46：再叠加出口优先开关与逐节点探测结果）。
+  /// 本次选择对应的 DNS 解析策略与决策来源（0.1.45：选哪个入站就走
+  /// 哪个；0.1.46：再叠加出口优先开关与逐节点探测结果；0.1.47：
+  /// 开关改真覆盖，默认档改成“跟随节点”，并把来源一起返回——设置
+  /// 页“当前解析策略”那行要写明来源，不只给一个 `prefer_ipv4`
+  /// 让人猜；测速批内判断“当前策略是不是 ipv4_only”也用同一
+  /// 次决策，不另算）。
   ///
   /// 决策顺序（先命中的为准）：
-  /// 1. 出口优先是“关闭（仅 IPv4）”→ `ipv4_only`（AAAA 空答）；
-  /// 2. 选中节点已知无 v6 出口（P1-4 探测）→ `ipv4_only`；
-  /// 3. 选中了节点 → 跟节点族走（v4 入站 `prefer_ipv4`，v6 入站
-  ///    `prefer_ipv6`，0.1.45 的逻辑）；
-  /// 4. 没选中节点 → 按出口优先开关：`IPv4 优先` → `prefer_ipv4`，
-  ///    `IPv6 优先` → `prefer_ipv6`（0.1.45 的默认是 prefer_ipv6，
-  ///    0.1.46 起默认改成 prefer_ipv4，与 Hiddify 默认关 v6 的
-  ///    保守策略一致）。
+  /// 1. 出口优先是“关闭（仅 IPv4）”→ `ipv4_only`（AAAA 空答），
+  ///    来源 [DnsStrategySource.disabled]；
+  /// 2. 选中节点已知无 v6 出口（P1-4 探测）→ `ipv4_only`，来源
+  ///    [DnsStrategySource.forcedNoIPv6]（硬保护，防 0.1.43 复发，
+  ///    与开关无关——哪怕开关拨到“IPv6 优先”也不放行）；
+  /// 3. 出口优先是显式“IPv4 优先”→ `prefer_ipv4`，来源
+  ///    [DnsStrategySource.preference]（真覆盖：选中了 v6 入站也
+  ///    一样，0.1.46 里这档选了节点后不起作用）；
+  /// 4. 出口优先是显式“IPv6 优先”→ `prefer_ipv6`，来源
+  ///    [DnsStrategySource.preference]（真覆盖：选中了 v4 入站也
+  ///    一样）；
+  /// 5. 默认档“跟随节点”→ 跟选中入站的族走（v4 入站 `prefer_ipv4`，
+  ///    v6 入站 `prefer_ipv6`，0.1.45 的逻辑；没选中节点时默认
+  ///    `prefer_ipv4`），来源 [DnsStrategySource.followNode]。
   ///
   /// 注意（0.1.46 核实）：DNS 规则在 sing-box 1.14.4 里没有
   /// `strategy` 字段（本地 schema 快照），“按出站写 ipv4_only”
@@ -1010,28 +1022,54 @@ static SingboxConfigResult build(
   /// v6 判定复用 [isIPv6Node]（地址含 `:`，或名字含 `-v6-`）：
   /// 面板出的 v6 链接 server 是域名＋AAAA，不是字面量 v6 地址，
   /// 只认地址会漏掉全部 v6 链接。
-  static String dnsStrategyForSelection(
+  static ({String strategy, DnsStrategySource source})
+  dnsStrategyForSelection(
     List<Node> nodes,
     String? selectedNodeName, {
     bool autoSelect = false,
-    EgressPreference egressPreference = EgressPreference.preferIPv4,
+    EgressPreference egressPreference = EgressPreference.followNode,
     Map<String, NodeIPv6Egress> nodeIPv6Egress = const {},
   }) {
-    if (egressPreference == EgressPreference.ipv4Only) return 'ipv4_only';
+    if (egressPreference == EgressPreference.ipv4Only) {
+      return (strategy: 'ipv4_only', source: DnsStrategySource.disabled);
+    }
     if (selectedNodeName != null) {
       if (selectedNodeIPv6Egress(nodes, selectedNodeName, nodeIPv6Egress) ==
           NodeIPv6Egress.noIPv6) {
-        return 'ipv4_only';
+        return (
+          strategy: 'ipv4_only',
+          source: DnsStrategySource.forcedNoIPv6,
+        );
+      }
+      if (egressPreference == EgressPreference.preferIPv4) {
+        return (
+          strategy: 'prefer_ipv4',
+          source: DnsStrategySource.preference,
+        );
+      }
+      if (egressPreference == EgressPreference.preferIPv6) {
+        return (
+          strategy: 'prefer_ipv6',
+          source: DnsStrategySource.preference,
+        );
       }
       for (final node in nodes) {
         if (node.name == selectedNodeName) {
-          return isIPv6Node(node) ? 'prefer_ipv6' : 'prefer_ipv4';
+          return (
+            strategy: isIPv6Node(node) ? 'prefer_ipv6' : 'prefer_ipv4',
+            source: DnsStrategySource.followNode,
+          );
         }
       }
     }
-    return egressPreference == EgressPreference.preferIPv6
-        ? 'prefer_ipv6'
-        : 'prefer_ipv4';
+    return (
+      strategy: egressPreference == EgressPreference.preferIPv6
+          ? 'prefer_ipv6'
+          : 'prefer_ipv4',
+      source: egressPreference == EgressPreference.followNode
+          ? DnsStrategySource.followNode
+          : DnsStrategySource.preference,
+    );
   }
 
   /// 节点在配置里的出站 tag（测速认这个 tag，不是节点名）；

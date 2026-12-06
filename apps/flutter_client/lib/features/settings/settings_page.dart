@@ -146,10 +146,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  /// 出口优先开关（0.1.46，P2-5）：先记偏好，再重建配置（有节点时；
-  /// 没节点时只记偏好，下次生成配置时生效）。只改默认 DNS 策略与
-  /// TUN v6 路由，不改已选节点。写配置失败时把开关拨回去，不留
-  /// “界面拨了、配置没变”的两张皮。
+  /// 出口优先开关（0.1.46，P2-5；0.1.47 改真覆盖）：先记偏好，再重建
+  /// 配置（有节点时；没节点时只记偏好，下次生成配置时生效）。四档：
+  /// 关闭一律 ipv4_only；跟随节点按选中入站的族走；手动优先档是显
+  /// 式覆盖（选中了节点也生效）；选中节点已探明无 v6 时仍是
+  /// ipv4_only（硬保护，与开关无关）。写配置失败时把开关拨回去，
+  /// 不留“界面拨了、配置没变”的两张皮。
   Future<void> _onEgressPreferenceChanged(EgressPreference value) async {
     final settings = ref.read(settingsProvider.notifier);
     final prev = ref.read(settingsProvider).egressPreference;
@@ -905,11 +907,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final updateState = ref.watch(appUpdateProvider);
     final nodesState = ref.watch(nodesProvider);
 
-    // 当前解析策略（0.1.46，P2-5）：按选中节点＋出口优先＋探测结果
-    // 实时算，与线上配置里的 strategy 是同一套输入、同一套算法
-    //（[SingboxConfigBuilder.dnsStrategyForSelection]）——设置页
-    // 显示的值就是配置里实际用的值，不另写一份文案。
-    final effectiveStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
+    // 当前解析策略（0.1.46，P2-5；0.1.47 写明来源）：按选中节点＋
+    // 出口优先＋探测结果实时算，与线上配置里的 strategy 是同一套
+    // 输入、同一套算法（[SingboxConfigBuilder.dnsStrategyForSelection]）
+    // ——设置页显示的值就是配置里实际用的值，不另写一份文案。来源
+    // 不只给一个 prefer_ipv4 让人猜：跟随节点 / 开关覆盖 / 已探明
+    // 无 v6 强制 v4 / 关闭。
+    final effectiveDecision =
+        SingboxConfigBuilder.dnsStrategyForSelection(
       nodesState.nodes,
       nodesState.selectedNodeName,
       autoSelect: nodesState.autoSelectEnabled,
@@ -918,14 +923,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         for (final n in nodesState.nodes) n.dedupKey: n.ipv6Egress,
       },
     );
+    final effectiveStrategy = effectiveDecision.strategy;
     final effectiveStrategyLabel = switch (effectiveStrategy) {
       'ipv4_only' => '仅 IPv4（ipv4_only）',
       'prefer_ipv6' => 'IPv6 优先（prefer_ipv6）',
       _ => 'IPv4 优先（prefer_ipv4）',
     };
+    final effectiveSourceLabel = switch (effectiveDecision.source) {
+      DnsStrategySource.followNode => '跟随节点',
+      DnsStrategySource.preference => '开关覆盖',
+      DnsStrategySource.forcedNoIPv6 => '已探明无 v6，强制 v4',
+      DnsStrategySource.disabled => '已关闭，仅 IPv4',
+    };
     final effectiveStrategyDetail = nodesState.selectedNodeName == null
-        ? '$effectiveStrategyLabel · 未选节点'
-        : '$effectiveStrategyLabel · 当前节点 ${nodesState.selectedNodeName}';
+        ? '$effectiveStrategyLabel · $effectiveSourceLabel · 未选节点'
+        : '$effectiveStrategyLabel · $effectiveSourceLabel · 当前节点 ${nodesState.selectedNodeName}';
 
     // 夜晚模式（0.1.2）：渐变底（#070F1C→#082E63→#0B3D84）由导航壳
     // （AppShell）的 GlassBackground 统一画，不再露 Scaffold 纯色底。
@@ -1015,14 +1027,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             title: const Text('DNS 配置'),
             subtitle: const Text('防泄漏已开启，不可关闭'),
             children: [
-              // 出口优先（0.1.46，P2-5）：三档开关，只改默认 DNS 策略
-              // 与 TUN v6 路由，不改已选节点（选中的节点仍按它自己的
-              // 族走；选中节点已知无 v6 出口时 DNS 是 ipv4_only，与
-              // 这档无关——见 [SingboxConfigBuilder
-              // .dnsStrategyForSelection]）。
+              // 出口优先（0.1.46，P2-5；0.1.47 改真覆盖）：四档开关——
+              // 关闭一律 ipv4_only；跟随节点按选中入站的族走；手动
+              // 优先档是显式覆盖（选中了节点也生效）；选中节点已探
+              // 明无 v6 时仍是 ipv4_only（硬保护，与开关无关）。见
+              // [SingboxConfigBuilder.dnsStrategyForSelection]。
               const ListTile(
                 title: Text('出口优先'),
-                subtitle: Text('只改默认解析策略与 TUN v6 路由，不改已选节点'),
+                subtitle: Text('四档：关闭 / 跟随节点 / IPv4 优先 / IPv6 优先，手动档选中节点也生效'),
               ),
               RadioGroup<EgressPreference>(
                 groupValue: settings.egressPreference,

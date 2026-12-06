@@ -230,6 +230,141 @@ void main() {
     });
   });
 
+  group('proxyDelayPool（0.1.47：备用池）', () {
+    /// 假服务器：delay 结果按 url 参数走——first 死（503）、
+    /// second 通（55ms）、third 通（99ms）、timeout 挂起（504）、
+    /// missing 不存在（404）。记每次试了哪个 url（顺序）。
+    Future<(String, List<String>)> startPoolServer() async {
+      final tried = <String>[];
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        try {
+          final segments = request.uri.pathSegments;
+          if (request.method == 'GET' &&
+              segments.length == 3 &&
+              segments[0] == 'proxies' &&
+              segments[2] == 'delay') {
+            final url = request.uri.queryParameters['url'] ?? '';
+            tried.add(url);
+            final response = request.response;
+            response.headers.contentType = ContentType.json;
+            if (url.contains('second.example')) {
+              response.write('{"delay":55}');
+            } else if (url.contains('third.example')) {
+              response.write('{"delay":99}');
+            } else if (url.contains('timeout.example')) {
+              response.statusCode = HttpStatus.gatewayTimeout;
+              response.write('{"message":"Timeout"}');
+            } else if (url.contains('missing.example')) {
+              response.statusCode = HttpStatus.notFound;
+              response.write('{"message":"Resource not found"}');
+            } else {
+              response.statusCode = HttpStatus.serviceUnavailable;
+              response.write(
+                '{"message":"An error occurred in the delay test"}',
+              );
+            }
+            await response.close();
+            return;
+          }
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+        } catch (_) {}
+      });
+      return ('http://127.0.0.1:${server.port}', tried);
+    }
+
+    const first = 'https://first.example/generate_204';
+    const second = 'https://second.example/generate_204';
+    const third = 'https://third.example/generate_204';
+    const timeoutUrl = 'https://timeout.example/generate_204';
+    const missing = 'https://missing.example/generate_204';
+
+    test('首地址通了就一次过，不多试', () async {
+      final (baseUrl, tried) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [second, third],
+      );
+      // 池子返回的是 ProxyDelayResult（不是裸延迟毫秒数）。
+      expect(result.delay, 55);
+      expect(result.ok, isTrue);
+      expect(allFailed, isFalse);
+      expect(attempts, 1);
+      expect(tried, [second]);
+    });
+
+    test('首地址 503 就试下一个，通了就停', () async {
+      final (baseUrl, tried) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [first, second, third],
+      );
+      expect(result.delay, 55);
+      expect(result.ok, isTrue);
+      expect(allFailed, isFalse);
+      expect(attempts, 2);
+      expect(tried, [first, second]);
+    });
+
+    test('全部 503 才 allFailed（判无 v6 的唯一条件）', () async {
+      final (baseUrl, tried) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'bad-node',
+        [first, first, first],
+      );
+      expect(result.ok, isFalse);
+      expect(result.failure, ProxyDelayFailure.failed);
+      expect(allFailed, isTrue);
+      expect(attempts, 3);
+      expect(tried.length, 3);
+    });
+
+    test('混着超时不判 allFailed（说不清，不写缓存）', () async {
+      final (baseUrl, _) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [first, timeoutUrl, first],
+      );
+      expect(result.ok, isFalse);
+      expect(allFailed, isFalse);
+      expect(attempts, 3);
+    });
+
+    test('404 立即短路：出站不存在，再试别的地址也没用', () async {
+      final (baseUrl, tried) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [missing, second],
+      );
+      expect(result.ok, isFalse);
+      expect(result.failure, ProxyDelayFailure.notFound);
+      expect(allFailed, isFalse);
+      expect(attempts, 1);
+      expect(tried, [missing]);
+    });
+
+    test('核心连不上立即短路，不判 allFailed', () async {
+      final probe = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final port = probe.port;
+      await probe.close();
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:$port');
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [first, second],
+      );
+      expect(result.ok, isFalse);
+      expect(result.failure, ProxyDelayFailure.apiUnreachable);
+      expect(allFailed, isFalse);
+      expect(attempts, 1);
+    });
+  });
+
   group('selectProxyDetailed / proxyDelayDetailed（问题 7）', () {
     /// 假服务器：PUT 到 MissingGroup 回 404（组本身不存在）、
     /// PUT body 名字是 not-in-group 回 400（sing-box 对组里没有的

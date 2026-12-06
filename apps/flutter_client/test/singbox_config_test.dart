@@ -1678,11 +1678,11 @@ void main() {
         SingboxConfigBuilder.dnsStrategyForSelection(
           nodes,
           '不存在的节点',
-        ),
+        ).strategy,
         'prefer_ipv4',
       );
       expect(
-        SingboxConfigBuilder.dnsStrategyForSelection(nodes, null),
+        SingboxConfigBuilder.dnsStrategyForSelection(nodes, null).strategy,
         'prefer_ipv4',
       );
       // 字面量 v6 地址（地址含 :）同样认 v6，不依赖名字。
@@ -1700,7 +1700,7 @@ void main() {
         SingboxConfigBuilder.dnsStrategyForSelection(
           [literalV6],
           '美国01-reality-443-A',
-        ),
+        ).strategy,
         'prefer_ipv6',
       );
       // 0.1.45 follow-up：autoSelect 不再短路——自动选择选中节点后
@@ -1711,7 +1711,7 @@ void main() {
           nodes,
           '测试机-hy2-443-A',
           autoSelect: true,
-        ),
+        ).strategy,
         'prefer_ipv4',
       );
       expect(
@@ -1719,7 +1719,7 @@ void main() {
           nodes,
           '测试机-hy2-443-v6-A',
           autoSelect: true,
-        ),
+        ).strategy,
         'prefer_ipv6',
       );
       expect(
@@ -1727,7 +1727,7 @@ void main() {
           nodes,
           null,
           autoSelect: true,
-        ),
+        ).strategy,
         'prefer_ipv4',
       );
     });

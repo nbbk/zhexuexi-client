@@ -2,16 +2,26 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// 出口自检（0.1.46，P2-5）：同时请求一个 v4 与一个 v6 的查 IP 接口，
-/// 分别显示两族出口或“无”。
+/// 出口自检（0.1.46，P2-5；0.1.47 改走核心）：同时请求一个 v4 与
+/// 一个 v6 的查 IP 接口，分别显示两族出口或“无”。
 ///
 /// 用 [api4.ipify.org] 与 [api6.ipify.org]（ipify 的 v4/v6 专属主机名，
 /// 与调研报告里的建议一致）：api4 只解析 A、api6 只解析 AAAA——
 /// 哪个通了就说明哪族出口真的通了。
 ///
-/// TUN 开着时 App 自身流量走隧道（当前节点）；TUN 关着时走直连——
-/// 结果要按这个口径标（见 [EgressCheckResult.viaTunnel]），不然
-/// “查到 v6”会被误读成“节点有 v6”。
+/// 0.1.47 的口径（0.1.46 是错的，见下）：核心在跑时请求走本地
+/// mixed 入站（`PROXY 127.0.0.1:<port>`），即走核心的已选出站，
+/// 查到的是当前节点的出口 IP；核心没跑时才直连，查到的是本机直连
+/// 网络的出口。结果按这个口径标（见 [EgressCheckResult.viaTunnel]）。
+///
+/// 0.1.46 的错误：用 Dart 原生 HttpClient 直发。安卓上 App 自身
+/// 流量不走隧道（防环路，`addDisallowedApplication` 自家包名），
+/// 所以自检量的是手机卡直连网络，不是节点——用户手机卡纯 v6
+/// （NAT64）时直连 v4 直接失败（“IPv4 无”）、v6 显示手机卡自己
+/// 的 240a 地址，卡片全程在误导人。0.1.47 起检测与“当前出口”卡片
+/// 都走核心，验收标准是用户 2026-12-06 定的规则：选 v4 入站显示
+/// 该入站的 v4 出口 IP，选 v6 入站显示该入站的 v6 出口 IP，v4-only
+/// 节点（如 9929）的 v6 那路显示“无”。
 class EgressCheckResult {
   const EgressCheckResult({
     required this.ipv4,
@@ -25,7 +35,10 @@ class EgressCheckResult {
   /// v6 出口 IP；没有 v6 出口时为 null（界面显示“无”）。
   final String? ipv6;
 
-  /// 本次检测是否经隧道（TUN 开着时为 true）。
+  /// 本次检测是否经核心（mixed 入站 → 已选出站）。
+  ///
+  /// 核心在跑时为 true；核心没跑、直连检测时为 false。只在真正
+  /// 经核心时才标“经隧道”——直连查到的 IP 绝不能标成节点出口。
   final bool viaTunnel;
 }
 
@@ -43,21 +56,70 @@ class EgressCheckService {
 
   /// 两路并行查（各 5 秒超时）：一路超时/失败不拖另一路——
   /// 只有 v4 的节点上 v6 那路必然失败，不能让它把 v4 结果也拖没。
-  Future<EgressCheckResult> check({required bool tunEnabled}) async {
+  ///
+  /// [coreRunning] 为 true 时两路都走本地 mixed 入站（端口
+  /// [mixedPort]，默认 2080——调用方应传局域网代理设置的实际端口，
+  /// 不要硬编码；启动探活 `_probeRealTraffic` 硬编码 2080 是旧
+  /// 毛病，别学它）；局域网代理鉴权开着时传 [proxyCredentials]
+  /// （mixed 入站要鉴权，不给就 407）。[coreRunning] 为 false 时
+  /// 直连检测，[viaTunnel] 为 false。
+  ///
+  /// 核心在跑但代理那路失败时不回落直连：回落会把手机卡直连的 IP
+  /// 摆上“当前出口”，哪怕标了“直连”也容易被误读成节点出口；失败
+  /// 的那族直接显示“无”，才是节点的真实状态。
+  Future<EgressCheckResult> check({
+    required bool coreRunning,
+    int mixedPort = 2080,
+    ({String username, String password})? proxyCredentials,
+  }) async {
     final results = await Future.wait([
-      _fetch(ipv4Url),
-      _fetch(ipv6Url),
+      _fetch(
+        ipv4Url,
+        coreRunning: coreRunning,
+        mixedPort: mixedPort,
+        proxyCredentials: proxyCredentials,
+      ),
+      _fetch(
+        ipv6Url,
+        coreRunning: coreRunning,
+        mixedPort: mixedPort,
+        proxyCredentials: proxyCredentials,
+      ),
     ]);
     return EgressCheckResult(
       ipv4: results[0],
       ipv6: results[1],
-      viaTunnel: tunEnabled,
+      viaTunnel: coreRunning,
     );
   }
 
-  Future<String?> _fetch(String url) async {
+  Future<String?> _fetch(
+    String url, {
+    required bool coreRunning,
+    required int mixedPort,
+    required ({String username, String password})? proxyCredentials,
+  }) async {
     final client = _httpClientFactory();
     try {
+      if (coreRunning) {
+        // 经核心：本地 mixed 入站是配置里一直有的入站
+        // （127.0.0.1:<port>），请求走它即走已选出站；局域网代理
+        // 鉴权开着时 mixed 入站要鉴权（见 `UpdateHttp.createProxyDio`
+        // 同款写法），不给就 407。
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$mixedPort';
+        final creds = proxyCredentials;
+        if (creds != null) {
+          client.authenticateProxy = (host, port, scheme, realm) async {
+            client.addProxyCredentials(
+              host,
+              port,
+              realm ?? '',
+              HttpClientBasicCredentials(creds.username, creds.password),
+            );
+            return true;
+          };
+        }
+      }
       final request = await client.getUrl(Uri.parse(url)).timeout(_timeout);
       final response = await request.close().timeout(_timeout);
       if (response.statusCode != HttpStatus.ok) return null;

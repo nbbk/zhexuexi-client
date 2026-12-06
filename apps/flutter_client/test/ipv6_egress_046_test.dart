@@ -1,13 +1,15 @@
 // 0.1.46：三项出口 v6 优化的回归测试——
 // ① P1-3 本机无公网 v6 时不建 v6 路由（isGlobalIPv6Address＋
 //    TUN route_address）；② P1-4 逐节点探测出口 v6 能力并缓存
-//    （DNS 决议顺序＋v6 拒绝规则＋落盘）；③ P2-5 三档出口优先开关
+//    （DNS 决议顺序＋v6 拒绝规则＋落盘）；③ P2-5 出口优先开关
 //    （EgressPreference）＋应用内查 IP 自检（EgressCheckService）。
-//
-// 测速入口的探测行为（v4 测通后顺带测 v6、超时不写、ipv4_only 时
-// 跳过、状态变了重建）在 speed_test_test.dart 里测（要真假 Clash
-// API 服务器）；核心侧“状态变了才重建”在 core_service_test.dart
-// 里测（要 applyNodes 真写盘）。
+// 0.1.47 在此基础上改：开关改四档真覆盖（默认“跟随节点”）、
+// 自检改走核心、探测改备用池（v4/v6 双池）＋失败不再锁死。
+// 本文件只测纯函数与自检服务；测速入口的探测行为（v4 测通后顺带
+// 测 v6、池子切换、超时不写、ipv4_only 时探测模式重建、状态变了
+// 重建）在 speed_test_test.dart 里测（要真假 Clash API 服务器）；
+// 核心侧“状态变了才重建”在 core_service_test.dart 里测（要
+// applyNodes 真写盘）。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -67,6 +69,31 @@ class _FakeHttpClient implements HttpClient {
   _FakeHttpClient(this._responses);
 
   final Map<String, _FakeHttpResponse> _responses;
+
+  /// 0.1.47：自检经核心时要设 findProxy（走 mixed 入站），fake
+  /// 记下来供断言；没设时为 null（直连）。authenticateProxy 同理
+  /// （局域网代理鉴权开着时才设）。注意：这版 SDK 的 HttpClient
+  /// 里 findProxy/authenticateProxy 只有 setter（没有 getter、
+  /// 没有 HttpClientFindProxy/HttpClientAuthenticateProxy 这两个
+  /// typedef），所以这里用原始函数类型、getter 不加 @override
+  /// （只是测试断言用的额外成员）。
+  String Function(Uri)? findProxySet;
+  Future<bool> Function(String host, int port, String scheme, String? realm)?
+  authenticateProxySet;
+
+  @override
+  set findProxy(String Function(Uri)? value) => findProxySet = value;
+
+  String Function(Uri)? get findProxy => findProxySet;
+
+  @override
+  set authenticateProxy(
+    Future<bool> Function(String host, int port, String scheme, String? realm)?
+    value,
+  ) => authenticateProxySet = value;
+
+  Future<bool> Function(String host, int port, String scheme, String? realm)?
+  get authenticateProxy => authenticateProxySet;
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async {
@@ -156,38 +183,44 @@ void main() {
     });
   });
 
-  group('EgressPreference（P2-5）', () {
-    test('三档 key/label 与 fromKey 回落', () {
+  group('EgressPreference（P2-5；0.1.47 四档）', () {
+    test('四档 key/label 与 fromKey 回落', () {
       expect(EgressPreference.ipv4Only.key, 'ipv4_only');
       expect(EgressPreference.ipv4Only.label, '关闭（仅 IPv4）');
+      expect(EgressPreference.followNode.key, 'follow_node');
+      expect(EgressPreference.followNode.label, '跟随节点');
       expect(EgressPreference.preferIPv4.key, 'prefer_ipv4');
-      expect(EgressPreference.preferIPv4.label, '开启，IPv4 优先');
+      expect(EgressPreference.preferIPv4.label, 'IPv4 优先');
       expect(EgressPreference.preferIPv6.key, 'prefer_ipv6');
-      expect(EgressPreference.preferIPv6.label, '开启，IPv6 优先');
+      expect(EgressPreference.preferIPv6.label, 'IPv6 优先');
       expect(EgressPreference.fromKey('ipv4_only'), EgressPreference.ipv4Only);
+      expect(
+        EgressPreference.fromKey('follow_node'),
+        EgressPreference.followNode,
+      );
       expect(
         EgressPreference.fromKey('prefer_ipv6'),
         EgressPreference.preferIPv6,
       );
-      // 未知 key 与 null 都回落默认 IPv4 优先，不抛错。
+      // 未知 key 与 null 都回落默认跟随节点，不抛错。
       expect(
         EgressPreference.fromKey('bogus'),
-        EgressPreference.preferIPv4,
+        EgressPreference.followNode,
       );
-      expect(EgressPreference.fromKey(null), EgressPreference.preferIPv4);
+      expect(EgressPreference.fromKey(null), EgressPreference.followNode);
     });
   });
 
-  group('dnsStrategyForSelection 决议顺序（0.1.46）', () {
+  group('dnsStrategyForSelection 决议顺序（0.1.46；0.1.47 改真覆盖）', () {
     late List<Node> nodes;
 
     setUp(() {
       nodes = [_v4Node(), _v6Node()];
     });
 
-    String strategy(
+    ({String strategy, DnsStrategySource source}) decision(
       String? selected, {
-      EgressPreference preference = EgressPreference.preferIPv4,
+      EgressPreference preference = EgressPreference.followNode,
       Map<String, NodeIPv6Egress> egress = const {},
     }) => SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
@@ -196,11 +229,23 @@ void main() {
       nodeIPv6Egress: egress,
     );
 
+    String strategy(
+      String? selected, {
+      EgressPreference preference = EgressPreference.followNode,
+      Map<String, NodeIPv6Egress> egress = const {},
+    }) => decision(
+      selected,
+      preference: preference,
+      egress: egress,
+    ).strategy;
+
     test('1. 出口优先“关闭”一律 ipv4_only，哪怕选中 v6 入站', () {
-      expect(
-        strategy('测试机-hy2-443-v6-A', preference: EgressPreference.ipv4Only),
-        'ipv4_only',
+      final d = decision(
+        '测试机-hy2-443-v6-A',
+        preference: EgressPreference.ipv4Only,
       );
+      expect(d.strategy, 'ipv4_only');
+      expect(d.source, DnsStrategySource.disabled);
       expect(
         strategy(null, preference: EgressPreference.ipv4Only),
         'ipv4_only',
@@ -211,14 +256,13 @@ void main() {
       final egress = {
         _v6Node().dedupKey: NodeIPv6Egress.noIPv6,
       };
-      expect(
-        strategy(
-          '测试机-hy2-443-v6-A',
-          preference: EgressPreference.preferIPv6,
-          egress: egress,
-        ),
-        'ipv4_only',
+      final d = decision(
+        '测试机-hy2-443-v6-A',
+        preference: EgressPreference.preferIPv6,
+        egress: egress,
       );
+      expect(d.strategy, 'ipv4_only');
+      expect(d.source, DnsStrategySource.forcedNoIPv6);
       // 同一个 v6 节点，探测结果是 hasIPv6 时仍跟节点族走。
       final has = {_v6Node().dedupKey: NodeIPv6Egress.hasIPv6};
       expect(
@@ -227,20 +271,50 @@ void main() {
       );
     });
 
-    test('3. 选中节点有 v6 或未知时跟节点族走', () {
-      expect(strategy('测试机-hy2-443-A'), 'prefer_ipv4');
-      expect(strategy('测试机-hy2-443-v6-A'), 'prefer_ipv6');
+    test('3. 显式优先档是真覆盖：选中了节点也生效', () {
+      // v6 入站上点“IPv4 优先” → prefer_ipv4（0.1.46 里这档选了
+      // 节点后不起作用，节点族赢了）。
+      final d4 = decision(
+        '测试机-hy2-443-v6-A',
+        preference: EgressPreference.preferIPv4,
+      );
+      expect(d4.strategy, 'prefer_ipv4');
+      expect(d4.source, DnsStrategySource.preference);
+      // v4 入站上点“IPv6 优先” → prefer_ipv6。
+      final d6 = decision(
+        '测试机-hy2-443-A',
+        preference: EgressPreference.preferIPv6,
+      );
+      expect(d6.strategy, 'prefer_ipv6');
+      expect(d6.source, DnsStrategySource.preference);
+    });
+
+    test('4. 默认档“跟随节点”：选中节点有 v6 或未知时跟节点族走', () {
+      final d4 = decision('测试机-hy2-443-A');
+      expect(d4.strategy, 'prefer_ipv4');
+      expect(d4.source, DnsStrategySource.followNode);
+      final d6 = decision('测试机-hy2-443-v6-A');
+      expect(d6.strategy, 'prefer_ipv6');
+      expect(d6.source, DnsStrategySource.followNode);
       // v4 入站但探测出有 v6 出口：DNS 仍是 prefer_ipv4（族决定
       // 先试哪个，探测只决定要不要 ipv4_only）。
       final has = {_v4Node().dedupKey: NodeIPv6Egress.hasIPv6};
       expect(strategy('测试机-hy2-443-A', egress: has), 'prefer_ipv4');
     });
 
-    test('4. 没选中节点时按出口优先开关', () {
+    test('5. 没选中节点时按出口优先开关', () {
       expect(strategy(null), 'prefer_ipv4');
+      expect(
+        decision(null).source,
+        DnsStrategySource.followNode,
+      );
       expect(
         strategy(null, preference: EgressPreference.preferIPv6),
         'prefer_ipv6',
+      );
+      expect(
+        decision(null, preference: EgressPreference.preferIPv6).source,
+        DnsStrategySource.preference,
       );
     });
 
@@ -459,20 +533,62 @@ void main() {
     });
   });
 
-  group('EgressCheckService（P2-5）', () {
-    test('两路都通：分别显示两族出口，viaTunnel 原样传', () async {
-      final service = EgressCheckService(
-        httpClientFactory: () => _FakeHttpClient({
-          EgressCheckService.ipv4Url: _FakeHttpResponse(200, '203.0.113.9\n'),
-          EgressCheckService.ipv6Url: _FakeHttpResponse(200, '2001:db8::9'),
-        }),
+  group('EgressCheckService（P2-5；0.1.47 改走核心）', () {
+    test('核心在跑：走 mixed 入站查节点出口，viaTunnel 为 true', () async {
+      final fake = _FakeHttpClient({
+        EgressCheckService.ipv4Url: _FakeHttpResponse(200, '203.0.113.9\n'),
+        EgressCheckService.ipv6Url: _FakeHttpResponse(200, '2001:db8::9'),
+      });
+      final service = EgressCheckService(httpClientFactory: () => fake);
+      final result = await service.check(coreRunning: true);
+      expect(result.ipv4, '203.0.113.9');
+      expect(result.ipv6, '2001:db8::9');
+      expect(result.viaTunnel, isTrue);
+      // 经核心：findProxy 设成了本地 mixed 入站（默认 2080）。
+      expect(fake.findProxy, isNotNull);
+      expect(fake.findProxy!(Uri.parse(EgressCheckService.ipv4Url)), contains('127.0.0.1:2080'));
+    });
+
+    test('核心在跑＋指定端口：走该端口的 mixed 入站', () async {
+      final fake = _FakeHttpClient({
+        EgressCheckService.ipv4Url: _FakeHttpResponse(200, '203.0.113.9'),
+        EgressCheckService.ipv6Url: _FakeHttpResponse(200, '2001:db8::9'),
+      });
+      final service = EgressCheckService(httpClientFactory: () => fake);
+      final result = await service.check(coreRunning: true, mixedPort: 18080);
+      expect(result.ipv4, '203.0.113.9');
+      expect(result.viaTunnel, isTrue);
+      expect(
+        fake.findProxy!(Uri.parse(EgressCheckService.ipv4Url)),
+        contains('127.0.0.1:18080'),
       );
-      final viaTunnel = await service.check(tunEnabled: true);
-      expect(viaTunnel.ipv4, '203.0.113.9');
-      expect(viaTunnel.ipv6, '2001:db8::9');
-      expect(viaTunnel.viaTunnel, isTrue);
-      final direct = await service.check(tunEnabled: false);
-      expect(direct.viaTunnel, isFalse);
+    });
+
+    test('核心没跑：直连检测，viaTunnel 为 false、不设代理', () async {
+      final fake = _FakeHttpClient({
+        EgressCheckService.ipv4Url: _FakeHttpResponse(200, '203.0.113.9\n'),
+        EgressCheckService.ipv6Url: _FakeHttpResponse(200, '2001:db8::9'),
+      });
+      final service = EgressCheckService(httpClientFactory: () => fake);
+      final result = await service.check(coreRunning: false);
+      expect(result.ipv4, '203.0.113.9');
+      expect(result.ipv6, '2001:db8::9');
+      expect(result.viaTunnel, isFalse);
+      expect(fake.findProxy, isNull);
+    });
+
+    test('核心在跑＋鉴权：设了 authenticateProxy（局域网代理鉴权）', () async {
+      final fake = _FakeHttpClient({
+        EgressCheckService.ipv4Url: _FakeHttpResponse(200, '203.0.113.9'),
+        EgressCheckService.ipv6Url: _FakeHttpResponse(200, '2001:db8::9'),
+      });
+      final service = EgressCheckService(httpClientFactory: () => fake);
+      final result = await service.check(
+        coreRunning: true,
+        proxyCredentials: (username: 'u', password: 'p'),
+      );
+      expect(result.viaTunnel, isTrue);
+      expect(fake.authenticateProxy, isNotNull);
     });
 
     test('v6 那路失败：v6 显示“无”（null），v4 结果不受影响', () async {
@@ -482,7 +598,7 @@ void main() {
           EgressCheckService.ipv6Url: _FakeHttpThrow(),
         }),
       );
-      final result = await service.check(tunEnabled: true);
+      final result = await service.check(coreRunning: true);
       expect(result.ipv4, '203.0.113.9');
       expect(result.ipv6, isNull);
     });
@@ -494,7 +610,7 @@ void main() {
           EgressCheckService.ipv6Url: _FakeHttpResponse(404, ''),
         }),
       );
-      final result = await service.check(tunEnabled: true);
+      final result = await service.check(coreRunning: true);
       expect(result.ipv4, isNull);
       expect(result.ipv6, isNull);
     });

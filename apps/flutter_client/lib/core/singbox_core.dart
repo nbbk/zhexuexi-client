@@ -186,9 +186,10 @@ class CoreService {
   // 上次 apply 时自动选择模式是否开着（0.1.45）：端口跳跃重试按
   // 同一套参数重建配置时要带上，不然 DNS 策略会被悄悄改回默认。
   bool _lastAutoSelect = false;
-  // 上次 apply 时的出口优先（0.1.46，P2-5）：与 _lastAutoSelect
-  // 同款规矩，重建时带上，不然 DNS 策略会被悄悄改回默认。
-  EgressPreference _lastEgressPreference = EgressPreference.preferIPv4;
+  // 上次 apply 时的出口优先（0.1.46，P2-5；0.1.47 默认档改成
+  // “跟随节点”）：与 _lastAutoSelect 同款规矩，重建时带上，不然
+  // DNS 策略会被悄悄改回默认。
+  EgressPreference _lastEgressPreference = EgressPreference.followNode;
   // 上次 apply 时选中节点的出口 v6 探测状态（0.1.46，P1-4）：
   // 测速后探测结果变了就靠它认出来、触发重建（见
   // [rebuildIfSelectedEgressChanged]）。null 表示上次 apply 时
@@ -416,10 +417,19 @@ class CoreService {
     // 不由它定，只跟选中的节点走（follow-up：自动选择选中节点后
     // 策略同样跟节点族走，见 [SingboxConfigBuilder]）。
     bool autoSelect = false,
-    // 出口优先（0.1.46，P2-5）：设置页三档开关，默认 `IPv4 优先`。
-    // 调用点从 [SettingsNotifier] 读当前值传进来（见 config_rebuild
-    // 与各设置入口）；不传时按默认走，不静默回旧的 prefer_ipv6。
-    EgressPreference egressPreference = EgressPreference.preferIPv4,
+    // 出口优先（0.1.46，P2-5；0.1.47 默认档改成“跟随节点”）：设置页
+    // 四档开关，默认 `跟随节点`。调用点从 [SettingsNotifier] 读当前
+    // 值传进来（见 config_rebuild 与各设置入口）；不传时按默认走，
+    // 不静默回旧的 prefer_ipv6。
+    EgressPreference egressPreference = EgressPreference.followNode,
+    // 逐节点出口 v6 探测结果覆盖（0.1.47，探测模式重建）：只在
+    // [rebuildConfigForProbe] 里传——测速批开始时当前策略是
+    // `ipv4_only`（因为选中节点被标成无 v6），AAAA 本来就是空答，
+    // 探测测了也是假阴性。覆盖后把选中节点当成 unknown，让本轮
+    // 探测能发出 AAAA；批尾 [_rebuildIfSelectedEgressChanged] 会
+    // 把配置恢复回来（覆盖重建记下的“上次状态”是 unknown，与落盘
+    // 的真实状态不一致，必然触发重建）。平时不传，读落盘。
+    Map<String, NodeIPv6Egress>? ipv6EgressOverride,
     List<CustomRule> customRules = const [],
     bool tunEnabled = false,
     bool lanProxy = false,
@@ -457,7 +467,8 @@ class CoreService {
     }
     // 逐节点出口 v6 探测结果只读一次（0.1.46，P1-4）：生成配置与
     // 记“上次选中节点的探测状态”共用同一份快照，不读两遍。
-    final ipv6Egress = await _ipv6EgressMap();
+    // 0.1.47：探测模式重建时传覆盖（见上），不读落盘。
+    final ipv6Egress = ipv6EgressOverride ?? await _ipv6EgressMap();
     final built = SingboxConfigBuilder.build(
       nodes,
       mode: mode,
@@ -555,6 +566,58 @@ class CoreService {
       lanProxyPort: _lastLanProxyPort,
       lanProxyUsername: _lastLanProxyUsername,
       lanProxyPassword: _lastLanProxyPassword,
+    );
+    return result.ok;
+  }
+
+  /// 测速批开始前把配置临时重建成“探测模式”（0.1.47，P0）。
+  ///
+  /// 场景：选中节点上次被标成无 v6 出口，当前配置是 `ipv4_only`＋
+  /// v6 拒绝规则，AAAA 本来就是空答——这时再探测 v6 测了也是假阴性
+  /// （0.1.46 直接跳过探测，失败结论就永远翻不了身）。探测模式把
+  /// 选中节点当成 unknown（其余节点照落盘），让本轮探测能发出
+  /// AAAA、拿到真实结论；批尾 [_rebuildIfSelectedEgressChanged]
+  /// 会把配置恢复回来——覆盖重建记下的“上次状态”是 unknown，与落
+  /// 盘的真实状态不一致，必然触发重建（超时不写时也一样：内存里
+  /// 仍是旧的 noIPv6，与 unknown 不一致，照样重建恢复）。
+  ///
+  /// 只在调用方确认“当前策略是 ipv4_only 且原因是选中节点的
+  /// noIPv6 标记（不是出口优先‘关闭’）”时调——“关闭”是用户显式
+  /// 关 v6，必须尊重，不探测。没 apply 过、没选中节点、选中节点
+  /// 在列表里找不到时返回 false。
+  Future<bool> rebuildConfigForProbe(String? selectedNodeName) async {
+    if (selectedNodeName == null) return false;
+    final nodes = _lastAppliedNodes;
+    if (nodes == null) return false;
+    Node? selected;
+    for (final node in nodes) {
+      if (node.name == selectedNodeName) {
+        selected = node;
+        break;
+      }
+    }
+    if (selected == null) return false;
+    final override = await _ipv6EgressMap();
+    // 0.1.47 follow-up：只有选中节点当前被标成无 v6 才需要探测模式
+    // （批开始策略是 ipv4_only 的原因就是它）。有 v6／未知时策略
+    // 本来就不是“因为无 v6 才 ipv4_only”，重建是白白闪断一次。
+    if (override[selected.dedupKey] != NodeIPv6Egress.noIPv6) {
+      return false;
+    }
+    override[selected.dedupKey] = NodeIPv6Egress.unknown;
+    final result = await applyNodes(
+      nodes,
+      mode: _lastApplyMode,
+      selectedNodeName: selectedNodeName,
+      autoSelect: _lastAutoSelect,
+      egressPreference: _lastEgressPreference,
+      customRules: _lastCustomRules,
+      tunEnabled: _lastTunEnabled,
+      lanProxy: _lastLanProxy,
+      lanProxyPort: _lastLanProxyPort,
+      lanProxyUsername: _lastLanProxyUsername,
+      lanProxyPassword: _lastLanProxyPassword,
+      ipv6EgressOverride: override,
     );
     return result.ok;
   }

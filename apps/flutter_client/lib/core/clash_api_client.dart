@@ -173,14 +173,113 @@ class ClashApiClient {
   ///   调用方不要传更大的 timeout。
   /// 200 且 `delay` 为非负整数时返回延迟；404（没有这个出站）、408
   /// （超时）、503（测速失败）与任何网络异常都返回 null。
+  ///
+  /// v4 测速主地址（0.1.29 起）：Google 的 `generate_204`（204 空响应，
+  /// 全球 CDN、快且稳）。备用池 [speedTestUrls] 的第一位——测速时先
+  /// 试它，通了就一次过，不多花一毫秒。
   static const String speedTestUrl = 'https://www.gstatic.com/generate_204';
 
-  /// 出口 v6 探测地址（0.1.46，P1-4）：与测速同款 `generate_204`
-  /// 服务，但主机名只解析 AAAA（`ipv6.gstatic.com` 没有 A 记录），
-  /// 所以这次拨测只走 IPv6——通了说明该节点出口有 v6，不通（503
-  /// 拨号失败）说明没有。必须是 https（与 [speedTestUrl] 同一限制）。
-  static const String ipv6SpeedTestUrl =
-      'https://ipv6.gstatic.com/generate_204';
+  /// v4 测速备用池（0.1.47）：按顺序试，哪个通就用哪个。
+  ///
+  /// 单个地址一死就全灭（v6 的 `ipv6.gstatic.com` 就是这么死的），
+  /// 所以 v4 也改成池子，与 v6 池同一套机制（见 [proxyDelayPool]）。
+  /// 测速只量延迟、不需要 v4 专属地址，池子只要可靠、快——四个都
+  /// 是 2026-12-06 在美国01 上实测过的（curl，0.02–0.05 秒）：
+  /// 1. `www.gstatic.com/generate_204`（主用，现行地址，204，0.024s）
+  /// 2. `api4.ipify.org`（独立服务商，200，0.052s）
+  /// 3. `www.google.com/generate_204`（Google 另一主机名，204，0.024s）
+  /// 4. `connectivitycheck.gstatic.com/generate_204`（Android 连通性
+  ///    检查同款地址，204，0.023s）
+  static const List<String> speedTestUrls = [
+    speedTestUrl,
+    'https://api4.ipify.org',
+    'https://www.google.com/generate_204',
+    'https://connectivitycheck.gstatic.com/generate_204',
+  ];
+
+  /// 出口 v6 探测主地址（0.1.46，P1-4；0.1.47 进池子）：
+  /// `https://api6.ipify.org`——只解析 AAAA、不解析 A 的 v6 专属
+  /// 主机名，所以这次拨测只走 IPv6——通了（delay 接口 2xx）说明
+  /// 该节点出口有 v6，不通（503 拨号失败）说明没有。必须是 https
+  /// （与 [speedTestUrl] 同一限制）。备用池 [ipv6SpeedTestUrls]
+  /// 的第一位。
+  ///
+  /// 0.1.46 用的 `ipv6.gstatic.com` 已死：2026-12-06 实测从
+  /// 美国01 直接问 8.8.8.8，A 与 AAAA 均为 0 条记录
+  /// （www.gstatic.com 正常 8 条），沙箱与美国01 系统 DNS 同样
+  /// 解析失败——v6 探测对所有节点必失败，测过的 v6 节点全被误标
+  /// 无 v6 出口。`api6.ipify.org` 同日验过：AAAA 1 条、A 0 条；
+  /// v4 对照是 `api4.ipify.org`（AAAA 0 条、A 3 条，首页自检用）。
+  static const String ipv6SpeedTestUrl = 'https://api6.ipify.org';
+
+  /// 出口 v6 探测备用池（0.1.47）：按顺序试，哪个通就用哪个。
+  ///
+  /// 五个地址都是 2026-12-06 在美国01 上 `curl -6` 实测通的
+  /// （见 [NodesNotifier._probeIPv6Egress] 与改动记录）：
+  /// 1. `api6.ipify.org`（主用，标准查 IP 服务，200，0.18s）
+  /// 2. `ipv6.google.com/generate_204`（最快，204，0.03s）
+  /// 3. `ipv6.icanhazip.com`（200，0.03s）
+  /// 4. `v6.ident.me`（200，0.37s）
+  /// 5. `ipv6.google.com/`（与第 2 条同主机，200，0.10s，末位兜底；
+  ///    同主机意味着第 2 条挂时它大概率也挂，放最后只防“端点没了
+  ///    但主机还在”的情况）
+  /// 全部五个都是纯 v6（只有 AAAA、没有 A 记录，2026-12-06 问
+  /// 8.8.8.8 核过），拨测只走 IPv6。
+  static const List<String> ipv6SpeedTestUrls = [
+    ipv6SpeedTestUrl,
+    'https://ipv6.google.com/generate_204',
+    'https://ipv6.icanhazip.com',
+    'https://v6.ident.me',
+    'https://ipv6.google.com/',
+  ];
+
+  /// 备用池拨测（0.1.47）：按顺序试 [urls]，第一个测出延迟就返回，
+  /// 不再试后面的；某个地址 503/超时就试下一个。
+  ///
+  /// [timeout] 是单个地址的超时（3 秒左右——死地址不等它拖满；
+  /// 原来单地址是 10 秒，池子串起来最坏几十秒太慢）。首选地址通
+  /// 了就一次过，不多花一毫秒；只有失败才试下一个。
+  ///
+  /// 返回第一个成功的结果；全部失败时返回最后一次的结果，并把
+  /// [allFailed] 置 true 当且仅当每一次都是 503（拨号失败）——
+  /// v6 池靠它区分“节点真的没 v6”（全 503）与“说不清”（混着超时/
+  /// 不可达，不写缓存）。404（没有这个出站）与核心不可达不是
+  /// 单个地址的问题，重试别的地址也没用，直接返回，不多试。
+  Future<({ProxyDelayResult result, bool allFailed, int attempts})>
+  proxyDelayPool(
+    String proxyName,
+    List<String> urls, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    var allFailed = true;
+    var attempts = 0;
+    ProxyDelayResult? last;
+    for (final url in urls) {
+      attempts++;
+      final r = await proxyDelayDetailed(
+        proxyName,
+        url: url,
+        timeout: timeout,
+      );
+      if (r.ok) {
+        return (result: r, allFailed: false, attempts: attempts);
+      }
+      last = r;
+      if (r.failure == ProxyDelayFailure.notFound ||
+          r.failure == ProxyDelayFailure.apiUnreachable) {
+        // 出站不存在 / 核心没响应：换地址也没用，直接回，不多试；
+        // 这不是“拨号失败”，不算进 allFailed。
+        return (result: r, allFailed: false, attempts: attempts);
+      }
+      if (r.failure != ProxyDelayFailure.failed) {
+        // 超时：说不清，记下来，试下一个。
+        allFailed = false;
+      }
+      // 503（拨号失败）：这个地址说没 v6 / 不通，试下一个确认——
+      // 单个地址死过，不能凭它一个就判死刑。
+    }
+    return (result: last!, allFailed: allFailed, attempts: attempts);
+  }
 
   Future<int?> proxyDelay(
     String proxyName, {

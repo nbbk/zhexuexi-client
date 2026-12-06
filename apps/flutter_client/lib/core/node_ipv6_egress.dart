@@ -56,18 +56,23 @@ class NodeIPv6EgressRecord {
   };
 }
 
-/// 逐节点出口 v6 探测结果的落盘（0.1.46，P1-4）。
+/// 逐节点出口 v6 探测结果的落盘（0.1.46，P1-4；0.1.47 升版到 v2）。
 ///
 /// 按节点去重键（[Node.dedupKey]，内容键）存探测结果：测速通过后
 /// 顺带探测一次写一条；重启后先沿用缓存（配置生成直接读它），下次
-/// 测速时超过 24 小时才复测。存储走 SharedPreferences（与
-/// [HopPortStore] 同款），单键 `node_ipv6_egress_v1` 存 JSON map
-/// （去重键→{s, at}）。读不到/读坏/写失败时按“未知”处理，不让存储
-/// 故障影响启动与测速。
+/// 测速时成功结论超过 24 小时才复测、失败结论每次测速都重测
+/// （0.1.47，见 [NodesNotifier._probeIPv6Egress]）。存储走
+/// SharedPreferences（与 [HopPortStore] 同款），单键
+/// `node_ipv6_egress_v2` 存 JSON map（去重键→{s, at}）。读不到/
+/// 读坏/写失败时按“未知”处理，不让存储故障影响启动与测速。
+///
+/// v2（0.1.47）：0.1.46 的探测地址 `ipv6.gstatic.com` 已死，
+/// 它写下的 noIPv6 结论全是假阴性——升键后旧条目直接丢弃（不读
+/// v1 的键），下次测速用新地址重测一次，不用用户手动清缓存。
 class NodeIPv6EgressStore {
   NodeIPv6EgressStore({SharedPreferences? prefs}) : _prefsOverride = prefs;
 
-  static const String _key = 'node_ipv6_egress_v1';
+  static const String _key = 'node_ipv6_egress_v2';
 
   /// 缓存有效期：超过这个时间，下次测速通过时复测一次。
   static const Duration cacheTtl = Duration(hours: 24);

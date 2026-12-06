@@ -165,21 +165,26 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
   }
 
-  /// 出口自检（0.1.46，P2-5）：同时查 v4 与 v6 的出口 IP。
+  /// 出口自检（0.1.46，P2-5；0.1.47 改走核心）：同时查 v4 与 v6 的
+  /// 出口 IP。
   ///
-  /// 核心不用在跑——检测的是 App 自身流量走的出口：TUN 开着时
-  /// 走隧道（当前节点），TUN 关着时走直连，结果按这个口径标
-  /// （见 [EgressCheckResult.viaTunnel]）。检测中按钮防重复点；
-  /// 两路各 5 秒超时，失败的那族显示“无”，不拖另一路。
+  /// 核心在跑时请求走本地 mixed 入站（已选出站），查到的是当前节点
+  /// 的出口 IP；核心没跑时才直连，查到的是本机直连网络的出口——
+  /// 结果按这个口径标（见 [EgressCheckResult.viaTunnel]）。0.1.46
+  /// 的注释“核心不用在跑”是错的：直发量的是 App 自身流量，安卓上
+  /// 它不走隧道（防环路），自检量的是手机卡直连网络。检测中按钮防
+  /// 重复点；两路各 5 秒超时，失败的那族显示“无”，不拖另一路。
   Future<void> _onEgressCheck() async {
     if (_egressChecking) return;
     setState(() {
       _egressChecking = true;
     });
     try {
-      final tunEnabled = ref.read(settingsProvider).tun;
+      final lan = ref.read(lanProxyProvider);
       final result = await EgressCheckService().check(
-        tunEnabled: tunEnabled,
+        coreRunning: _status == CoreStatus.started,
+        mixedPort: lan.port,
+        proxyCredentials: lan.authCredentials,
       );
       if (mounted) {
         setState(() => _egressCheck = result);
@@ -777,9 +782,10 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         ),
         const SizedBox(height: AppTokens.spacingMd),
-        // 当前出口（0.1.46，P2-5）：同时查 v4 与 v6 的出口 IP，
-        // 分别显示两族出口或“无”。TUN 开着时经隧道（当前节点），
-        // TUN 关着时直连，副标题里标口径。
+        // 当前出口（0.1.46，P2-5；0.1.47 改走核心）：同时查 v4 与 v6
+        // 的出口 IP，分别显示两族出口或“无”。核心在跑时经本地 mixed
+        // 入站查当前节点的出口，核心没跑时直连查本机出口，副标题里
+        // 标口径（经隧道/直连）。
         GlassCard(
           height: _homeCardHeight,
           child: ListTile(

@@ -54,13 +54,13 @@ void main() {
     expect(second.read(settingsProvider).tun, isTrue);
   });
 
-  test('出口优先默认 IPv4 优先；改过后重启读回改过的值', () async {
+  test('出口优先默认跟随节点；改过后重启读回改过的值', () async {
     SharedPreferences.setMockInitialValues({});
     final first = ProviderContainer();
     addTearDown(first.dispose);
     expect(
       first.read(settingsProvider).egressPreference,
-      EgressPreference.preferIPv4,
+      EgressPreference.followNode,
     );
     await first
         .read(settingsProvider.notifier)
@@ -75,12 +75,57 @@ void main() {
     addTearDown(second.dispose);
     expect(
       second.read(settingsProvider).egressPreference,
-      EgressPreference.preferIPv4,
+      EgressPreference.followNode,
     );
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(
       second.read(settingsProvider).egressPreference,
       EgressPreference.preferIPv6,
+    );
+  });
+
+  test('0.1.47 一次性迁移：0.1.46 存的默认 prefer_ipv4 改跟随节点', () async {
+    // 0.1.46 的默认档键也是 `prefer_ipv4`：第一次启动时改写成
+    // `follow_node`（行为不变，0.1.46 默认实际效果就是跟节点走）。
+    // 注意：本文件头注释的坑——`setMockInitialValues` 在第一次
+    // getInstance 之后再调不会生效；所以迁移前的旧值直接写进共用
+    // 的 mock 偏好（不是换 mock 初始值），再建新容器模拟重启。
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('settings_egress_preference', 'prefer_ipv4');
+    await prefs.remove('settings_egress_preference_migrated_047');
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    // 先读一次触发 build（同步给默认值），再等异步读回＋迁移覆盖。
+    container.read(settingsProvider);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      container.read(settingsProvider).egressPreference,
+      EgressPreference.followNode,
+    );
+    expect(
+      prefs.getString('settings_egress_preference'),
+      'follow_node',
+    );
+    expect(
+      prefs.getBool('settings_egress_preference_migrated_047'),
+      isTrue,
+    );
+  });
+
+  test('迁移后显式点的 IPv4 优先不再被改回跟随节点', () async {
+    // 标记已立：再存 `prefer_ipv4` 就是用户在 0.1.47 里显式点的
+    // “IPv4 优先”，下次启动不迁移。同样直接写共用 mock 偏好。
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('settings_egress_preference', 'prefer_ipv4');
+    await prefs.setBool('settings_egress_preference_migrated_047', true);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    // 先读一次触发 build（同步给默认值），再等异步读回覆盖。
+    container.read(settingsProvider);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      container.read(settingsProvider).egressPreference,
+      EgressPreference.preferIPv4,
     );
   });
 }

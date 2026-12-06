@@ -73,8 +73,9 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
     // 设置页配好的规则与 TUN 丢掉；回滚那次同样要带。
     final customRules = ref.read(customRulesProvider.notifier).activeRules;
     final tunEnabled = ref.read(settingsProvider).tun;
-    // 出口优先（0.1.46，P2-5）：模式切换与回滚都带上，不带就回落
-    // 默认 `IPv4 优先`，等于悄悄改了用户的开关。
+    // 出口优先（0.1.46，P2-5；0.1.47 默认档改成“跟随节点”）：模式
+    // 切换与回滚都带上，不带就回落默认 `跟随节点`，等于悄悄改了
+    // 用户的开关。
     final egressPreference = ref.read(settingsProvider).egressPreference;
     // 局域网代理同样要带上（不带就回落默认值，等于悄悄关了它）。
     final lan = ref.read(lanProxyProvider);

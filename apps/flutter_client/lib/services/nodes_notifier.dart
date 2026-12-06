@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
+import '../core/egress_preference.dart';
 import '../core/ipv6_support.dart';
 import '../core/node_ipv6_egress.dart';
 import '../core/node_model.dart';
@@ -319,6 +320,17 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 冷拨号全链路 3–7 RTT 一次丢包就越线；与启动探活 probeTimeout
   /// 对齐）。
   static const Duration _speedTestTimeout = Duration(seconds: 10);
+
+  /// 备用池里单个地址的超时（0.1.47）：3 秒。
+  ///
+  /// v4 测速与 v6 探测的池子共用。死地址不等它拖满——原来单地址是
+  /// 10 秒，池子串起来最坏几十秒太慢。3 秒的理由：池子里的地址实测
+  /// 都是 0.02–0.37 秒就回（美国01 上 curl），健康节点一次就通；
+  /// 拨号失败（503）是立刻回的，不等超时；只有“地址挂起”才付满
+  /// 3 秒，而五个/四个地址同时挂起的概率极低。节点本身慢（>3 秒）
+  /// 时每个地址都会超时，池子走完是 9–15 秒才判失败——比原来
+  /// 10 秒＋重试 10 秒＝20 秒还短。
+  static const Duration _poolAttemptTimeout = Duration(seconds: 3);
 
   /// 后台重测的间隔（DEV-PLAN §4.3 1-6：每 5 分钟，仅已连接时）。
   static const Duration _retestInterval = Duration(minutes: 5);
@@ -773,7 +785,14 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 节点标成 noIPv6，后面的节点会因“当前策略 ipv4_only”被跳过
   /// （实测：选中智利标 noIPv6 后，日本的探测就被跳掉了）。
   /// 批开始前算出来的值就是本批内核心实际跑的策略。
-  String _batchDnsStrategy(List<Node> nodes) {
+  ///
+  /// 返回策略与来源（0.1.47）：来源决定“ipv4_only 时能不能靠
+  /// 探测模式重建再测”——选中节点被标无 v6（forcedNoIPv6）时可
+  /// 以，出口优先“关闭”（disabled）时不可以（见
+  /// [_probeV6AllowedForBatch]）。
+  ({String strategy, DnsStrategySource source}) _batchDnsDecision(
+    List<Node> nodes,
+  ) {
     final egress = {for (final n in nodes) n.dedupKey: n.ipv6Egress};
     return SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
@@ -784,50 +803,92 @@ class NodesNotifier extends Notifier<NodesState> {
     );
   }
 
-  /// 出口 v6 探测（0.1.46，P1-4）：节点 v4 测通后，对同一出站再测
-  /// 一次 v6 测速地址（`ipv6.gstatic.com/generate_204`，与 v4 测速
-  /// 目标同源的 v6 专属主机名，不新增探测目标）。
+  /// 测速批开始前算 v6 探测能不能跑（0.1.47，P0）。
   ///
-  /// 结果写内存字段＋落盘（24 小时有效，见 [NodeIPv6EgressStore]）：
-  /// - 测到延迟 → [NodeIPv6Egress.hasIPv6]；
-  /// - 503 拨号失败（[ProxyDelayFailure.failed]）→
-  ///   [NodeIPv6Egress.noIPv6]；
-  /// - 超时 / 404 / API 不可达 → 不写（仍是 unknown，下次再测；
-  ///   尤其超时：冷拨号一次丢包就越线，不能当成“没 v6”写死）。
+  /// - 批开始策略不是 `ipv4_only`：直接能跑。
+  /// - 策略是 `ipv4_only` 且原因是选中节点被标无 v6（forcedNoIPv6）：
+  ///   当前配置 AAAA 本来就是空答，探测会是假阴性——先请核心临时
+  ///   重建成探测模式（选中节点当 unknown，见
+  ///   [CoreService.rebuildConfigForProbe]），重建成才跑；重建
+  ///   失败（核心没起过/没 apply 过）就不跑，下次再测。批尾
+  ///   [_rebuildIfSelectedEgressChanged] 会把配置恢复回来。
+  /// - 策略是 `ipv4_only` 且原因是出口优先“关闭”（disabled）：不跑
+  ///   ——用户显式关了 v6，必须尊重。
+  Future<bool> _probeV6AllowedForBatch(List<Node> nodes) async {
+    final decision = _batchDnsDecision(nodes);
+    if (decision.strategy != 'ipv4_only') return true;
+    if (decision.source != DnsStrategySource.forcedNoIPv6) return false;
+    final core = ref.read(coreServiceProvider);
+    return core.rebuildConfigForProbe(state.selectedNodeName);
+  }
+
+  /// 出口 v6 探测（0.1.46，P1-4；0.1.47 改备用池、失败不再锁死）：
+  /// 节点 v4 测通后，对同一出站再测一次 v6（备用池
+  /// [ClashApiClient.ipv6SpeedTestUrls]，五个 v6 专属地址按顺序试，
+  /// 第一个通了就停；0.1.46 的单地址 `ipv6.gstatic.com` 已死，
+  /// 2026-12-06 实测 A/AAAA 均 0 条，探测对所有节点必失败——旧
+  /// 地址的失败结论全部作废，见 [NodeIPv6EgressStore] 的 v2 键）。
+  ///
+  /// 结果写内存字段＋落盘（见 [NodeIPv6EgressStore]）：
+  /// - 任一地址测到延迟 → [NodeIPv6Egress.hasIPv6]（立刻停）；
+  /// - 全部地址都 503 拨号失败 → [NodeIPv6Egress.noIPv6]（五个是
+  ///   不同服务商的独立地址，全挂才说明节点真的没 v6）；
+  /// - 混着超时 / 404 / API 不可达（说不清）→ 不写（仍是 unknown，
+  ///   下次再测；尤其超时：冷拨号一次丢包就越线，不能当成“没 v6”
+  ///   写死）。
   ///
   /// 跳过的情况（都不写）：
-  /// - 缓存仍在 24 小时内（不重复测；批量测速每轮不翻倍）；
-  /// - 本批开始时 DNS 策略已是 `ipv4_only`（出口优先关了 v6、或选中
-  ///   节点在批开始前已知无 v6）：AAAA 空答，测了也是假阴性——探测
-  ///   等策略允许 AAAA 时再恢复（换个选中节点、或把开关拨回优先档）。
+  /// - 成功结论仍在 24 小时内（hasIPv6 不重复测；批量测速每轮不翻
+  ///   倍）。失败结论（noIPv6）不锁 24 小时——每次测速都重测
+  ///   （0.1.47），一次抖动或探测地址故障不再把节点锁死一天；
+  /// - 本批开始时 DNS 策略已是 `ipv4_only` 且原因是出口优先
+  ///   “关闭”：AAAA 空答，测了也是假阴性——换个选中节点、或把开
+  ///   关拨回优先档，探测就恢复。策略是 `ipv4_only` 但原因是选中
+  ///   节点被标无 v6 时，调用方先临时重建成探测模式再测（见
+  ///   [_probeV6AllowedForBatch]），不跳过。
   ///   注意：这个判断由调用方在批开始前算一次、整批共用
   ///   [probeV6Allowed]，不在这里每节点重算——配置只在测速收尾重建，
   ///   批内核心跑的还是批开始那份配置；每节点重算会在批内刚把选中
-  ///   节点标成 noIPv6 后跳掉后面的节点（见 [_batchDnsStrategy]）。
+  ///   节点标成 noIPv6 后跳掉后面的节点（见 [_batchDnsDecision]）。
   Future<void> _probeIPv6Egress(
     Node node, {
     required String tag,
     required ClashApiClient api,
     required bool probeV6Allowed,
   }) async {
-    // 缓存仍在 24 小时内就不重复测：用 [NodeIPv6EgressStore.isFresh]
-    // 的同一口径（内存字段拼一条 record 算；unknown 本来就不新鲜）。
+    // 0.1.47：只有“新鲜的成功结论”（hasIPv6 且 24 小时内）才跳过
+    // 复测；新鲜的失败结论（noIPv6）每次测速都重测——0.1.46 的死
+    // 探测地址会把全部 v6 节点误标成 noIPv6 并锁 24 小时（失败锁
+    // 死），一次抖动或一次探测地址故障就翻不了身。unknown 本来就
+    // 不新鲜（见 [NodeIPv6EgressStore.isFresh] 的口径）。
     final cached = NodeIPv6EgressRecord(
       status: node.ipv6Egress,
       probedAt: node.ipv6EgressAt ?? DateTime.fromMillisecondsSinceEpoch(0),
     );
-    if (NodeIPv6EgressStore.isFresh(cached, DateTime.now())) return;
+    if (node.ipv6Egress == NodeIPv6Egress.hasIPv6 &&
+        NodeIPv6EgressStore.isFresh(cached, DateTime.now())) {
+      return;
+    }
     if (!probeV6Allowed) return;
-    final probe = await api.proxyDelayDetailed(
+    // 备用池拨测（0.1.47）：按顺序试 [ClashApiClient.ipv6SpeedTestUrls]，
+    // 第一个测出延迟就判 hasIPv6、立刻停，不再试后面的；某个地址
+    // 503/超时就试下一个。单个地址超时 3 秒（死地址不等它拖满）。
+    final pool = await api.proxyDelayPool(
       tag,
-      url: ClashApiClient.ipv6SpeedTestUrl,
-      timeout: _speedTestTimeout,
+      ClashApiClient.ipv6SpeedTestUrls,
+      timeout: _poolAttemptTimeout,
     );
+    final probe = pool.result;
     if (probe.ok) {
       node.ipv6Egress = NodeIPv6Egress.hasIPv6;
-    } else if (probe.failure == ProxyDelayFailure.failed) {
+    } else if (pool.allFailed) {
+      // 全部地址都 503（拨号失败）才判 noIPv6：五个是不同服务商、
+      // 不同网络的独立地址，全挂才说明节点真的没 v6 出口——单个
+      // 地址死过（ipv6.gstatic.com），不能凭它一个就判死刑。
       node.ipv6Egress = NodeIPv6Egress.noIPv6;
     } else {
+      // 说不清（混着超时/接口不可达）：不写，仍是 unknown，下次
+      // 再测。失败不缓存、不高频重试——下次测速才重测，不多花时间。
       return;
     }
     node.ipv6EgressAt = DateTime.now();
@@ -1395,8 +1456,10 @@ class NodesNotifier extends Notifier<NodesState> {
     );
     var tested = 0;
     // 0.1.46，P1-4：v6 探测的 ipv4_only 门控在批开始前算一次、整批
-    // 共用（见 [_batchDnsStrategy]）；批内不重算。
-    final probeV6Allowed = _batchDnsStrategy(allNodes) != 'ipv4_only';
+    // 共用（见 [_batchDnsDecision]）；批内不重算。0.1.47：策略是
+    // ipv4_only 且原因是选中节点被标无 v6 时，先临时重建成探测模式
+    // 再测（见 [_probeV6AllowedForBatch]），不然失败结论永远翻不了身。
+    final probeV6Allowed = await _probeV6AllowedForBatch(allNodes);
     for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
       final batch = targets.skip(i).take(_speedTestConcurrency).toList();
       await Future.wait(
@@ -1471,7 +1534,9 @@ class NodesNotifier extends Notifier<NodesState> {
     );
     try {
       // 0.1.46，P1-4：单节点也按批开始前的策略算一次门控（与批量同口径）。
-      final probeV6Allowed = _batchDnsStrategy(nodes) != 'ipv4_only';
+      // 0.1.47：ipv4_only 且原因是选中节点被标无 v6 时，先临时重建
+      // 成探测模式再测（见 [_probeV6AllowedForBatch]）。
+      final probeV6Allowed = await _probeV6AllowedForBatch(nodes);
       await _testOneNode(
         node,
         nodes,
@@ -1560,18 +1625,19 @@ class NodesNotifier extends Notifier<NodesState> {
     // 计时（2026-11-26 0.1.2 根因 A）：REALITY 节点 1 秒内就
     // 503，说明握手根本没建起来（核心版本问题），不是节点慢。
     final stopwatch = Stopwatch()..start();
-    var result = await api.proxyDelayDetailed(
+    // v4 测速走备用池（0.1.47）：按顺序试 [ClashApiClient
+    // .speedTestUrls]，第一个测出延迟就返回，不再试后面的；单个
+    // 地址超时 3 秒（死地址不等它拖满，原来单地址 10 秒那档太慢）。
+    // 池子本身就是重试——0.1.2 那次“超时重试一次”不用再单拎出来：
+    // 第一个地址超时（冷拨号丢包）就试下一个地址，同样是全新拨号，
+    // 第二次往往能通；快速 503（拨号失败）也不用等，池子直接试下
+    // 一个地址。全部失败时返回最后一次的结果，失败原因照旧按回码分。
+    final pool = await api.proxyDelayPool(
       tag,
-      timeout: _speedTestTimeout,
+      ClashApiClient.speedTestUrls,
+      timeout: _poolAttemptTimeout,
     );
-    // 只在超时失败时重试一次（立即重试）：冷拨号一次丢包就越线，
-    // 第二次往往能通；快速 503（拨号失败）不重试——重试也一样失败。
-    if (result.failure == ProxyDelayFailure.timeout) {
-      result = await api.proxyDelayDetailed(
-        tag,
-        timeout: _speedTestTimeout,
-      );
-    }
+    final result = pool.result;
     stopwatch.stop();
     if (result.delay == null) {
       node.latencyFailed = true;
@@ -1592,6 +1658,11 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyMs = result.delay;
       node.latencyAt = DateTime.now();
       await _persistSpeedResult(node);
+      // v4 结果先推给界面（0.1.47，不挡显示）：v6 探测在后台跑，
+      // 批内 `_testOneNode` 没返回前界面看不到新延迟——先推一次
+      // state，v4 延迟立刻显示，探测跑完再推一次（批尾的
+      // copyWith 照常）。节点切换也不挡：探测是异步的，不占 UI 线程。
+      state = state.copyWith(nodes: List.of(nodes));
       // v4 测通后再测一次 v6 出口（0.1.46，P1-4）：只测通了的节点，
       // 失败的节点不测（v4 都不通，v6 结果没意义）；探测本身不影响
       // 延迟结果（失败/跳过时不写，仍是 unknown）。
