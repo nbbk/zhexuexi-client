@@ -90,10 +90,10 @@ enum ProbeRebuildResult {
   /// 不用重建（已是探测模式，或核心没在跑）。
   notNeeded,
 
-  /// 已重建，且 Clash API 已回来——可以开始测速。
+  /// 已重建，且延迟接口已就绪——可以开始测速。
   ready,
 
-  /// 重建后控制接口在预算内没回来——调用方须立刻恢复正常配置、
+  /// 重建后延迟接口在预算内没回来——调用方须立刻恢复正常配置、
   /// 整批按失败标原因，不许发 delay 调用。
   apiNotBack,
 }
@@ -120,10 +120,14 @@ class CoreService {
     this.probeTimeout = const Duration(seconds: 10),
     this.probeWarmup = const Duration(seconds: 2),
     this.probeRetryDelay = const Duration(seconds: 2),
-    // 探测模式重建后等 Clash API 回来的预算（0.1.50）：serviceReload
-    // 是重启，接口要一会儿才回来；默认 10 秒，与启动探活的口径一致；
-    // 测试可传短预算，不用真等 10 秒。
-    this.controlApiWaitTimeout = const Duration(seconds: 10),
+    // 延迟接口就绪门预算（0.1.51）：重建后等延迟接口真正能用，
+    // 默认 15 秒；测试可传短预算，不用真等 15 秒。见
+    // [_waitForDelayApi]：/version 通不代表延迟接口能用。
+    this.delayGateTimeout = const Duration(seconds: 15),
+    // 就绪门第一段“等旧进程走开”的上限（0.1.51）：重启是异步的，
+    // 旧进程可能还在占着 9090 应答；3 秒内没见它掉线，就当重启
+    // 已经做完（重建闪断本来就只有 1–2 秒）；测试可传短预算。
+    this.delayGateSettleCap = const Duration(seconds: 3),
     Future<bool> Function()? realTrafficProbe,
     // 0.1.9 采样时序（见 [_startSampling] 的注释）：默认每 20 秒
     // 采一次、环形缓冲只留最近 90 条（≈30 分钟），测试可传短间隔。
@@ -239,8 +243,11 @@ class CoreService {
   /// 拨测失败后、重试前的等待（默认 2 秒）。
   final Duration probeRetryDelay;
 
-  /// 探测模式重建后等 Clash API 回来的预算（0.1.50，见构造函数注释）。
-  final Duration controlApiWaitTimeout;
+  /// 延迟接口就绪门预算（0.1.51，见构造函数注释）。
+  final Duration delayGateTimeout;
+
+  /// 就绪门第一段“等旧进程走开”的上限（0.1.51，见构造函数注释）。
+  final Duration delayGateSettleCap;
 
   /// delay 通过后的真实流量复核（可注入 fake 做测试；不注入时走
   /// [_probeRealTraffic] 的真实现）。
@@ -608,9 +615,9 @@ class CoreService {
   /// noIPv6 标记（不是出口优先‘关闭’）”时调——“关闭”是用户显式
   /// 关 v6，必须尊重，不探测。没 apply 过、没选中节点、选中节点
   /// 在列表里找不到、或选中节点当前不是 noIPv6 时返回
-  /// [ProbeRebuildResult.notNeeded]；重建成功且 Clash API 回来
-  /// 后返回 [ProbeRebuildResult.ready]；重建后接口在预算内没回
-  /// 来返回 [ProbeRebuildResult.apiNotBack]（调用方须立刻恢复
+  /// [ProbeRebuildResult.notNeeded]；重建成功且延迟接口就绪门
+  /// 通过后返回 [ProbeRebuildResult.ready]；重建后接口在预算内
+  /// 没回来返回 [ProbeRebuildResult.apiNotBack]（调用方须立刻恢复
   /// 正常配置、整批按失败处理，不许发 delay 调用）。
   Future<ProbeRebuildResult> rebuildConfigForProbe(
     String? selectedNodeName,
@@ -653,29 +660,82 @@ class CoreService {
     //（Windows 测量核心路径下核心本身就是停着的，测速走独立测量核心
     // 的会话，等 9090 只会白白拖满预算再误判 apiNotBack）。
     if (_status != CoreStatus.started) return ProbeRebuildResult.ready;
-    // 0.1.50：serviceReload 是重启，Clash API 要一会儿才回来；
-    // 不等它就发 delay 调用，全撞上接口未起——0.1.49 真机 12 个
-    // “核心没有响应”的根因。等回来再返回 ready，超时返回
-    // apiNotBack，调用方恢复正常配置、整批按失败处理。
-    return await _waitForControlApi()
+    // 0.1.51：/version 通不代表延迟接口能用——重启是异步的，旧进程
+    // 还在占着 9090 应答时 0.1.50 的轮询就返回 ready，批量 delay
+    // 调用正好撞上新旧交接全被拒（0.1.50 真机 12 个“核心没有响应”
+    // 的根因）。改成延迟接口就绪门：一次真实延迟拨测拿到确定性
+    // 结果才算就绪（见 [_waitForDelayApi]）。
+    return await _waitForDelayApi()
         ? ProbeRebuildResult.ready
         : ProbeRebuildResult.apiNotBack;
   }
 
-  /// 轮询 Clash API 直到通（GET /version），或预算用完。
+  /// 重建后等延迟接口就绪（0.1.51）：一次真实延迟拨测拿到确定性
+  /// 结果才算就绪，/version 通不算数。
   ///
-  /// 0.1.50：探测模式重建（serviceReload＝重启）后用；与启动探活
-  /// 同款口径（200ms 一拍、默认 10 秒），预算走
-  /// [controlApiWaitTimeout]，测试可注入短预算。
-  Future<bool> _waitForControlApi() async {
-    final deadline = DateTime.now().add(controlApiWaitTimeout);
-    while (DateTime.now().isBefore(deadline)) {
-      if (await _clashApi.ping(timeout: const Duration(seconds: 2))) {
-        return true;
+  /// 0.1.50 的洞：serviceReload 是异步重启，旧进程还在占着 9090
+  /// 应答 GET /version 时，轮询就返回 ready；批量 delay 调用随后
+  /// 撞上旧进程退出、新进程还没接管，全被拒（真机 12 个“核心没有
+  /// 响应”、且是直接出来的，不是慢慢超时）。所以分两段：
+  /// - 第一段（等旧进程走开，上限 [delayGateSettleCap]）：轮询
+  ///   /version，直到它掉线（旧进程走了）或上限到了（重启已经做完、
+  ///   应答的就是新进程；重建闪断本来就只有 1–2 秒）；
+  /// - 第二段：等 /version 通，再发一次真实延迟拨测（[probeTimeout]
+  ///   10 秒，启动探活同款）：拿到延迟值算就绪；拿到超时／未找到／
+  ///   失败这类非连接性失败也算就绪——服务器确实在服务延迟请求，
+  ///   只是该出站拨不通；只有连不上／没回音（api* 三档）才继续等。
+  /// 两段共用 [delayGateTimeout] 总预算；预算内始终打不开返回
+  /// false，调用方恢复正常配置、整批按失败处理。
+  Future<bool> _waitForDelayApi() async {
+    final deadline = DateTime.now().add(delayGateTimeout);
+    final tag = _delayGateTag();
+    if (tag == null) return false;
+    // 第一段：等旧进程走开。
+    final settleDeadline = DateTime.now().add(delayGateSettleCap);
+    while (DateTime.now().isBefore(settleDeadline) &&
+        DateTime.now().isBefore(deadline)) {
+      if (!await _clashApi.ping(timeout: const Duration(seconds: 2))) {
+        break;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    return await _clashApi.ping(timeout: const Duration(seconds: 2));
+    // 第二段：等接口通＋一次真实延迟拨测拿到确定性结果。
+    while (DateTime.now().isBefore(deadline)) {
+      if (await _clashApi.ping(timeout: const Duration(seconds: 2))) {
+        final probe = await _clashApi.proxyDelayDetailed(
+          tag,
+          timeout: probeTimeout,
+        );
+        if (probe.failure != ProxyDelayFailure.apiUnreachable &&
+            probe.failure != ProxyDelayFailure.apiTimeout &&
+            probe.failure != ProxyDelayFailure.apiError) {
+          return true;
+        }
+        debugPrint(
+          '[CoreService] 延迟接口就绪门：拨测仍是连接性失败 '
+          'failure=${probe.failure}，继续等',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    return false;
+  }
+
+  /// 就绪门拨测用的 tag：当前配置里 selector `Proxy` 的默认出站
+  /// （见 [_egressProbeTag]）；拿不到时回落到选中节点的出站 tag。
+  /// 都拿不到返回 null，调用方按接口没回来处理（不发 delay 调用）。
+  String? _delayGateTag() {
+    final probeTag = _egressProbeTag();
+    if (probeTag != null) return probeTag;
+    final nodes = _lastAppliedNodes;
+    final name = _lastSelectedNodeName;
+    if (nodes == null || name == null) return null;
+    for (final node in nodes) {
+      if (node.name == name) {
+        return SingboxConfigBuilder.tagForNode(nodes, node);
+      }
+    }
+    return null;
   }
 
   /// 选中节点的出口 v6 探测状态变了就重建配置（0.1.46，P1-4）。
@@ -1144,6 +1204,9 @@ class CoreService {
           '拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，'
               '建议换个节点或点「重新拨测」再试一次',
         ProxyDelayFailure.apiUnreachable => '控制接口无响应',
+        // 0.1.51：接口接了请求但没回音／回了怪东西，各给一句自己的原因。
+        ProxyDelayFailure.apiTimeout => '控制接口响应超时',
+        ProxyDelayFailure.apiError => '控制接口返回异常',
         _ => '拨测失败，可能是 DNS 或节点不通',
       };
 

@@ -31,6 +31,7 @@ class DiagnosticsReportInput {
     this.probeError,
     this.probeAt,
     this.nodesErrorMessage,
+    this.speedTestError,
     this.configSnapshot,
     this.connectionChains,
     this.timeline,
@@ -95,6 +96,11 @@ class DiagnosticsReportInput {
   /// 节点列表最近一次拉取失败的原因（没有时为 null）。
   final String? nodesErrorMessage;
 
+  /// 最近一次测速失败的原因（0.1.51：重建后延迟接口没回来、或整批
+  /// 恢复失败时写进这里；没有失败时为 null。诊断包不列逐节点原因，
+  /// 这一行就是下次再出问题时分清“接口死了还是拨号超时”的入口）。
+  final String? speedTestError;
+
   /// 当前生成配置的 route/dns 段快照（JSON 文本，2026-11-26 0.1.2
   /// P0-4 诊断可见性；拿不到时为 null，不在报告里占行）。
   final String? configSnapshot;
@@ -153,6 +159,10 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
     if (input.connectionChains != null && input.connectionChains!.isNotEmpty)
       '实时连接：${input.connectionChains!.join('；')}',
     '最近错误：${errors.isEmpty ? '无' : errors.join('；')}',
+    // 0.1.51：最近一次测速失败的原因（重建后延迟接口没回来、恢复
+    // 失败等）单列一行——只看“最近错误”分不清测速失败是接口死了
+    // 还是拨号超时；没失败时不占行。
+    if (input.speedTestError != null) '测速失败：${input.speedTestError}',
     // 0.1.3 D 路修复 2：启动探活状态单列一行——探活失败不翻
     // CoreStatus.error，状态仍显示“运行中”，不写这一行就看不
     // 出“运行中但流量不通”。

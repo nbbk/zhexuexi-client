@@ -81,16 +81,34 @@ class EgressCheckNotifier extends Notifier<EgressCheckState> {
   /// 跑完写新结果；异常（理论上到不了，service 内部已吞掉单路
   /// 失败）时只清检测中标记。重复调用直接返回，不并行跑两轮。
   /// [service] 只给测试注入 fake 用，平时不传。
+  ///
+  /// [selectedNodeTag]／[alignSelector]（0.1.51）：检测前把选择器
+  /// 运行时选中同步回界面选中节点——自检走 mixed 入站，跟的是
+  /// Proxy 选择器当前实际选中的出站；选择器可能与界面选中脱节
+  /// （16:32 诊断包：界面选 9929-reality，选择器当前停在美国01-
+  /// hy2-443-v6-A，自检就显示了美国01 的 v6；9929 本来没 v6，
+  /// 正确结果是 v6 显示“无”）。选择器本就该跟随选中，对齐本身
+  /// 不算改路由。对齐失败也不阻塞检测：fetch 会按实际走的出站
+  /// 出结果。核心没跑时不同步（没有选择器可同步，直连检测）。
   Future<void> check({
     required bool coreRunning,
     required String? nodeKey,
     int mixedPort = 2080,
     ({String username, String password})? proxyCredentials,
     EgressCheckService? service,
+    String? selectedNodeTag,
+    Future<bool> Function(String tag)? alignSelector,
   }) async {
     if (state.checking) return;
     state = EgressCheckState(nodeKey: nodeKey, checking: true);
     try {
+      if (coreRunning && selectedNodeTag != null && alignSelector != null) {
+        try {
+          await alignSelector(selectedNodeTag);
+        } catch (_) {
+          // 尽力对齐，不阻塞检测。
+        }
+      }
       final result = await (service ?? EgressCheckService()).check(
         coreRunning: coreRunning,
         mixedPort: mixedPort,

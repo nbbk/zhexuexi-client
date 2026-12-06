@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zhexuexi_client/core/egress_preference.dart';
@@ -613,6 +614,106 @@ void main() {
       final result = await service.check(coreRunning: true);
       expect(result.ipv4, isNull);
       expect(result.ipv6, isNull);
+    });
+  });
+
+  group('EgressCheckNotifier（0.1.51：自检前把选择器对齐到界面选中节点）', () {
+    EgressCheckService serviceWithOrder(List<String> order) {
+      return EgressCheckService(
+        httpClientFactory: () {
+          order.add('fetch');
+          return _FakeHttpClient({
+            EgressCheckService.ipv4Url:
+                _FakeHttpResponse(200, '203.0.113.9'),
+            EgressCheckService.ipv6Url: _FakeHttpResponse(200, '2001:db8::9'),
+          });
+        },
+      );
+    }
+
+    test('核心在跑：先对齐选择器、再 fetch，顺序不能反', () async {
+      final order = <String>[];
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(egressCheckProvider.notifier);
+      await notifier.check(
+        coreRunning: true,
+        nodeKey: 'k',
+        service: serviceWithOrder(order),
+        selectedNodeTag: '甲-直连',
+        alignSelector: (tag) async {
+          order.add('align:$tag');
+          return true;
+        },
+      );
+      // 对齐必须发生在第一次 fetch 之前——不然自检量的是选择器
+      // 旧值（别的节点的出口）。
+      expect(order.first, 'align:甲-直连');
+      expect(order.where((e) => e == 'fetch').length, 2);
+      final state = container.read(egressCheckProvider);
+      expect(state.result?.ipv4, '203.0.113.9');
+      expect(state.result?.ipv6, '2001:db8::9');
+      expect(state.result?.viaTunnel, isTrue);
+      expect(state.nodeKey, 'k');
+    });
+
+    test('对齐失败（抛错）也不阻塞检测', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(egressCheckProvider.notifier);
+      await notifier.check(
+        coreRunning: true,
+        nodeKey: 'k',
+        service: serviceWithOrder([]),
+        selectedNodeTag: '甲-直连',
+        alignSelector: (tag) async => throw StateError('模拟对齐失败'),
+      );
+      final state = container.read(egressCheckProvider);
+      expect(state.result?.ipv4, '203.0.113.9');
+      expect(state.checking, isFalse);
+    });
+
+    test('核心没跑：不对齐（直连检测没有选择器可同步）', () async {
+      final aligned = <String>[];
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(egressCheckProvider.notifier);
+      await notifier.check(
+        coreRunning: false,
+        nodeKey: 'k',
+        service: serviceWithOrder([]),
+        selectedNodeTag: '甲-直连',
+        alignSelector: (tag) async {
+          aligned.add(tag);
+          return true;
+        },
+      );
+      expect(aligned, isEmpty);
+      expect(
+        container.read(egressCheckProvider).result?.viaTunnel,
+        isFalse,
+      );
+    });
+
+    test('没传 tag：不对齐', () async {
+      final aligned = <String>[];
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(egressCheckProvider.notifier);
+      await notifier.check(
+        coreRunning: true,
+        nodeKey: 'k',
+        service: serviceWithOrder([]),
+        alignSelector: (tag) async {
+          aligned.add(tag);
+          return true;
+        },
+      );
+      expect(aligned, isEmpty);
+      expect(
+        container.read(egressCheckProvider).result?.ipv4,
+        '203.0.113.9',
+      );
     });
   });
 }

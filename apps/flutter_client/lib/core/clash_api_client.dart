@@ -91,8 +91,17 @@ class DnsQueryResult {
   final String? error;
 }
 enum ProxyDelayFailure {
-  /// 连不上 Clash API（核心没起、端口没监听、请求超时）。
+  /// 连不上 Clash API（核心没起、端口没监听、连接被拒/重置）：
+  /// 接口已死。
   apiUnreachable,
+
+  /// Dart 侧等响应超时（0.1.51）：接口接了请求，但在预算＋5 秒
+  /// 内没回——接口活着但没回音，不是接口已死；诊断里一眼分得清。
+  apiTimeout,
+
+  /// 往返里其他异常（0.1.51）：HttpException、响应体不是 JSON
+  /// 等——接口有响应但不正常，也不是拨号失败。
+  apiError,
 
   /// 404：核心里没有这个出站。
   notFound,
@@ -264,7 +273,8 @@ class ClashApiClient {
   /// 返回第一个成功的结果；全部失败时返回最后一次的结果，并把
   /// [allFailed] 置 true 当且仅当每一次都是 503（拨号失败）——
   /// v6 池靠它区分“节点真的没 v6”（全 503）与“说不清”（混着超时/
-  /// 不可达，不写缓存）。404（没有这个出站）与核心不可达不是
+  /// 不可达，不写缓存）。404（没有这个出站）与核心接口层失败
+  /// （apiUnreachable／apiTimeout／apiError，0.1.51）不是
   /// 单个地址的问题，重试别的地址也没用，直接返回，不多试。
   Future<({ProxyDelayResult result, bool allFailed, int attempts})>
   proxyDelayPool(
@@ -287,8 +297,10 @@ class ClashApiClient {
       }
       last = r;
       if (r.failure == ProxyDelayFailure.notFound ||
-          r.failure == ProxyDelayFailure.apiUnreachable) {
-        // 出站不存在 / 核心没响应：换地址也没用，直接回，不多试；
+          r.failure == ProxyDelayFailure.apiUnreachable ||
+          r.failure == ProxyDelayFailure.apiTimeout ||
+          r.failure == ProxyDelayFailure.apiError) {
+        // 出站不存在 / 核心接口层失败：换地址也没用，直接回，不多试；
         // 这不是“拨号失败”，不算进 allFailed。
         return (result: r, allFailed: false, attempts: attempts);
       }
@@ -317,13 +329,16 @@ class ClashApiClient {
 
   /// [proxyDelay] 的带原因版：测不到时 [ProxyDelayResult.failure]
   /// 说明是哪种失败（404 没有这个出站、408/504 超时、503 拨号失败、
-  /// 连不上是核心没响应），调用方据此写失败原因。
+  /// 连不上是核心没有响应、Dart 侧等响应超时是核心响应超时、其他
+  /// 往返异常是核心接口异常），调用方据此写失败原因。
   ///
   /// Dart 侧的 getUrl / 等响应超时必须是拨测预算＋5 秒，大于服务端
   /// 预算：服务端预算一到就回 408/504，Dart 必须等到那个响应；
   /// Dart 先超时会误报成 apiUnreachable（2026-11-26 启动拨测
   /// 预算放到 10 秒后这里跟着变成 15 秒，节点页手动测速仍是 5 秒
-  /// 预算、这里仍是 10 秒，各走各的预算）。
+  /// 预算、这里仍是 10 秒，各走各的预算）。0.1.51：读响应体也加
+  /// 同一个超时——服务端只发响应头不发体时，`join()` 不能无限等，
+  /// 超时同样记 apiTimeout，不让就绪门被一个半截响应挂住。
   Future<ProxyDelayResult> proxyDelayDetailed(
     String proxyName, {
     Duration timeout = const Duration(seconds: 5),
@@ -339,7 +354,10 @@ class ClashApiClient {
       final httpTimeout = timeout + const Duration(seconds: 5);
       final request = await client.getUrl(uri).timeout(httpTimeout);
       final response = await request.close().timeout(httpTimeout);
-      final body = await response.transform(utf8.decoder).join();
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(httpTimeout);
       if (response.statusCode == HttpStatus.notFound) {
         return const ProxyDelayResult(failure: ProxyDelayFailure.notFound);
       }
@@ -361,9 +379,21 @@ class ClashApiClient {
         return const ProxyDelayResult(failure: ProxyDelayFailure.failed);
       }
       return ProxyDelayResult(delay: delay.toInt());
-    } catch (_) {
+    } on SocketException {
+      // 连不上：端口没监听、连接被拒/重置——接口已死。
       return const ProxyDelayResult(
         failure: ProxyDelayFailure.apiUnreachable,
+      );
+    } on TimeoutException {
+      // Dart 侧超时：接口接了请求但在预算内没回——接口活着但没回音。
+      return const ProxyDelayResult(
+        failure: ProxyDelayFailure.apiTimeout,
+      );
+    } on Object {
+      // 其他往返异常（HttpException、响应体不是 JSON 等）：
+      // 接口有响应但不正常，不是拨号失败。
+      return const ProxyDelayResult(
+        failure: ProxyDelayFailure.apiError,
       );
     } finally {
       client.close();

@@ -194,6 +194,7 @@ class _FakeClashApi extends ClashApiClient {
   @override
   Future<bool> ping({Duration timeout = const Duration(seconds: 2)}) async {
     pingCalls++;
+    if (pingQueue.isNotEmpty) return pingQueue.removeAt(0);
     return pingResult;
   }
 
@@ -206,9 +207,22 @@ class _FakeClashApi extends ClashApiClient {
     delayCalls++;
     delayTags.add(proxyName);
     lastDelayTimeout = timeout;
+    if (delayAlwaysUnreachable) {
+      return const ProxyDelayResult(
+        failure: ProxyDelayFailure.apiUnreachable,
+      );
+    }
     if (delayQueue.isNotEmpty) return delayQueue.removeAt(0);
     return delayResult;
   }
+
+  /// 0.1.51：就绪门要能模拟“旧进程还在应答、后来掉了、新进程
+  /// 上来”的时序——ping 按队列回，队空了回 [pingResult]。
+  final List<bool> pingQueue = [];
+
+  /// 0.1.51：延迟拨测始终连不上（接口没起来），就绪门据此判
+  /// apiNotBack。
+  bool delayAlwaysUnreachable = false;
 
   String? get lastDelayTag => delayTags.isEmpty ? null : delayTags.last;
 }
@@ -322,7 +336,8 @@ void main() {
     GeoipDatabase? geoipDatabase,
     HopPortStore? hopPortStore,
     NodeIPv6EgressStore? ipv6EgressStore,
-    Duration controlApiWaitTimeout = const Duration(seconds: 10),
+    Duration delayGateTimeout = const Duration(seconds: 15),
+    Duration delayGateSettleCap = const Duration(seconds: 3),
   }) => CoreService(
     plugin: plugin,
     validator: validator,
@@ -339,7 +354,8 @@ void main() {
     geoipDatabase: geoipDatabase ?? fakeGeoip,
     hopPortStore: hopPortStore,
     ipv6EgressStore: ipv6EgressStore,
-    controlApiWaitTimeout: controlApiWaitTimeout,
+    delayGateTimeout: delayGateTimeout,
+    delayGateSettleCap: delayGateSettleCap,
   );
 
   group('applyNodes', () {
@@ -491,7 +507,7 @@ void main() {
     });
   });
 
-  group('rebuildConfigForProbe（0.1.47：探测模式重建；0.1.50：返回枚举、重建后等接口）', () {
+  group('rebuildConfigForProbe（0.1.47：探测模式重建；0.1.50：返回枚举、重建后等接口；0.1.51：延迟接口就绪门）', () {
     test('没 apply 过：直接 notNeeded，不重建', () async {
       final service = makeService();
       expect(
@@ -566,7 +582,8 @@ void main() {
       final store = _FakeIPv6EgressStore();
       final service = makeService(
         ipv6EgressStore: store,
-        controlApiWaitTimeout: const Duration(milliseconds: 300),
+        delayGateTimeout: const Duration(milliseconds: 300),
+        delayGateSettleCap: const Duration(milliseconds: 50),
       );
       await service.init();
       plugin.emit(const ProxyStarted());
@@ -588,19 +605,30 @@ void main() {
       );
       // 接口始终不通：重建本身成功（探测模式已写盘、记回 unknown），
       // 但等不到接口回来——调用方须按失败处理、恢复正常配置。
+      // 0.1.51：/version 一直不通时就绪门连延迟拨测都不发（第二段
+      // 只在 ping 通后才拨）。delayCalls 不能断言为 0：后台启动
+      // 拨测（_verifyAfterStart）与门共用同一个 fake 接口，apply
+      // 时已拨过 3 次；门没发过拨测由 ping 从没通上推出——第二段
+      // 的拨测只在 ping 通后才发。ping 只门会调（启动拨测只调
+      // delay），所以 pingCalls 是门的专属计数：第一段 1 次（掉线
+      // 即停）＋第二段 2 次（300ms 预算、200ms 一拍）。
       fakeApi.pingResult = false;
       expect(
         await service.rebuildConfigForProbe('甲-直连'),
         ProbeRebuildResult.apiNotBack,
       );
-      expect(fakeApi.pingCalls, greaterThan(0));
+      expect(fakeApi.pingCalls, 3);
       expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
       service.dispose();
     });
 
     test('核心在跑、重建后接口回来：返回 ready', () async {
       final store = _FakeIPv6EgressStore();
-      final service = makeService(ipv6EgressStore: store);
+      final service = makeService(
+        ipv6EgressStore: store,
+        delayGateTimeout: const Duration(seconds: 5),
+        delayGateSettleCap: const Duration(milliseconds: 50),
+      );
       await service.init();
       plugin.emit(const ProxyStarted());
       await _pumpEvents();
@@ -619,11 +647,149 @@ void main() {
         ),
         isTrue,
       );
+      // 0.1.51：就绪门不是“/version 通了就行”——必须先发一次真实
+      // 延迟拨测（对 Proxy 默认出站、10 秒预算）拿到确定性结果。
+      // ping 只门会调：第一段 1 次（通着，200ms 后到上限退出）＋
+      // 第二段 1 次（通了就拨测、拿到 123 即 ready），共 2 次。
+      // delayCalls 不断言精确值：后台启动拨测与门共用 fake 接口，
+      // 次数含后台的；门拨过由 lastDelayTag／lastDelayTimeout 佐证。
       expect(
         await service.rebuildConfigForProbe('甲-直连'),
         ProbeRebuildResult.ready,
       );
-      expect(fakeApi.pingCalls, 1);
+      expect(fakeApi.pingCalls, 2);
+      expect(fakeApi.lastDelayTag, '甲-直连');
+      expect(fakeApi.lastDelayTimeout, const Duration(seconds: 10));
+      service.dispose();
+    });
+
+    test('旧进程还在应答时不算就绪：ping 先通后断再通，延迟拨测后才 ready（0.1.51）', () async {
+      // 0.1.50 的洞：重启是异步的，旧进程还在占着 9090 应答
+      // /version 时轮询就返回 ready，批量 delay 调用正好撞上新旧
+      // 交接全被拒。就绪门必须先看到接口掉线（旧进程走了），再等
+      // 它回来、并用一次真实延迟拨测确认——光 ping 通不算数。
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(
+        ipv6EgressStore: store,
+        delayGateTimeout: const Duration(seconds: 10),
+        delayGateSettleCap: const Duration(seconds: 2),
+      );
+      await service.init();
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      expect(service.status, CoreStatus.started);
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.noIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      // 时序：ping 通、通、断（旧进程走了）、通（新进程上来了）。
+      fakeApi.pingQueue.addAll([true, true, false, true]);
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.ready,
+      );
+      // 关键断言：门必须看到接口掉线再回来——ping 只门会调，4 次
+      // 正好是第一段 3 次（通、通、断）＋第二段 1 次（通了拨测）。
+      // 0.1.50 的轮询会在第 1 次 ping 通时就返回 ready（pingCalls
+      // 会是 1），那正是本测试要堵的洞。delayCalls 不断言精确值
+      // （后台启动拨测共用 fake 接口，见上一个测试的注释）。
+      expect(fakeApi.pingCalls, 4);
+      expect(fakeApi.lastDelayTag, '甲-直连');
+      service.dispose();
+    });
+
+    test('延迟拨测始终连不上：ping 通但 delay 全是 apiUnreachable → apiNotBack（0.1.51）', () async {
+      // /version 通不代表延迟接口能用：延迟拨测每次都连不上时，
+      // 就绪门不能放行，调用方须恢复正常配置、整批按失败处理。
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(
+        ipv6EgressStore: store,
+        delayGateTimeout: const Duration(milliseconds: 300),
+        delayGateSettleCap: const Duration(milliseconds: 50),
+      );
+      await service.init();
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      expect(service.status, CoreStatus.started);
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.noIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      fakeApi.delayAlwaysUnreachable = true;
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.apiNotBack,
+      );
+      // ping 只门会调：第一段 1 次＋第二段 1 次（通了拨测、仍是
+      // apiUnreachable，200ms 后到 300ms 预算退出），共 2 次。
+      expect(fakeApi.pingCalls, 2);
+      expect(fakeApi.delayCalls, greaterThan(0));
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
+      service.dispose();
+    });
+
+    test('延迟拨测回超时（拨号失败）也算就绪（0.1.51）', () async {
+      // 确定性结果不只是“测到延迟”：服务器回了 408（该出站拨号
+      // 超时）同样证明延迟接口在服务——只是该出站拨不通，批该跑还
+      // 是跑，各节点按真实结果标。
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(
+        ipv6EgressStore: store,
+        delayGateTimeout: const Duration(seconds: 5),
+        delayGateSettleCap: const Duration(milliseconds: 50),
+      );
+      await service.init();
+      plugin.emit(const ProxyStarted());
+      await _pumpEvents();
+      expect(service.status, CoreStatus.started);
+      final node = _node('甲-直连');
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.noIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      // 粘性改拨测结果（不用 delayQueue：队列会被重建里 applyNodes
+      // 触发的后台启动拨测先消费掉，门拿到的就不是超时了；粘性值
+      // 下门那次拨测必回超时）。门只在拨测后才返回 true，所以
+      // ready 本身就证明门拨过且拿到的是这个确定性超时。
+      fakeApi.delayResult = const ProxyDelayResult(
+        failure: ProxyDelayFailure.timeout,
+      );
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.ready,
+      );
+      expect(fakeApi.pingCalls, 2);
+      expect(fakeApi.lastDelayTag, '甲-直连');
+      expect(fakeApi.lastDelayTimeout, const Duration(seconds: 10));
       service.dispose();
     });
   });

@@ -15,6 +15,7 @@ import '../../core/core_provider.dart';
 import '../../core/node_model.dart';
 import '../../core/routing_mode.dart';
 import '../../core/singbox_core.dart';
+import '../../core/singbox_config.dart';
 import '../../core/userinfo.dart';
 import '../../services/announcement_service.dart';
 import '../../services/config_rebuild.dart';
@@ -176,12 +177,27 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 重复点；两路各 5 秒超时，失败的那族显示“无”，不拖另一路。
   Future<void> _onEgressCheck() async {
     final lan = ref.read(lanProxyProvider);
-    final currentNode = ref.read(nodesProvider).selectedNode;
+    final nodesState = ref.read(nodesProvider);
+    final currentNode = nodesState.selectedNode;
+    // 0.1.51：自检前把选择器对齐到界面选中节点（见
+    // [EgressCheckNotifier.check]）：选择器当前值可能与界面选中
+    // 脱节，自检走 mixed 入站跟的是选择器当前值，脱节时量的是别的
+    // 节点的出口。自动选择开着时同样适用——后台重测改选是调
+    // selectNode 更新选中，选中本身就是自动选中的那个。
+    final selectedTag = currentNode == null
+        ? null
+        : SingboxConfigBuilder.selectorTagForNode(
+            nodesState.nodes,
+            currentNode,
+          );
     await ref.read(egressCheckProvider.notifier).check(
           coreRunning: _status == CoreStatus.started,
           nodeKey: currentNode?.dedupKey,
           mixedPort: lan.port,
           proxyCredentials: lan.authCredentials,
+          selectedNodeTag: selectedTag,
+          alignSelector: (tag) =>
+              ref.read(clashApiClientProvider).selectProxy('Proxy', tag),
         );
   }
 

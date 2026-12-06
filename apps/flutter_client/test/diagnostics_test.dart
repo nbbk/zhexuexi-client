@@ -6,6 +6,7 @@ DiagnosticsReportInput _input({
   String? currentNodeName,
   String? coreLastError,
   String? nodesErrorMessage,
+  String? speedTestError,
   DateTime? probeAt,
 }) {
   return DiagnosticsReportInput(
@@ -24,6 +25,7 @@ DiagnosticsReportInput _input({
     autoUpdateEnabled: true,
     coreLastError: coreLastError,
     nodesErrorMessage: nodesErrorMessage,
+    speedTestError: speedTestError,
     probeAt: probeAt,
   );
 }
@@ -76,6 +78,15 @@ void main() {
       final report = buildDiagnosticsReport(_input());
       expect(report, isNot(contains('当前配置 route/dns：')));
       expect(report, isNot(contains('实时连接：')));
+    });
+
+    test('0.1.51：测速失败原因进诊断包（有值才占行）', () {
+      final report = buildDiagnosticsReport(
+        _input(speedTestError: '核心重建后延迟接口无响应，请稍后重试'),
+      );
+      expect(report, contains('测速失败：核心重建后延迟接口无响应'));
+      final clean = buildDiagnosticsReport(_input());
+      expect(clean, isNot(contains('测速失败：')));
     });
 
     test('0.1.3：探活失败进诊断包（D 路修复 2）', () {

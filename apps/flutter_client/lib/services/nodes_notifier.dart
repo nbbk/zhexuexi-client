@@ -888,10 +888,11 @@ class NodesNotifier extends Notifier<NodesState> {
     );
   }
 
-  /// 探测模式重建失败时的整批失败原因（0.1.50）：重建后控制接口
-  /// 在预算内没回来——不是节点的问题，不许按“核心没有响应”
-  /// 逐个标节点；整批只记这一句。
-  static const probeRebuildFailureReason = '核心重建后控制接口无响应，请稍后重试';
+  /// 探测模式重建失败时的整批失败原因（0.1.50；0.1.51 改成延迟
+  /// 接口口径：就绪门等的是延迟接口真正能用，不只是 /version 通）。
+  /// 重建后延迟接口在预算内没回来——不是节点的问题，不许按
+  /// “核心没有响应”逐个标节点；整批只记这一句。
+  static const probeRebuildFailureReason = '核心重建后延迟接口无响应，请稍后重试';
 
   /// 测速批开始前算 v6 探测能不能跑（0.1.47，P0；0.1.50 返回
   /// record：重建失败要和“不允许探测”区分开——重建失败是整批
@@ -1646,7 +1647,7 @@ class NodesNotifier extends Notifier<NodesState> {
     // 会被重启作废；且重建失败时整批不跑，warmup 也不发。
     final probe = await _probeV6AllowedForBatch(allNodes);
     if (probe.rebuildFailed) {
-      // 0.1.50：探测模式重建后控制接口没回来——整批不跑 delay 调用，
+      // 0.1.50：探测模式重建后延迟接口没回来——整批不跑 delay 调用，
       // 不许再出现 12 个“核心没有响应”；原因只记这一句。恢复由
       // 调用方的 finally（[_restoreProbeConfig]）做。
       for (final node in targets) {
@@ -1767,7 +1768,7 @@ class NodesNotifier extends Notifier<NodesState> {
       // 成探测模式再测（见 [_probeV6AllowedForBatch]）。
       final probe = await _probeV6AllowedForBatch(nodes);
       if (probe.rebuildFailed) {
-        // 0.1.50：重建后控制接口没回来——不发 delay 调用，只记原因。
+        // 0.1.50：重建后延迟接口没回来——不发 delay 调用，只记原因。
         node.latencyMs = null;
         node.latencyFailed = true;
         node.latencyFailureReason = probeRebuildFailureReason;
@@ -1888,6 +1889,11 @@ class NodesNotifier extends Notifier<NodesState> {
         ProxyDelayFailure.notFound => '节点不在运行配置里',
         ProxyDelayFailure.timeout => '超时不可达',
         ProxyDelayFailure.apiUnreachable => '核心没有响应',
+        // 0.1.51：Dart 侧等响应超时（接口接了请求但没回音）与
+        // 其他往返异常，各给一句自己的原因，不再全吞成“核心没有响应”——
+        // 诊断里一眼分得清是接口死了、接口没回音、还是接口回了怪东西。
+        ProxyDelayFailure.apiTimeout => '核心响应超时',
+        ProxyDelayFailure.apiError => '核心接口异常',
         // REALITY 节点 1 秒内就 503：握手瞬间被拒，极可能是
         // sing-box 1.14.4 的 REALITY ClientHello 缺
         // X25519MLKEM768 份额（sing-box#4520），不是节点慢。

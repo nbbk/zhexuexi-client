@@ -491,6 +491,79 @@ void main() {
     });
   });
 
+  group('proxyDelayDetailed 失败分类（0.1.51）', () {
+    /// 假服务器：接了请求但永远不回——Dart 侧超时（预算＋5 秒）
+    /// 先断，记 apiTimeout，不是 apiUnreachable。
+    Future<String> startSilentServer() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        // 故意不回：让客户端的 .timeout 先断。
+      });
+      return 'http://127.0.0.1:${server.port}';
+    }
+
+    /// 假服务器：200 但 body 不是 JSON——jsonDecode 抛错，
+    /// 记 apiError，不是 apiUnreachable（接口回了，只是回了怪东西）。
+    Future<String> startGarbageServer() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        try {
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('not-json');
+          await request.response.close();
+        } catch (_) {}
+      });
+      return 'http://127.0.0.1:${server.port}';
+    }
+
+    test('Dart 侧超时是 apiTimeout（不是 apiUnreachable）', () async {
+      final baseUrl = await startSilentServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      // 预算 100ms → Dart 侧 5.1 秒断；不要把预算设大，不然测试等太久。
+      final result = await client.proxyDelayDetailed(
+        'good-node',
+        timeout: const Duration(milliseconds: 100),
+      );
+      expect(result.delay, isNull);
+      expect(result.failure, ProxyDelayFailure.apiTimeout);
+    });
+
+    test('响应体不是 JSON 是 apiError（不是 apiUnreachable）', () async {
+      final baseUrl = await startGarbageServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final result = await client.proxyDelayDetailed('good-node');
+      expect(result.delay, isNull);
+      expect(result.failure, ProxyDelayFailure.apiError);
+    });
+
+    test('池子：apiError 立即短路，不重试别的地址', () async {
+      final baseUrl = await startGarbageServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        ['https://first.example/', 'https://second.example/'],
+      );
+      expect(result.ok, isFalse);
+      expect(result.failure, ProxyDelayFailure.apiError);
+      expect(allFailed, isFalse);
+      expect(attempts, 1);
+    });
+
+    test('池子：apiTimeout 立即短路，不重试别的地址', () async {
+      final baseUrl = await startSilentServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        ['https://first.example/', 'https://second.example/'],
+        timeout: const Duration(milliseconds: 100),
+      );
+      expect(result.ok, isFalse);
+      expect(result.failure, ProxyDelayFailure.apiTimeout);
+      expect(allFailed, isFalse);
+      expect(attempts, 1);
+    });
+  });
+
   group('0.1.2：10 秒预算、getConnections', () {
     test('proxyDelayDetailed：timeout=10000 发给服务端，Dart 侧等 15 秒', () async {
       // 服务端 11 秒后才回 200：Dart 侧超时是预算＋5 秒（15 秒），

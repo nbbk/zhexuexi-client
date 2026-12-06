@@ -617,6 +617,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         probeError: core.probeState.error,
         probeAt: core.probeState.at,
         nodesErrorMessage: nodesState.errorMessage,
+        // 0.1.51：最近一次测速失败的原因进诊断包（见
+        // [DiagnosticsReportInput.speedTestError]）。
+        speedTestError: nodesState.speedTestError,
         configSnapshot: configSnapshot,
         connectionChains: connectionChains,
         // 0.1.9 采样时序＋黑断时刻＋核心日志尾巴（CoreService 的
