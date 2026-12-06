@@ -36,7 +36,7 @@ class _StubNodesNotifier extends NodesNotifier {
   }
 
   @override
-  Future<bool> testAllSpeeds() async {
+  Future<bool> testAllSpeeds({bool forceRetest = false}) async {
     calls.add('test');
     return true;
   }
@@ -55,7 +55,11 @@ class _StubNodesNotifier extends NodesNotifier {
   Completer<bool>? testGroupGate;
 
   @override
-  Future<bool> testGroupSpeeds(String groupKey, List<Node> groupNodes) async {
+  Future<bool> testGroupSpeeds(
+    String groupKey,
+    List<Node> groupNodes, {
+    bool forceRetest = false,
+  }) async {
     testGroupCalls++;
     lastGroupKey = groupKey;
     lastGroupNodes = groupNodes;

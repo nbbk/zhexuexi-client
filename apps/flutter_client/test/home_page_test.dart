@@ -231,7 +231,7 @@ class _PickerStubNodesNotifier extends _StubNodesNotifier {
   }
 
   @override
-  Future<bool> testAllSpeeds() async {
+  Future<bool> testAllSpeeds({bool forceRetest = false}) async {
     testAllCalls++;
     if (testAllGate != null) {
       final ok = await testAllGate!.future;
@@ -250,7 +250,11 @@ class _PickerStubNodesNotifier extends _StubNodesNotifier {
   }
 
   @override
-  Future<bool> testGroupSpeeds(String groupKey, List<Node> groupNodes) async {
+  Future<bool> testGroupSpeeds(
+    String groupKey,
+    List<Node> groupNodes, {
+    bool forceRetest = false,
+  }) async {
     testGroupCalls++;
     lastGroupKey = groupKey;
     state = state.copyWith(testingSpeed: true, testingGroupKey: groupKey);

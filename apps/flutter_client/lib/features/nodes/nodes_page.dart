@@ -123,6 +123,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           updated: s.lastUpdated,
           testedAt: s.speedTestAt,
           speedKind: s.speedTestKind,
+          directFallback: s.speedTestDirectFallback,
         ),
       ),
     );
@@ -162,6 +163,21 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                   // 测速中时这按钮变“取消测速”（0.1.49）：点一下停掉本轮
                   // （在途的单次拨测等它回来，不硬杀），已测出的结果保留，
                   // 没测到的还是“未测速”；进度还显示在按钮文案里。
+                  // 长按是“全部重测”（0.1.53）：不读组扫测 history，现拨
+                  // 全部节点——慢，但是最新；点一下仍是复用组扫测的快路。
+                  onLongPress: !hasNodes || structure.testing
+                      ? null
+                      : () async {
+                          final ok = await ref
+                              .read(nodesProvider.notifier)
+                              .testAllSpeeds(forceRetest: true);
+                          if (!ok && mounted) {
+                            final error = ref
+                                .read(nodesProvider)
+                                .speedTestError;
+                            if (error != null) _showSnack(error);
+                          }
+                        },
                   onPressed: !hasNodes
                       ? null
                       : structure.testing
@@ -225,7 +241,12 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               0,
             ),
             child: Text(
-              _speedHint(nodes, structure.testedAt, structure.speedKind),
+              _speedHint(
+                nodes,
+                structure.testedAt,
+                structure.speedKind,
+                directFallback: structure.directFallback,
+              ),
               style: TextStyle(
                 fontSize: 12,
                 color: appThemeTokensOf(context).secondaryText,
@@ -378,6 +399,21 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     }
   }
 
+  /// 组头“测速”长按＝只重测这一组（0.1.53“全部重测”的组内版）：
+  /// 现拨这一组的全部节点，不读组扫测 history；点一下仍是复用
+  /// 组扫测的快路。入口文案在节点页横幅的 modes 里写明。
+  Future<void> _retestGroup(String groupKey, List<Node> groupNodes) async {
+    final state = ref.read(nodesProvider);
+    if (state.testingSpeed || state.testingSingleNodeKey != null) return;
+    final ok = await ref
+        .read(nodesProvider.notifier)
+        .testGroupSpeeds(groupKey, groupNodes, forceRetest: true);
+    if (!ok && mounted) {
+      final error = ref.read(nodesProvider).speedTestError;
+      if (error != null) _showSnack(error);
+    }
+  }
+
   /// 正在更新的订阅组（分组键，见 [_subscriptionGroupKey]）：
   /// 只记在页面 State 里，更新完就清掉。
   final Set<String> _refreshingGroups = {};
@@ -403,21 +439,44 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 没测过时讲清这一点；测过后写明上次几点测的、是什么口径，
   /// 失败的按原因分开数。直连那句要讲清“开开关后再测为代理延迟”，
   /// 别让用户把直连数当成代理延迟用。
+  /// 0.1.53：复用的组扫测结果写明几个、最老多久前测的（口径是
+  /// http，比现拨低约一个往返）；回落直连测的写明“核心未启动，
+  /// 本次为直连测量”。
   String _speedHint(
     List<Node> nodes,
     DateTime? testedAt,
-    LatencyKind? speedKind,
-  ) {
+    LatencyKind? speedKind, {
+    required bool directFallback,
+  }) {
     const modes = '测速走核心的真实端到端拨测（代理延迟）；开关关着时 '
         'Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），'
-        '拨不通的节点显示失败。';
+        '拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。';
     if (testedAt == null) return modes;
     final kind = speedKind ?? LatencyKind.proxy;
     var text = kind == LatencyKind.direct
-        ? '上次测速 ${_formatTime(testedAt)} · 直连延迟'
-            '（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。'
+        ? directFallback
+              ? '上次测速 ${_formatTime(testedAt)} · 直连延迟'
+                  '（核心未启动，本次为直连测量，仅供参考；开开关、等核心启动后再测为代理延迟）。'
+              : '上次测速 ${_formatTime(testedAt)} · 直连延迟'
+                  '（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。'
         : '上次测速 ${_formatTime(testedAt)} · 代理延迟'
             '（走核心的真实端到端拨测）。';
+    // 0.1.53：复用的组扫测结果要写明——几个是组扫测的、最老是
+    // 多久前测的（口径 http，比现拨的 https 低约一个往返）。
+    final reused = nodes
+        .where((n) => n.latencyFromGroupHistory && n.latencyMs != null)
+        .toList();
+    if (reused.isNotEmpty) {
+      DateTime? oldest;
+      for (final node in reused) {
+        final at = node.latencyAt;
+        if (at != null && (oldest == null || at.isBefore(oldest))) {
+          oldest = at;
+        }
+      }
+      text += '其中 ${reused.length} 个为核心后台组扫测结果'
+          '（最老 ${_staleAgoText(oldest)}测的，口径是 http，比现拨低约一个往返）。';
+    }
     final failed = nodes.where((n) => n.latencyFailed).toList();
     if (failed.isNotEmpty) {
       final byReason = <String, int>{};
@@ -914,6 +973,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             }
           }),
           onTestGroup: () => _testGroup(groupKey, nodes),
+          onRetestGroup: () => _retestGroup(groupKey, nodes),
           onAutoSelectGroup: () => _autoSelectGroup(groupKey),
           refreshable: refreshable,
           refreshing: _refreshingGroups.contains(groupKey),
@@ -981,6 +1041,7 @@ class _GroupHeader extends ConsumerWidget {
     required this.expanded,
     required this.onTap,
     required this.onTestGroup,
+    required this.onRetestGroup,
     required this.onAutoSelectGroup,
     required this.refreshable,
     required this.refreshing,
@@ -995,6 +1056,10 @@ class _GroupHeader extends ConsumerWidget {
 
   /// 点“测速”只测这一组。
   final VoidCallback onTestGroup;
+
+  /// 长按“测速”只重测这一组（0.1.53）：现拨该组全部节点，不读
+  /// 组扫测 history。
+  final VoidCallback onRetestGroup;
 
   /// 点“自动选择”只在这一组里挑最快的。
   final VoidCallback onAutoSelectGroup;
@@ -1080,6 +1145,8 @@ class _GroupHeader extends ConsumerWidget {
             TextButton(
               onPressed:
                   (testingAny || refreshing) ? null : onTestGroup,
+              onLongPress:
+                  (testingAny || refreshing) ? null : onRetestGroup,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1154,6 +1221,7 @@ class _NodeRow extends ConsumerWidget {
           failed: current.latencyFailed,
           failureReason: current.latencyFailureReason,
           latencyAt: current.latencyAt,
+          latencyFromGroupHistory: current.latencyFromGroupHistory,
           selected: s.selectedNodeName == current.name,
           testingThis: s.testingSingleNodeKey == current.dedupKey,
           testingAll: s.testingSpeed,
@@ -1165,6 +1233,8 @@ class _NodeRow extends ConsumerWidget {
     final failed = live?.failed ?? node.latencyFailed;
     final failureReason = live?.failureReason ?? node.latencyFailureReason;
     final latencyAt = live?.latencyAt ?? node.latencyAt;
+    final latencyFromGroupHistory =
+        live?.latencyFromGroupHistory ?? node.latencyFromGroupHistory;
     // 0.1.25：过期（超过 30 分钟）的结果灰显。
     final stale = latencyMs != null && !SpeedResultStore.isFresh(latencyAt);
     final isSelected = live?.selected ?? false;
@@ -1327,6 +1397,7 @@ class _NodeRow extends ConsumerWidget {
                   testingAll: testingAll,
                   stale: stale,
                   latencyAt: latencyAt,
+                  latencyFromGroupHistory: latencyFromGroupHistory,
                 ),
                 // 详情/编辑：铅笔进详情页（OpenContainer 450ms）；
                 // 点铅笔只进详情、不选中（手势仲裁内层优先）。
@@ -1383,7 +1454,8 @@ String _staleAgoText(DateTime? at) {
 /// - 失败：只显示一个红色圆点，不再写“测速失败”四个字；
 /// - 没测过：灰字“未测速”；
 /// - 长按看 tooltip：测到的写明是代理延迟（走核心的真实端到端拨测），
-///   失败的写明原因（超时不可达 vs 其他连接失败）；
+///   失败的写明原因（超时不可达 vs 其他连接失败）；复用组扫测的
+///   （0.1.53）写明是几分钟前的组扫测结果（口径 http）；
 /// - 开关关着点了一样能测（0.1.29：先为测速拉起核心、不动主开关）。
 /// 只更新这一行的延迟，不重排列表。按压有 InkWell 反馈。
 /// 易变数据由 [_NodeRow] 传进来，不自己读整页状态。
@@ -1398,6 +1470,7 @@ class _LatencyChip extends ConsumerWidget {
     required this.testingAll,
     required this.stale,
     this.latencyAt,
+    this.latencyFromGroupHistory = false,
   });
 
   final Node node;
@@ -1419,6 +1492,10 @@ class _LatencyChip extends ConsumerWidget {
 
   /// 上次测到的时间（tooltip 写“多久前测的”用）。
   final DateTime? latencyAt;
+
+  /// 这次延迟是不是复用核心 urltest 组扫测的结果（0.1.53）：
+  /// tooltip 按它写明测量时间与 http 口径。
+  final bool latencyFromGroupHistory;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1467,6 +1544,10 @@ class _LatencyChip extends ConsumerWidget {
         : latencyMs != null
         ? stale
               ? '${_staleAgoText(latencyAt)}测的延迟（已过期），点一下重测'
+              : latencyFromGroupHistory
+              ? '组扫测结果：核心后台每 5 分钟测一次，'
+                  '${_staleAgoText(latencyAt)}测的（口径是 http，'
+                  '比现拨低约一个往返）；点一下只测这一个节点'
               : latencyKind == LatencyKind.direct
                   ? '直连延迟：开关未开时直连 TCP 握手量的，仅供参考；'
                       '开开关后再测为代理延迟'

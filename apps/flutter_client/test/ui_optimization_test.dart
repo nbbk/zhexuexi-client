@@ -31,7 +31,7 @@ class _StubNodesNotifier extends NodesNotifier {
   Future<void> bindAndRefresh(String link) async {}
 
   @override
-  Future<bool> testAllSpeeds() async => true;
+  Future<bool> testAllSpeeds({bool forceRetest = false}) async => true;
 
   @override
   Future<bool> autoSelect({String? groupKey}) async => true;

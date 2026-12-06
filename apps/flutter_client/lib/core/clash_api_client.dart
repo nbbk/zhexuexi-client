@@ -13,6 +13,19 @@ class TrafficSample {
   String toString() => 'TrafficSample(up=$up, down=$down)';
 }
 
+/// urltest 组扫测的一条成员历史（0.1.53 方案 A）：`GET /proxies` 里
+/// 每个出站的 `history` 最新一条——核心后台每 5 分钟扫测一次写下的
+/// 延迟与测量时间，批量测速复用它，省掉对每个节点现做冷拨测。
+class GroupHistoryEntry {
+  const GroupHistoryEntry({required this.delayMs, required this.measuredAt});
+
+  /// 组扫测量的延迟（毫秒）。
+  final int delayMs;
+
+  /// 这条成绩是什么时候测的（核心写下的时间戳）。
+  final DateTime measuredAt;
+}
+
 /// 切换 selector 出站失败的原因（不要一律报“核心没有响应”：
 /// 连不上与名字不在组里是两回事，界面提示要分清）。
 enum ProxySelectFailure {
@@ -316,6 +329,73 @@ class ClashApiClient {
       // 单个地址死过，不能凭它一个就判死刑。
     }
     return (result: last!, allFailed: allFailed, attempts: attempts);
+  }
+
+  /// 一次读回全部出站的 urltest 历史（0.1.53 方案 A）：`GET /proxies`。
+  ///
+  /// 返回 tag → 该出站 history 最新一条（延迟＋测量时间）；读不到／
+  /// 非 200／结构不对时返回 null——调用方当“没有组扫测结果”处理，
+  /// 全部走补拨（即今天的行为，不更差），不炸。
+  /// 上游 sing-box 1.14.4：每个出站的 `history` 是 0–1 条的数组
+  /// （`experimental/clashapi/proxies.go` 的 `proxyInfo`：有记录时
+  /// 放最新一条，没有时放空数组）；条目是 `{"time": RFC3339,
+  /// "delay": ms}`。`delay` 为 0 是 sing-box 的错误信号（与
+  /// /delay 的 error 口径一致），当无记录；时间戳解析失败的条目
+  /// 也丢掉——没有时间戳就没法判断新不新鲜。
+  Future<Map<String, GroupHistoryEntry>?> getProxiesHistory() async {
+    final client = _httpClientFactory();
+    try {
+      final uri = Uri.parse('$_baseUrl/proxies');
+      final request = await client
+          .getUrl(uri)
+          .timeout(const Duration(seconds: 10));
+      final response = await request
+          .close()
+          .timeout(const Duration(seconds: 10));
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode != HttpStatus.ok) return null;
+      final parsed = jsonDecode(body);
+      if (parsed is! Map<String, dynamic>) return null;
+      final proxies = parsed['proxies'];
+      if (proxies is! Map<String, dynamic>) return null;
+      final out = <String, GroupHistoryEntry>{};
+      for (final entry in proxies.entries) {
+        final value = entry.value;
+        if (value is! Map<String, dynamic>) continue;
+        final history = value['history'];
+        if (history is! List || history.isEmpty) continue;
+        // 上游只放最新一条；取 last 兜底。
+        final latest = history.last;
+        if (latest is! Map<String, dynamic>) continue;
+        final delay = latest['delay'];
+        if (delay is! num || delay <= 0) continue;
+        final measuredAt = _parseHistoryTime(latest['time']);
+        if (measuredAt == null) continue;
+        out[entry.key] =
+            GroupHistoryEntry(delayMs: delay.toInt(), measuredAt: measuredAt);
+      }
+      return out;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  /// 组扫测 history 条目的时间戳：上游写 RFC3339 字符串；数字兜底
+  /// （>1e12 当毫秒时间戳，否则当秒时间戳）。解析失败回 null。
+  static DateTime? _parseHistoryTime(Object? value) {
+    if (value is String) return DateTime.tryParse(value);
+    if (value is num) {
+      final ms = value > 1000000000000
+          ? value.toInt()
+          : (value * 1000).toInt();
+      return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
+    }
+    return null;
   }
 
   Future<int?> proxyDelay(

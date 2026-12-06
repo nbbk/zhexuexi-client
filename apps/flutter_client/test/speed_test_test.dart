@@ -350,6 +350,13 @@ void main() {
   late List<String> v6DelayNames;
   // 0.1.52：v6 探测的拖慢开关——让 v6 探测慢慢回，看批量等不等它。
   late Duration v6ApiDelay;
+  // 0.1.53 方案 A：`GET /proxies` 的假 history 表（tag → 延迟＋
+  // 测量时间）；null 表示这个端点 404（组扫测没在跑／读不到），
+  // 批量全走补拨（即 0.1.53 以前的行为）；非 null 时按表回
+  // `{"proxies": {tag: {"history": [{"time", "delay"}]}}}`。
+  // proxiesHistoryHits 记整表读了几次（全新鲜批量应只读 1 次）。
+  late Map<String, ({int delay, DateTime measuredAt})>? proxiesHistory;
+  late int proxiesHistoryHits;
   // 0.1.47：v4 备用池按地址模拟——v4DeadUrls 里的地址一律 503
   // （主地址死了，池子切下一个，节点照样测出延迟）。
   late Set<String> v4DeadUrls;
@@ -423,6 +430,23 @@ void main() {
     apiServer.listen((request) async {
       try {
         final segments = request.uri.pathSegments;
+        if (request.method == 'GET' &&
+            segments.length == 1 &&
+            segments[0] == 'proxies' &&
+            proxiesHistory != null) {
+          // 0.1.53 方案 A：整表读——tag → 最新一条 history
+          // （延迟＋RFC3339 时间戳）；上游只放最新一条，这里同款。
+          proxiesHistoryHits++;
+          final entries = proxiesHistory!.entries.map((e) {
+            final time = e.value.measuredAt.toUtc().toIso8601String();
+            return '"${e.key}":{"history":[{"time":"$time","delay":${e.value.delay}}]}';
+          }).join(',');
+          final response = request.response;
+          response.headers.contentType = ContentType.json;
+          response.write('{"proxies":{$entries}}');
+          await response.close();
+          return;
+        }
         if (request.method == 'GET' &&
             segments.length == 3 &&
             segments[0] == 'proxies' &&
@@ -580,6 +604,10 @@ void main() {
     v6DelayHits = 0;
     v6DelayNames = [];
     v6ApiDelay = Duration.zero;
+    // 0.1.53：组扫测 history 默认不回（端点 404＝没有组扫测结果），
+    // 各复用用例按需配这张表；整表读次数每用例从 0 数。
+    proxiesHistory = null;
+    proxiesHistoryHits = 0;
     // 0.1.47：备用池按地址模拟默认全通（没有死地址、没有挂起地址）。
     v4DeadUrls = {};
     v6DeadUrls = {};
@@ -874,14 +902,15 @@ void main() {
     // 坏节点只试 1 次）。
     expect(delayHits, 8);
     // 预热先拨当前默认出站（selector `Proxy`），再测各节点；
-    // 预热预算 10 秒（与启动探活 probeTimeout 对齐），池子第 1 次
-    // 5 秒、后面 3 秒（0.1.52：冷拨号多给 2 秒）。
+    // 预热预算 10 秒（与启动探活 probeTimeout 对齐），补拨第 1 次
+    // 10 秒、后面 5 秒（0.1.53：组扫测读不到时全走补拨，预算按
+    // 补拨分支走，不再是 0.1.52 的 5 秒／3 秒）。
     expect(delayNames.first, 'Proxy');
     expect(delayTimeouts.first, '10000');
-    // 顺序不固定（两路并发），按个数断言：4 个节点各第 1 次是
-    // 5000，坏节点后 3 次是 3000。
-    expect(delayTimeouts.skip(1).where((t) => t == '5000').length, 4);
-    expect(delayTimeouts.skip(1).where((t) => t == '3000').length, 3);
+    // 顺序不固定（四路并发），按个数断言：4 个节点各第 1 次是
+    // 10000，坏节点后 3 次是 5000。
+    expect(delayTimeouts.skip(1).where((t) => t == '10000').length, 4);
+    expect(delayTimeouts.skip(1).where((t) => t == '5000').length, 3);
     final byName = {for (final n in state.nodes) n.name: n};
     expect(byName['香港-中转']!.latencyMs, 300);
     expect(byName['智利-直连']!.latencyMs, 86);
@@ -1122,6 +1151,219 @@ void main() {
           .firstWhere((n) => n.name == '智利-直连');
       expect(after.latencyMs, 86);
       expect(after.ipv6Egress, NodeIPv6Egress.hasIPv6);
+    });
+  });
+
+  group('批量测速复用组扫测（0.1.53 方案 A）', () {
+    /// 三个能拨的节点都新鲜（1–4 分钟前，组间隔 5 分钟内）：
+    /// history 里的延迟与 delays 表一致（300/86/210），复用还是
+    /// 现拨分得清——靠 delayNames 与 latencyFromGroupHistory。
+    void setFreshHistory() {
+      final now = DateTime.now();
+      proxiesHistory = {
+        '香港-中转': (
+          delay: 300,
+          measuredAt: now.subtract(const Duration(minutes: 1)),
+        ),
+        '智利-直连': (
+          delay: 86,
+          measuredAt: now.subtract(const Duration(minutes: 2)),
+        ),
+        '日本-直连': (
+          delay: 210,
+          measuredAt: now.subtract(const Duration(minutes: 4)),
+        ),
+      };
+    }
+
+    test('(a) 全新鲜：一次整表读出齐、新鲜节点零拨测', () async {
+      core.statusValue = CoreStatus.started;
+      setFreshHistory();
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final state = container.read(nodesProvider);
+      // 整表只读 1 次；三个新鲜节点一个 delay 调用都没发。
+      expect(proxiesHistoryHits, 1);
+      expect(
+        delayNames.where(
+          (n) => n == '香港-中转' || n == '智利-直连' || n == '日本-直连',
+        ),
+        isEmpty,
+      );
+      final byName = {for (final n in state.nodes) n.name: n};
+      expect(byName['香港-中转']!.latencyMs, 300);
+      expect(byName['智利-直连']!.latencyMs, 86);
+      expect(byName['日本-直连']!.latencyMs, 210);
+      // (c) 测量时间进 state：复用的是 history 里的时间戳，不是现在。
+      expect(byName['香港-中转']!.latencyFromGroupHistory, isTrue);
+      expect(byName['智利-直连']!.latencyFromGroupHistory, isTrue);
+      expect(byName['日本-直连']!.latencyFromGroupHistory, isTrue);
+      final hkAt = byName['香港-中转']!.latencyAt!;
+      expect(
+        hkAt.isBefore(DateTime.now().subtract(const Duration(seconds: 30))),
+        isTrue,
+        reason: '复用的测量时间是 1 分钟前，不是刚拨的',
+      );
+      expect(
+        DateTime.now().difference(hkAt) < const Duration(minutes: 3),
+        isTrue,
+      );
+      expect(state.speedTestAt, isNotNull);
+      // 没 history 的两个节点照常补拨：坏节点 503 标失败、grpc 没出站标失败。
+      expect(byName['坏节点-直连']!.latencyFailed, isTrue);
+      expect(byName['grpc-直连']!.latencyFailed, isTrue);
+      expect(state.speedTestedCount, 5);
+      expect(state.testingSpeed, isFalse);
+      // 复用的节点照常顺带探 v6（测通了的才探）：角标事后落。
+      expect(byName['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['日本-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+    });
+
+    test('(b) 过期与缺失的节点被补拨、新鲜节点不动', () async {
+      core.statusValue = CoreStatus.started;
+      final now = DateTime.now();
+      proxiesHistory = {
+        // 香港新鲜（1 分钟前）→ 复用；智利过期（6 分钟前，超一个
+        // 组间隔）→ 补拨；日本缺失 → 补拨。
+        '香港-中转': (
+          delay: 300,
+          measuredAt: now.subtract(const Duration(minutes: 1)),
+        ),
+        '智利-直连': (
+          delay: 86,
+          measuredAt: now.subtract(const Duration(minutes: 6)),
+        ),
+      };
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['香港-中转']!.latencyMs, 300);
+      expect(byName['香港-中转']!.latencyFromGroupHistory, isTrue);
+      expect(byName['智利-直连']!.latencyMs, 86);
+      expect(byName['智利-直连']!.latencyFromGroupHistory, isFalse);
+      expect(byName['日本-直连']!.latencyMs, 210);
+      expect(byName['日本-直连']!.latencyFromGroupHistory, isFalse);
+      // 新鲜节点没被拨过；过期／缺失的被现拨过。
+      expect(delayNames.contains('香港-中转'), isFalse);
+      expect(delayNames.contains('智利-直连'), isTrue);
+      expect(delayNames.contains('日本-直连'), isTrue);
+      // 补拨第 1 次用 10 秒预算：预热＋智利＋日本＋坏节点各 1 次
+      // 是 10000，坏节点后 3 次是 5000。
+      expect(delayTimeouts.where((t) => t == '10000').length, 4);
+      expect(delayTimeouts.where((t) => t == '5000').length, 3);
+    });
+
+    test('(d) 自动选择不用过期数：过期节点的旧成绩不进候选', () async {
+      core.statusValue = CoreStatus.started;
+      final now = DateTime.now();
+      proxiesHistory = {
+        '香港-中转': (
+          delay: 300,
+          measuredAt: now.subtract(const Duration(minutes: 1)),
+        ),
+        // 智利的 history 过期（10 分钟前），且现拨也测不到
+        // （delays 表里拿掉 → 503）。
+        '智利-直连': (
+          delay: 86,
+          measuredAt: now.subtract(const Duration(minutes: 10)),
+        ),
+      };
+      delays.remove('智利-直连');
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['智利-直连']!.latencyFailed, isTrue);
+      expect(byName['智利-直连']!.latencyFromGroupHistory, isFalse);
+      // 自动选择只在有新鲜延迟的节点里挑（香港 300、日本 210）→ 挑日本。
+      expect(await notifier.autoSelect(), isTrue);
+      expect(container.read(nodesProvider).selectedNodeName, '日本-直连');
+    });
+
+    test('(e) 全部重测：全新鲜也不读 history，现拨全部', () async {
+      core.statusValue = CoreStatus.started;
+      setFreshHistory();
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(forceRetest: true), isTrue);
+
+      // 整表一次都没读。
+      expect(proxiesHistoryHits, 0);
+      // 三个能拨的节点都被现拨过。
+      expect(delayNames.contains('香港-中转'), isTrue);
+      expect(delayNames.contains('智利-直连'), isTrue);
+      expect(delayNames.contains('日本-直连'), isTrue);
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['香港-中转']!.latencyFromGroupHistory, isFalse);
+      expect(byName['智利-直连']!.latencyFromGroupHistory, isFalse);
+      expect(byName['日本-直连']!.latencyFromGroupHistory, isFalse);
+    });
+
+    test('(e) 组测速长按重测：只重测这一组、现拨、不读 history', () async {
+      core.statusValue = CoreStatus.started;
+      setFreshHistory();
+      final notifier = await loadGroupedNodes();
+      final groupA = groupKeyOf('智利-直连');
+      final groupNodes = container
+          .read(nodesProvider)
+          .nodes
+          .where((n) => NodesNotifier.subscriptionGroupKey(n) == groupA)
+          .toList();
+      expect(groupNodes.length, 2);
+      expect(
+        await notifier.testGroupSpeeds(groupA, groupNodes, forceRetest: true),
+        isTrue,
+      );
+      expect(proxiesHistoryHits, 0);
+      expect(delayNames.contains('智利-直连'), isTrue);
+      // 另一组一个没动。
+      final japan = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '日本-直连');
+      expect(japan.latencyMs, isNull);
+      expect(japan.latencyFailed, isFalse);
+    });
+
+    test('(f) 核心未启动回落直连：state 记 directFallback，横幅才能写明原因', () async {
+      isWindowsValue = false;
+      core.statusValue = CoreStatus.stopped;
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+
+      final state = container.read(nodesProvider);
+      expect(state.speedTestKind, LatencyKind.direct);
+      expect(state.speedTestDirectFallback, isTrue);
+      // 再跑一轮代理测速：标记复位（横幅不再写“核心未启动”）。
+      core.statusValue = CoreStatus.started;
+      expect(await notifier.testAllSpeeds(), isTrue);
+      final after = container.read(nodesProvider);
+      expect(after.speedTestKind, LatencyKind.proxy);
+      expect(after.speedTestDirectFallback, isFalse);
+    });
+
+    test('(f) 组测速回落直连也记 directFallback', () async {
+      isWindowsValue = false;
+      core.statusValue = CoreStatus.stopped;
+      final notifier = await loadGroupedNodes();
+      final groupA = groupKeyOf('智利-直连');
+      final groupNodes = container
+          .read(nodesProvider)
+          .nodes
+          .where((n) => NodesNotifier.subscriptionGroupKey(n) == groupA)
+          .toList();
+      expect(await notifier.testGroupSpeeds(groupA, groupNodes), isTrue);
+      final state = container.read(nodesProvider);
+      expect(state.speedTestKind, LatencyKind.direct);
+      expect(state.speedTestDirectFallback, isTrue);
     });
   });
 

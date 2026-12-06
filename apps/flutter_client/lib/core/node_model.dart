@@ -243,6 +243,13 @@ class Node {
   /// null 表示没测过（或只有失败记录）。
   DateTime? latencyAt;
 
+  /// 这次延迟是不是复用核心 urltest 组扫测的结果（0.1.53 方案 A）：
+  /// true 表示没现拨，是核心后台每 5 分钟扫一次留下的成绩（口径是
+  /// http，比现拨的 https 系统性低约一个 RTT）；false 表示现拨测出
+  /// 的。新拨测／清空结果时复位为 false。界面 tooltip 与横幅按它
+  /// 写明测量时间与口径，不拿旧数充新数。
+  bool latencyFromGroupHistory = false;
+
   /// 该节点出口有没有 IPv6（0.1.46，P1-4：逐节点探测的结果）。
   ///
   /// 测的是出口能力（服务器能不能连 IPv6 目标），不是入站地址族；

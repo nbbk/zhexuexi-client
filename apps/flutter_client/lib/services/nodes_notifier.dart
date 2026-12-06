@@ -61,6 +61,7 @@ class NodesState {
     this.selectionReason,
     this.speedTestAt,
     this.speedTestKind,
+    this.speedTestDirectFallback = false,
     this.autoSelectEnabled = false,
     this.autoSelectGroupKey,
     this.autoSelecting = false,
@@ -119,6 +120,12 @@ class NodesState {
   /// 节点页横幅按它写“上次测速 … · 代理延迟/直连延迟”）。
   /// 直连测完再开开关测代理时会被代理那轮盖掉。
   final LatencyKind? speedTestKind;
+
+  /// 上次测速是不是回落到直连测的（0.1.53）：核心没起来时批量走
+  /// `_testDirectBatch`，横幅不能只写“直连延迟”——要写明“核心未
+  /// 启动，本次为直连测量”，让用户看得出这次测的根本不是代理延迟。
+  /// 代理测速／未测过时为 false。
+  final bool speedTestDirectFallback;
 
   /// 是否开着自动选择：用户点过“自动选择”后为 true，手动点节点
   /// 后为 false。true 时后台每 5 分钟重测一次（仅已连接时），
@@ -199,6 +206,7 @@ class NodesState {
     Object? selectionReason = _unset,
     Object? speedTestAt = _unset,
     Object? speedTestKind = _unset,
+    bool? speedTestDirectFallback,
     bool? autoSelectEnabled,
     Object? autoSelectGroupKey = _unset,
     bool? autoSelecting,
@@ -234,6 +242,8 @@ class NodesState {
       speedTestKind: speedTestKind == _unset
           ? this.speedTestKind
           : speedTestKind as LatencyKind?,
+      speedTestDirectFallback:
+          speedTestDirectFallback ?? this.speedTestDirectFallback,
       autoSelectEnabled: autoSelectEnabled ?? this.autoSelectEnabled,
       autoSelectGroupKey: autoSelectGroupKey == _unset
           ? this.autoSelectGroupKey
@@ -399,6 +409,20 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 一个、核心也暖了，所以容易通。第 1 次多给 2 秒，后面几次
   /// 保持 3 秒（见 [ClashApiClient.proxyDelayPool] 的 firstTimeout）。
   static const Duration _poolFirstAttemptTimeout = Duration(seconds: 5);
+
+  /// 组扫测 history 的新鲜窗（0.1.53 方案 A）：核心 urltest 组每
+  /// 5 分钟扫一轮，年龄 ≤5 分钟（一个组间隔）的成绩直接复用；
+  /// 超过一个间隔就当过期、现拨补测，不拿旧数充新数。
+  static const Duration _groupHistoryFreshWindow = Duration(minutes: 5);
+
+  /// 补拨（0.1.53 方案 A）时池子的超时：只有过期／缺失的少数节点
+  /// 才现拨，用放宽预算（第 1 次 10 秒、后面 5 秒，审查备选 C 只
+  /// 用于补拨分支）——补拨的节点少，放宽不拖整批；预算仍 ≤16 位
+  /// 毫秒上限（/delay 的 timeout 是 int16 毫秒）。
+  static const Duration _retestPoolFirstAttemptTimeout = Duration(
+    seconds: 10,
+  );
+  static const Duration _retestPoolAttemptTimeout = Duration(seconds: 5);
 
   /// 后台重测的间隔（DEV-PLAN §4.3 1-6：每 5 分钟，仅已连接时）。
   static const Duration _retestInterval = Duration(minutes: 5);
@@ -1450,6 +1474,7 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
+      node.latencyFromGroupHistory = false;
     }
     unawaited(_clearPersistedSpeedResults());
     state = state.copyWith(
@@ -1459,6 +1484,7 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestError: null,
       speedTestAt: null,
       speedTestKind: null,
+      speedTestDirectFallback: false,
     );
   }
 
@@ -1507,7 +1533,11 @@ class NodesNotifier extends Notifier<NodesState> {
   /// [Node.latencyFailed]、原因写 [Node.latencyFailureReason]
   /// （超时不可达 vs 其他连接失败），不丢节点。正在测速时再点直接
   /// 返回，不开第二轮。
-  Future<bool> testAllSpeeds() async {
+  ///
+  /// [forceRetest]（0.1.53“全部重测”）：true 时不读组扫测 history、
+  /// 全部节点现拨（慢，但是最新）；默认 false 时新鲜的组扫测成绩
+  /// 直接复用（见 [_testNodeBatch]）。
+  Future<bool> testAllSpeeds({bool forceRetest = false}) async {
     if (state.nodes.isEmpty ||
         state.testingSpeed ||
         state.testingGroupKey != null) {
@@ -1537,6 +1567,7 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
+      node.latencyFromGroupHistory = false;
     }
     if (session == null) {
       // 核心带不起来：移动端开关关着（原因就是“核心未启动”）时
@@ -1555,6 +1586,8 @@ class NodesNotifier extends Notifier<NodesState> {
           testingSpeed: false,
           speedTestAt: DateTime.now(),
           speedTestKind: LatencyKind.direct,
+          // 0.1.53：这次是回落直连测的，横幅要写明原因（不是代理延迟）。
+          speedTestDirectFallback: true,
         );
         return true;
       }
@@ -1569,6 +1602,7 @@ class NodesNotifier extends Notifier<NodesState> {
         speedTestTotal: nodes.length,
         speedTestError: failureReason,
         speedTestAt: DateTime.now(),
+        speedTestDirectFallback: false,
       );
       return true;
     }
@@ -1580,8 +1614,22 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestError: null,
     );
     try {
-      await _testNodeBatch(nodes, nodes, api: session.client);
+      await _testNodeBatch(
+        nodes,
+        nodes,
+        api: session.client,
+        forceRetest: forceRetest,
+      );
     } finally {
+      // 0.1.53：v4 结果齐了先清 testingSpeed——转圈（按钮文案与
+      // 进度）不再等后台 v6 探测尾巴；角标随后落。释放与恢复仍等
+      // 探测跑完（0.1.52 安全取舍不变，见 [_waitForPendingV6Probes]）。
+      state = state.copyWith(
+        testingSpeed: false,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.proxy,
+        speedTestDirectFallback: false,
+      );
       // 0.1.52：先等后台 v6 探测跑完再释放会话、恢复配置——探测的
       // 拨测要趁探测模式配置还活着时做（见 [_waitForPendingV6Probes]）。
       await _waitForPendingV6Probes();
@@ -1591,11 +1639,6 @@ class NodesNotifier extends Notifier<NodesState> {
       // DNS 策略 / v6 拒绝规则跟着换；没变不重建）；恢复后校验，
       // 失败留一条可查的原因。
       await _restoreProbeConfig();
-      state = state.copyWith(
-        testingSpeed: false,
-        speedTestAt: DateTime.now(),
-        speedTestKind: LatencyKind.proxy,
-      );
     }
     return true;
   }
@@ -1610,10 +1653,13 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 后台重测定时器不由组测速启动（只跟一键测速）。
   /// 核心带不起来时这一组按失败标原因（移动端开关关着时改走
   /// 直连拨测兜底，见 [testAllSpeeds]）。
+  /// [forceRetest]（0.1.53“全部重测”）：同 [testAllSpeeds]，组头
+  /// 长按“测速”时传 true，只测这一组、全部现拨。
   Future<bool> testGroupSpeeds(
     String groupKey,
-    List<Node> groupNodes,
-  ) async {
+    List<Node> groupNodes, {
+    bool forceRetest = false,
+  }) async {
     if (state.nodes.isEmpty ||
         groupNodes.isEmpty ||
         state.testingSpeed ||
@@ -1640,6 +1686,7 @@ class NodesNotifier extends Notifier<NodesState> {
       node.latencyFailed = false;
       node.latencyFailureReason = null;
       node.latencyAt = null;
+      node.latencyFromGroupHistory = false;
     }
     if (session == null) {
       if (failureReason == SpeedTestCoreReadiness.coreNotStartedReason) {
@@ -1657,6 +1704,8 @@ class NodesNotifier extends Notifier<NodesState> {
           testingGroupKey: null,
           speedTestAt: DateTime.now(),
           speedTestKind: LatencyKind.direct,
+          // 0.1.53：同 testAllSpeeds——这次是回落直连测的。
+          speedTestDirectFallback: true,
         );
         return true;
       }
@@ -1672,6 +1721,7 @@ class NodesNotifier extends Notifier<NodesState> {
         speedTestTotal: groupNodes.length,
         speedTestError: failureReason,
         speedTestAt: DateTime.now(),
+        speedTestDirectFallback: false,
       );
       return true;
     }
@@ -1684,34 +1734,60 @@ class NodesNotifier extends Notifier<NodesState> {
       speedTestError: null,
     );
     try {
-      await _testNodeBatch(groupNodes, nodes, api: session.client);
+      await _testNodeBatch(
+        groupNodes,
+        nodes,
+        api: session.client,
+        forceRetest: forceRetest,
+      );
     } finally {
+      // 0.1.53：同 testAllSpeeds——v4 结果齐了先清 testingSpeed 与
+      // testingGroupKey（按钮文案不再等 v6 探测尾巴）；释放与恢复
+      // 仍等探测跑完（0.1.52 安全取舍不变）。
+      state = state.copyWith(
+        testingSpeed: false,
+        testingGroupKey: null,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.proxy,
+        speedTestDirectFallback: false,
+      );
       // 0.1.52：同 testAllSpeeds——先等后台 v6 探测跑完再释放会话、
       // 恢复配置（见 [_waitForPendingV6Probes]）。
       await _waitForPendingV6Probes();
       await session.release();
       // 0.1.50：同 testAllSpeeds——批尾恢复放 finally 里。
       await _restoreProbeConfig();
-      state = state.copyWith(
-        testingSpeed: false,
-        testingGroupKey: null,
-        speedTestAt: DateTime.now(),
-        speedTestKind: LatencyKind.proxy,
-      );
     }
     return true;
   }
 
   /// 批量测一批节点（testAllSpeeds 与 testGroupSpeeds 共用）：
-  /// 先预热一次默认出站，再按 [_speedTestConcurrency]
-  /// 并发逐个测，测完一个进度 +1。调用方负责清延迟标记与
-  /// testingSpeed / speedTestTotal 的首尾状态，以及测速会话
-  /// 的释放。
+  /// 0.1.53 方案 A：先读一次 `GET /proxies` 拿组扫测的逐节点
+  /// history，新鲜（≤5 分钟）的直接复用（延迟＋测量时间一起进
+  /// state，不再拨测）；缺失或过期的节点才走现有池子补拨（放宽
+  /// 预算，并发仍是 2 路）。调用方负责清延迟标记与 testingSpeed /
+  /// speedTestTotal 的首尾状态，以及测速会话的释放。
+  ///
+  /// 顺序注意：history 读在门控之前——门控重建要重启核心，组扫测
+  /// 的 history 存在核心内存里，重启就没了；先读再重建，读到的
+  /// 成绩在新核心上照样有效（同一批节点、同一条路）。
+  /// [forceRetest] 为 true 时不读 history、全部现拨（“全部重测”）。
   Future<void> _testNodeBatch(
     List<Node> targets,
     List<Node> allNodes, {
     required ClashApiClient api,
+    bool forceRetest = false,
   }) async {
+    // 0.1.53 方案 A：先读一次整表。读不到／解析失败回 null——当
+    // “没有组扫测结果”处理，全部走补拨（即今天的行为，不更差），
+    // 不炸、不写 speedTestError。
+    Map<String, GroupHistoryEntry>? groupHistory;
+    if (!forceRetest) {
+      groupHistory = await api.getProxiesHistory();
+      debugPrint(
+        '[NodesNotifier] 组扫测 history：${groupHistory == null ? '读不到' : '${groupHistory.length} 条'}',
+      );
+    }
     // 0.1.46，P1-4：v6 探测的 ipv4_only 门控在批开始前算一次、整批
     // 共用（见 [_batchDnsDecision]）；批内不重算。0.1.47：策略是
     // ipv4_only 且原因是选中节点被标无 v6 时，先临时重建成探测模式
@@ -1728,6 +1804,7 @@ class NodesNotifier extends Notifier<NodesState> {
         node.latencyFailed = true;
         node.latencyFailureReason = probeRebuildFailureReason;
         node.latencyAt = DateTime.now();
+        node.latencyFromGroupHistory = false;
       }
       state = state.copyWith(
         nodes: List.of(allNodes),
@@ -1736,10 +1813,61 @@ class NodesNotifier extends Notifier<NodesState> {
       return;
     }
     final probeV6Allowed = probe.allowed;
+    // 0.1.53 方案 A：分区——新鲜的复用、过期／缺失的补拨。
+    // tag 按现有 [SingboxConfigBuilder.tagForNode] 口径对
+    // （twin 入站的 (2) 后缀、-v6 后缀都在里面），不另发明映射。
+    final now = DateTime.now();
+    final stale = <Node>[];
+    var reused = 0;
+    for (final node in targets) {
+      final tag = SingboxConfigBuilder.tagForNode(allNodes, node);
+      if (tag == null) {
+        // 配置里没有这个出站（未知协议、grpc 等）：没法复用也没法拨，
+        // 走补拨路（_testOneNode 里标“暂不支持测速”）。
+        node.latencyFromGroupHistory = false;
+        stale.add(node);
+        continue;
+      }
+      final entry = groupHistory?[tag];
+      if (entry == null ||
+          now.difference(entry.measuredAt) > _groupHistoryFreshWindow) {
+        // 缺失或过期（超一个组间隔）：现拨补测。
+        node.latencyFromGroupHistory = false;
+        stale.add(node);
+        continue;
+      }
+      // 到这里 entry 与 tag 都已提升为非空：新鲜，直接复用。
+      // 复用：延迟＋测量时间一起进 state，不拨测、不落盘（组扫测
+      // 的口径是 http，比现拨的 https 系统性低约一个 RTT，不当
+      // 成现拨成绩落盘；界面按 latencyFromGroupHistory 写明）。
+      node.latencyMs = entry.delayMs;
+      node.latencyKind = LatencyKind.proxy;
+      node.latencyFailed = false;
+      node.latencyFailureReason = null;
+      node.latencyAt = entry.measuredAt;
+      node.latencyFromGroupHistory = true;
+      reused++;
+      // 测通的节点照常顺带探 v6（与现拨同款）：v6 探测只对测通了
+      // 的节点跑，复用的节点一样算测通。
+      _scheduleV6Probe(
+        node,
+        tag: tag,
+        api: api,
+        probeV6Allowed: probeV6Allowed,
+      );
+    }
+    if (reused > 0) {
+      state = state.copyWith(
+        nodes: List.of(allNodes),
+        speedTestedCount: reused,
+      );
+    }
+    if (stale.isEmpty) return;
     // 预热（2026-11-26 0.1.2 根因 B）：开批前先对当前默认出站
     // （selector `Proxy`）做一次拨测，把冷拨号的首次握手＋落地
     // 解析＋TLS 提前暖起来，后面的单节点测速就不用全走冷链路。
-    // 预热失败不阻塞测速，只记一行日志。
+    // 预热失败不阻塞测速，只记一行日志。0.1.53：全新鲜时不预热
+    // （一个拨测都不发，批量就是一次 GET /proxies 的事）。
     final warmup = await api.proxyDelayDetailed(
       'Proxy',
       timeout: _speedTestTimeout,
@@ -1748,12 +1876,17 @@ class NodesNotifier extends Notifier<NodesState> {
       '[NodesNotifier] 测速预热 Proxy：delay=${warmup.delay} '
       'failure=${warmup.failure}',
     );
-    var tested = 0;
-    for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
+    // 补拨：只有过期／缺失的节点才现拨（放宽预算：第 1 次 10 秒、
+    // 后面 5 秒，审查备选 C 只用于补拨分支）。并发仍是 2 路——审查
+    // 备选 B（提并发）不采纳：0.1.2 根因 B 定过 4 路并发下冷拨号互相
+    // 抢带宽、一次丢包就越线，“并发不超过 2 路”有测试锁定；补拨的
+    // 节点少，2 路够了。进度从已复用的数接着数。
+    var tested = reused;
+    for (var i = 0; i < stale.length; i += _speedTestConcurrency) {
       // 取消（0.1.49）：在途的单次拨测等它回来（不硬杀），
       // 下一批不再起；已测出的结果保留。
       if (_speedTestCancelRequested) break;
-      final batch = targets.skip(i).take(_speedTestConcurrency).toList();
+      final batch = stale.skip(i).take(_speedTestConcurrency).toList();
       await Future.wait(
         batch.map((node) async {
           await _testOneNode(
@@ -1761,6 +1894,7 @@ class NodesNotifier extends Notifier<NodesState> {
             allNodes,
             api: api,
             probeV6Allowed: probeV6Allowed,
+            retestBudget: true,
           );
           tested++;
           state = state.copyWith(
@@ -1804,6 +1938,7 @@ class NodesNotifier extends Notifier<NodesState> {
     node.latencyFailed = false;
     node.latencyFailureReason = null;
     node.latencyAt = null;
+    node.latencyFromGroupHistory = false;
     if (session == null) {
       if (failureReason == SpeedTestCoreReadiness.coreNotStartedReason) {
         state = state.copyWith(
@@ -1817,6 +1952,8 @@ class NodesNotifier extends Notifier<NodesState> {
           testingSingleNodeKey: null,
           speedTestAt: DateTime.now(),
           speedTestKind: LatencyKind.direct,
+          // 0.1.53：这次是回落直连测的（同批量）。
+          speedTestDirectFallback: true,
         );
         return true;
       }
@@ -1827,6 +1964,7 @@ class NodesNotifier extends Notifier<NodesState> {
         testingSingleNodeKey: null,
         speedTestError: failureReason,
         speedTestAt: DateTime.now(),
+        speedTestDirectFallback: false,
       );
       return true;
     }
@@ -1859,18 +1997,22 @@ class NodesNotifier extends Notifier<NodesState> {
         );
       }
     } finally {
+      // 0.1.53：同批量——v4 结果齐了先清 testingSingleNodeKey（芯片
+      // 转圈不再等 v6 探测尾巴）；释放与恢复仍等探测跑完（0.1.52
+      // 安全取舍不变）。
+      state = state.copyWith(
+        nodes: List.of(nodes),
+        testingSingleNodeKey: null,
+        speedTestAt: DateTime.now(),
+        speedTestKind: LatencyKind.proxy,
+        speedTestDirectFallback: false,
+      );
       // 0.1.52：同批量——先等后台 v6 探测跑完再释放会话、恢复配置
       // （见 [_waitForPendingV6Probes]）。
       await _waitForPendingV6Probes();
       await session.release();
       // 0.1.50：同批量——批尾恢复放 finally 里（见 testAllSpeeds）。
       await _restoreProbeConfig();
-      state = state.copyWith(
-        nodes: List.of(nodes),
-        testingSingleNodeKey: null,
-        speedTestAt: DateTime.now(),
-        speedTestKind: LatencyKind.proxy,
-      );
     }
     return true;
   }
@@ -1920,6 +2062,8 @@ class NodesNotifier extends Notifier<NodesState> {
     node.latencyMs = ms;
     node.latencyKind = LatencyKind.direct;
     node.latencyAt = DateTime.now();
+    // 直连数也不是组扫测复用的（0.1.53）：复位标记。
+    node.latencyFromGroupHistory = false;
   }
 
   /// 测一个节点的延迟，测到的写进 [Node.latencyMs]，测不到的标
@@ -1935,6 +2079,9 @@ class NodesNotifier extends Notifier<NodesState> {
     List<Node> nodes, {
     required ClashApiClient api,
     required bool probeV6Allowed,
+    // 0.1.53：补拨分支用放宽预算（第 1 次 10 秒、后面 5 秒）；
+    // 单点测速与普通批量仍用 5 秒／3 秒（见 [_poolFirstAttemptTimeout]）。
+    bool retestBudget = false,
   }) async {
     final tag = SingboxConfigBuilder.tagForNode(nodes, node);
     if (tag == null) {
@@ -1948,7 +2095,8 @@ class NodesNotifier extends Notifier<NodesState> {
     // v4 测速走备用池（0.1.47）：按顺序试 [ClashApiClient
     // .speedTestUrls]，第一个测出延迟就返回，不再试后面的；第 1 次
     // 尝试超时 5 秒、后面 3 秒（0.1.52：冷拨号多给 2 秒，见
-    // [_poolFirstAttemptTimeout]）。
+    // [_poolFirstAttemptTimeout]）；补拨分支第 1 次 10 秒、后面
+    // 5 秒（0.1.53，见 [_retestPoolFirstAttemptTimeout]）。
     // 池子本身就是重试——0.1.2 那次“超时重试一次”不用再单拎出来：
     // 第一个地址超时（冷拨号丢包）就试下一个地址，同样是全新拨号，
     // 第二次往往能通；快速 503（拨号失败）也不用等，池子直接试下
@@ -1956,8 +2104,12 @@ class NodesNotifier extends Notifier<NodesState> {
     final pool = await api.proxyDelayPool(
       tag,
       ClashApiClient.speedTestUrls,
-      timeout: _poolAttemptTimeout,
-      firstTimeout: _poolFirstAttemptTimeout,
+      timeout: retestBudget
+          ? _retestPoolAttemptTimeout
+          : _poolAttemptTimeout,
+      firstTimeout: retestBudget
+          ? _retestPoolFirstAttemptTimeout
+          : _poolFirstAttemptTimeout,
     );
     final result = pool.result;
     stopwatch.stop();
@@ -1984,6 +2136,9 @@ class NodesNotifier extends Notifier<NodesState> {
     } else {
       node.latencyMs = result.delay;
       node.latencyAt = DateTime.now();
+      // 现拨测出的数不是组扫测复用的（0.1.53）：复位标记，界面
+      // 不再按“x 分钟前”写它。
+      node.latencyFromGroupHistory = false;
       await _persistSpeedResult(node);
       // v4 结果先推给界面（0.1.47，不挡显示）：v6 探测在后台跑，
       // 批内 `_testOneNode` 没返回前界面看不到新延迟——先推一次

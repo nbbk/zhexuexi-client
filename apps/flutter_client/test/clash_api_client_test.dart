@@ -492,6 +492,97 @@ void main() {
     });
   });
 
+  group('getProxiesHistory（0.1.53 方案 A：整表读组扫测 history）', () {
+    /// 假服务器：`GET /proxies` 按给定的 body／状态码回；其他路回 404。
+    Future<String> startProxiesServer({
+      required String body,
+      int status = HttpStatus.ok,
+    }) async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        try {
+          if (request.method == 'GET' && request.uri.path == '/proxies') {
+            final response = request.response;
+            response.headers.contentType = ContentType.json;
+            response.statusCode = status;
+            response.write(body);
+            await response.close();
+            return;
+          }
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+        } catch (_) {}
+      });
+      return 'http://127.0.0.1:${server.port}';
+    }
+
+    test('解析整表：只要有延迟＋有效时间戳的最新一条', () async {
+      const body = '''
+{
+  "proxies": {
+    "Proxy": {"type": "Selector", "history": []},
+    "good-a": {"history": [{"time": "2026-12-06T12:00:00Z", "delay": 123}]},
+    "good-b": {"history": [{"time": "2026-12-06T12:05:00+08:00", "delay": 45}]},
+    "zero-delay": {"history": [{"time": "2026-12-06T12:00:00Z", "delay": 0}]},
+    "bad-time": {"history": [{"time": "not-a-time", "delay": 99}]},
+    "empty-history": {"history": []},
+    "no-history": {}
+  }
+}
+''';
+      final baseUrl = await startProxiesServer(body: body);
+      final history = await ClashApiClient(
+        baseUrl: baseUrl,
+      ).getProxiesHistory();
+      expect(history, isNotNull);
+      // 只有两条有效：delay 为 0（sing-box 错误信号）、时间戳坏的、
+      // history 为空／没有 history 的都丢掉。
+      expect(history!.length, 2);
+      expect(history['good-a']!.delayMs, 123);
+      expect(
+        history['good-a']!.measuredAt.isAtSameMomentAs(
+          DateTime.utc(2026, 12, 6, 12),
+        ),
+        isTrue,
+      );
+      expect(history['good-b']!.delayMs, 45);
+      expect(
+        history['good-b']!.measuredAt.isAtSameMomentAs(
+          DateTime.parse('2026-12-06T12:05:00+08:00'),
+        ),
+        isTrue,
+      );
+      expect(history.containsKey('zero-delay'), isFalse);
+      expect(history.containsKey('bad-time'), isFalse);
+      expect(history.containsKey('empty-history'), isFalse);
+      expect(history.containsKey('no-history'), isFalse);
+      expect(history.containsKey('Proxy'), isFalse);
+    });
+
+    test('非 200／结构不对／不是 JSON 时返回 null（调用方当没有组扫测处理）', () async {
+      final badStatus = await startProxiesServer(
+        body: '{"proxies": {}}',
+        status: HttpStatus.internalServerError,
+      );
+      expect(
+        await ClashApiClient(baseUrl: badStatus).getProxiesHistory(),
+        isNull,
+      );
+
+      final badShape = await startProxiesServer(body: '{"proxies": []}');
+      expect(
+        await ClashApiClient(baseUrl: badShape).getProxiesHistory(),
+        isNull,
+      );
+
+      final notJson = await startProxiesServer(body: 'not json');
+      expect(
+        await ClashApiClient(baseUrl: notJson).getProxiesHistory(),
+        isNull,
+      );
+    });
+  });
+
   group('selectProxyDetailed / proxyDelayDetailed（问题 7）', () {
     /// 假服务器：PUT 到 MissingGroup 回 404（组本身不存在）、
     /// PUT body 名字是 not-in-group 回 400（sing-box 对组里没有的
