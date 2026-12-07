@@ -478,7 +478,8 @@ void main() {
       expect(find.text('166.0.17.193'), findsWidgets);
       expect(find.text('443'), findsOneWidget);
       expect(find.text('128ms'), findsOneWidget);
-      expect(find.text('出口✓'), findsOneWidget);
+      expect(find.text('IPv6 出口'), findsOneWidget);
+      expect(find.text('有'), findsOneWidget);
       expect(find.text('测试订阅'), findsOneWidget);
       expect(find.text('21000-30000'), findsOneWidget);
       // UUID/密码不进弹窗。

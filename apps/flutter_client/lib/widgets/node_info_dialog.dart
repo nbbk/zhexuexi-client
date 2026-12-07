@@ -136,8 +136,8 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
             ? '${node.latencyMs}ms'
             : '未测速';
     final egressProbeText = switch (node.ipv6Egress) {
-      NodeIPv6Egress.hasIPv6 => '出口✓',
-      NodeIPv6Egress.noIPv6 => '出口✗',
+      NodeIPv6Egress.hasIPv6 => '有',
+      NodeIPv6Egress.noIPv6 => '无',
       NodeIPv6Egress.unknown => '未测',
     };
     return AlertDialog(
@@ -164,7 +164,7 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
               label: 'IPv6 入站',
               value: isIPv6Node(node) ? '有' : '无',
             ),
-            _InfoRow(label: '出口探测', value: egressProbeText),
+            _InfoRow(label: 'IPv6 出口', value: egressProbeText),
             _InfoRow(label: '订阅来源', value: _subscriptionSource(node)),
             _InfoRow(label: '跳跃端口', value: node.hopPorts ?? '未设置'),
             const Divider(),
