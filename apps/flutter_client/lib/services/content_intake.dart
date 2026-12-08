@@ -110,11 +110,18 @@ Future<({String? error, String? message})> handleContent(
       }
       return (error: null, message: '已绑定订阅');
     case ScannedContentKind.subscriptionUrl:
-      final error = await ref
+      final result = await ref
           .read(subscriptionsProvider.notifier)
           .add(text);
-      if (error != null) return (error: error, message: null);
-      return (error: null, message: '已添加订阅');
+      if (result.error != null) {
+        return (error: result.error, message: null);
+      }
+      return (
+        error: null,
+        message: result.rebuildFailed
+            ? '已添加订阅，但重建配置失败，拨一次开关再试'
+            : '已添加订阅',
+      );
     case ScannedContentKind.subscriptionBody:
       final result = await ref
           .read(nodesProvider.notifier)

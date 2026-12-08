@@ -1,7 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/core_provider.dart';
+import '../core/singbox_core.dart';
+import 'config_rebuild.dart';
 import 'nodes_notifier.dart';
 import 'subscription_store.dart';
+
+/// 手动加订阅的结果（0.1.57）：
+/// - `error`：添加本身失败的原因（给用户看的），成功时为 null；
+/// - `rebuildFailed`：添加成功、但核心在跑时自动重建失败——节点已
+///   在列表里，拨一次开关即可，调用方须提示用户、不要当成添加失败。
+typedef AddSubscriptionResult = ({String? error, bool rebuildFailed});
 
 /// 订阅列表的状态管理（多订阅管理页用）。
 ///
@@ -26,13 +35,27 @@ class SubscriptionsNotifier extends Notifier<List<SubscriptionEntry>> {
 
   /// 手动加一条订阅：链接不对返回原因（给用户看的），成功返回 null。
   /// 加完立刻拉一次，节点列表里马上能看到新订阅的节点。
-  Future<String?> add(String url) async {
+  ///
+  /// 0.1.57：加完刷新后核心在跑时自动重建一次——新节点立刻进运行
+  /// 配置，不用手动拨开关。重建必须在刷新完成、新节点已进
+  /// nodesProvider 之后做（rebuild 读的就是 nodesState.nodes）。
+  /// 核心没跑时不做：下次拨开关建配置时自然带上新节点。重建失败
+  /// 不破坏新增流程（节点已在列表里），只把 rebuildFailed 置 true
+  /// 交给调用方提示，拨一次开关即可。
+  Future<AddSubscriptionResult> add(String url) async {
     final store = ref.read(subscriptionStoreProvider);
     final result = await store.addCustom(url);
-    if (result.error != null) return result.error;
+    if (result.error != null) {
+      return (error: result.error, rebuildFailed: false);
+    }
     await load();
     await ref.read(nodesProvider.notifier).refresh();
-    return null;
+    final core = ref.read(coreServiceProvider);
+    if (core.status != CoreStatus.started) {
+      return (error: null, rebuildFailed: false);
+    }
+    final rebuilt = await rebuildConfigWithCurrentSettingsFromRef(ref);
+    return (error: null, rebuildFailed: !rebuilt);
   }
 
   /// 改名（主订阅与手动加的都支持；空名字返回 false）。

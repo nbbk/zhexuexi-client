@@ -448,6 +448,14 @@
 - 测试：`flutter analyze lib test` **No issues found**。`flutter test --no-pub` 全量 **1048/1048 全过，EXIT=0**（0.1.48 基线 1037＋新增 11 项：speed_test 新组 10 项＋nodes_page 组头自动选择 1 项；其余是已有测试改写）。推仓脚本 dry-run 通过（`push-client-086.py`，未推送）。
 - 未核实：真机（每组自动选择只测该组、顶部改名、后台重测只重测该组、取消后已测结果保留、Windows/安卓）。
 
+### v0.1.57 新增订阅后自动重建一次（2026-12-08）
+
+- 背景（用户 2026-12-08 14:46 报）：新增一条订阅链接后，要手动把代理开关关了再开一次，新订阅组的节点才能测试。原因：刷新/新增订阅只更新列表，核心运行配置不变，只有拨开关才按最新订阅重建（`rebuildConfigWithCurrentSettings` 只在首页开关与设置页改动时调）。
+- 做法：手动新增订阅成功、刷新完成（新节点已进 nodesProvider）后，核心在跑时自动重建重载一次（短暂断开 1-2 秒，用户已知并接受），新节点立刻进运行配置；核心没跑时什么都不做，下次拨开关建配置时自然带上新节点。重建失败不破坏新增流程（节点已在列表里），只提示“已添加订阅，但重建配置失败，拨一次开关再试”。只覆盖“新增订阅”这条显式操作路，不碰后台自动刷新。`rebuildConfigWithCurrentSettings` 入参由 `WidgetRef` 放宽为 `Ref`（只用 `ref.read`），其余调用点不变；配置生成内容一字不动。
+- 升版：`pubspec.yaml` `0.1.56+57` → `0.1.57+58`、`lib/brand/remote_config.dart` `appVersion` → `0.1.57`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.57（引入版本标注不动）。
+- 验证（见 `031-invest/057-changes.md`）：`flutter analyze lib test` **No issues found**。`flutter test --no-pub` 全量 **1098/1098 全过，EXIT=0**（0.1.56 基线 1095＋新增 3 项：核心在跑重建一次／核心没跑不重建／重建失败不破坏新增流程）。推仓脚本 dry-run 通过（`push-client-094.py`，未推送）。
+- 未核实：真机（新增订阅后不用拨开关、新组节点直接能测；核心没跑时新增订阅照常；Windows＋安卓）。
+
 ### v0.1.56 带 #名字 的 vmess:// 链接也能解析（2026-12-08）
 
 - 背景（用户 2026-12-08 09:21 报）：面板订阅转换生成的订阅链接导入客户端后 0 个节点，客户端报“解析失败 34 个节点（已跳过，其余节点正常）”。真数据核实：那条订阅 74 个节点＝Trojan 40＋VMess 34，34 个失败就是全部 34 个 VMess，40 个 Trojan 是好的；原机场订阅直接导入时 VMess 节点能正常解析使用。根因：面板在 VMess 链接的 base64 后面拼了 `#名字`（VMess 的名字本来在 base64 的 JSON 的 ps 字段里，链接本身没有 #），客户端 `_nodeFromVmessLink` 把 `vmess://` 后面整串拿去 base64 解码，`#` 不是 base64 字符，解码抛错 → 节点失败。真数据验证：34 条带 # 的 VMess 解码成功 0/34，去掉 # 后 34/34 成功且字段齐全。

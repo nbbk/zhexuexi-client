@@ -195,17 +195,21 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
 
   /// “添加订阅”按钮与输入框回车共用：去首尾空白后走订阅添加，
   /// 失败原因显示在粘贴框下面（走映射后的原因，见 subscription_service）。
+  /// 添加成功但自动重建失败时也算添加成功（输入框照常清空），只把
+  /// 提示换成重建失败、拨一次开关再试（0.1.57）。
   Future<void> _submitAdd() async {
     final link = _addController.text.trim();
     if (link.isEmpty) return;
-    final error = await ref.read(subscriptionsProvider.notifier).add(link);
+    final result = await ref.read(subscriptionsProvider.notifier).add(link);
     if (!mounted) return;
-    if (error != null) {
-      setState(() => _addError = error);
+    if (result.error != null) {
+      setState(() => _addError = result.error);
     } else {
       setState(() => _addError = null);
       _addController.clear();
-      _showSnack('已添加订阅');
+      _showSnack(
+        result.rebuildFailed ? '已添加订阅，但重建配置失败，拨一次开关再试' : '已添加订阅',
+      );
     }
   }
 

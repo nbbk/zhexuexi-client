@@ -19,25 +19,36 @@ import 'settings_notifier.dart';
 /// 有节点时才写配置；没节点时只记偏好、返回 true（下次生成配置时
 /// 生效，与 TUN 开关同一口径）。校验失败或重载抛错返回 false，
 /// 调用方回滚偏好。
-Future<bool> rebuildConfigWithCurrentSettings(WidgetRef ref) async {
-  final nodesState = ref.read(nodesProvider);
+Future<bool> rebuildConfigWithCurrentSettings(WidgetRef ref) =>
+    _rebuild(ref.read);
+
+/// 与 [rebuildConfigWithCurrentSettings] 同一实现，供 Notifier
+/// 调用点用（0.1.57 新增订阅后自动重建）：Notifier 的 ref 是
+/// [Ref]、不是 [WidgetRef]，两边读法一样，只差入口类型。
+Future<bool> rebuildConfigWithCurrentSettingsFromRef(Ref ref) =>
+    _rebuild(ref.read);
+
+Future<bool> _rebuild(
+  T Function<T>(ProviderListenable<T> provider) read,
+) async {
+  final nodesState = read(nodesProvider);
   if (nodesState.nodes.isEmpty) return true;
-  final lan = ref.read(lanProxyProvider);
+  final lan = read(lanProxyProvider);
   final creds = lan.authCredentials;
-  ref.read(lanProxyProvider.notifier).setSwitching(true);
+  read(lanProxyProvider.notifier).setSwitching(true);
   try {
-    final result = await ref.read(coreServiceProvider).applyNodes(
+    final result = await read(coreServiceProvider).applyNodes(
       nodesState.nodes,
-      mode: ref.read(routingModeProvider).mode,
+      mode: read(routingModeProvider).mode,
       selectedNodeName: nodesState.selectedNodeName,
       // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
       // autoSelect 只保留透传）。
       autoSelect: nodesState.autoSelectEnabled,
       // 出口优先同样带上（0.1.46，P2-5；0.1.47 默认档改成“跟随节点”）：
       // 不带就回落默认 `跟随节点`，等于悄悄改了用户的开关。
-      egressPreference: ref.read(settingsProvider).egressPreference,
-      customRules: ref.read(customRulesProvider.notifier).activeRules,
-      tunEnabled: ref.read(settingsProvider).tun,
+      egressPreference: read(settingsProvider).egressPreference,
+      customRules: read(customRulesProvider.notifier).activeRules,
+      tunEnabled: read(settingsProvider).tun,
       lanProxy: lan.enabled,
       lanProxyPort: lan.port,
       lanProxyUsername: creds?.username,
@@ -47,6 +58,6 @@ Future<bool> rebuildConfigWithCurrentSettings(WidgetRef ref) async {
   } catch (_) {
     return false;
   } finally {
-    ref.read(lanProxyProvider.notifier).setSwitching(false);
+    read(lanProxyProvider.notifier).setSwitching(false);
   }
 }

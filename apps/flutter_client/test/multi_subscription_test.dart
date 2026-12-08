@@ -3,12 +3,22 @@
 //
 // 不碰真面板与真密钥库：订阅服务用桩（按地址给节点列表或抛错），
 // 安全存储用内存 fake，地址用 SharedPreferences mock。
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zhexuexi_client/core/core_provider.dart';
+import 'package:zhexuexi_client/core/custom_rule.dart';
+import 'package:zhexuexi_client/core/egress_preference.dart';
+import 'package:zhexuexi_client/core/node_ipv6_egress.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
+import 'package:zhexuexi_client/core/routing_mode.dart';
+import 'package:zhexuexi_client/core/singbox_config.dart';
+import 'package:zhexuexi_client/core/singbox_core.dart';
 import 'package:zhexuexi_client/core/userinfo.dart';
 import 'package:zhexuexi_client/features/nodes/nodes_page.dart';
 import 'package:zhexuexi_client/features/nodes/subscriptions_page.dart';
@@ -93,6 +103,62 @@ class _StubSubscriptionService extends SubscriptionService {
     }
     return result;
   }
+}
+
+/// 插件 fake：只提供状态流，不碰平台通道。
+class _FakePlugin extends FlutterSingBox {
+  final _stateController = StreamController<ProxyState>.broadcast();
+
+  @override
+  Stream<ProxyState> get proxyStateStream => _stateController.stream;
+
+  @override
+  Stream<List<ClientLog>> get logStream => Stream<List<ClientLog>>.empty();
+
+  @override
+  Future<void> init() async {}
+
+  Future<void> close() => _stateController.close();
+}
+
+/// 核心桩（0.1.57）：状态手动给，applyNodes 只记调用、不写盘不重载。
+class _StubCoreService extends CoreService {
+  _StubCoreService() : super(plugin: _FakePlugin());
+
+  CoreStatus statusValue = CoreStatus.stopped;
+
+  /// applyNodes 被调的次数与每次收到的节点名。
+  int applyCalls = 0;
+  final List<List<String>> appliedNames = [];
+
+  /// applyNodes 返回 ok 与否（默认成功；置 false 模拟重建失败）。
+  bool applyOk = true;
+
+  @override
+  CoreStatus get status => statusValue;
+
+  @override
+  Future<ConfigApplyResult> applyNodes(
+    List<Node> nodes, {
+    RoutingMode mode = RoutingMode.rule,
+    String? selectedNodeName,
+    bool autoSelect = false,
+    EgressPreference egressPreference = EgressPreference.followNode,
+    Map<String, NodeIPv6Egress>? ipv6EgressOverride,
+    List<CustomRule> customRules = const [],
+    bool tunEnabled = false,
+    bool lanProxy = false,
+    int lanProxyPort = SingboxConfigBuilder.mixedPort,
+    String? lanProxyUsername,
+    String? lanProxyPassword,
+  }) async {
+    applyCalls++;
+    appliedNames.add(nodes.map((n) => n.name).toList());
+    return ConfigApplyResult(ok: applyOk);
+  }
+
+  List<String> get lastAppliedNames =>
+      appliedNames.isEmpty ? const [] : appliedNames.last;
 }
 
 Node _node(
@@ -598,8 +664,11 @@ void main() {
       final listNotifier = container.read(subscriptionsProvider.notifier);
       await listNotifier.load();
       expect(container.read(subscriptionsProvider).length, 1);
-      expect(await listNotifier.add('not a url'), isNotNull);
-      expect(await listNotifier.add(_customUrl), isNull);
+      expect((await listNotifier.add('not a url')).error, isNotNull);
+      final added = await listNotifier.add(_customUrl);
+      expect(added.error, isNull);
+      // 核心没跑：不触发重建，rebuildFailed 为 false。
+      expect(added.rebuildFailed, isFalse);
       expect(container.read(subscriptionsProvider).length, 2);
       expect(
         container.read(nodesProvider).nodes.map((n) => n.name).toList(),
@@ -740,6 +809,86 @@ void main() {
       await tester.tap(find.text('未分组（1）'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+  });
+
+  group('0.1.57 新增订阅后自动重建', () {
+    late _FakeSecureStorage storage;
+    late _StubSubscriptionService service;
+    late _StubCoreService core;
+    late ProviderContainer container;
+
+    Future<void> buildContainer() async {
+      storage = _FakeSecureStorage();
+      service = _StubSubscriptionService();
+      core = _StubCoreService();
+      container = ProviderContainer(
+        overrides: [
+          subscriptionServiceProvider.overrideWithValue(service),
+          subscriptionStoreProvider.overrideWithValue(
+            SubscriptionStore(storage: storage),
+          ),
+          coreServiceProvider.overrideWithValue(core),
+        ],
+      );
+      addTearDown(container.dispose);
+    }
+
+    test('核心在跑：新增订阅后重建一次，重建读到的是刚刷新的节点', () async {
+      await buildContainer();
+      core.statusValue = CoreStatus.started;
+      service.results[_customUrl] = _result([
+        _node('机场 A', address: '203.0.113.2'),
+      ]);
+      final result = await container
+          .read(subscriptionsProvider.notifier)
+          .add(_customUrl);
+      expect(result.error, isNull);
+      expect(result.rebuildFailed, isFalse);
+      expect(core.applyCalls, 1);
+      // 重建发生在刷新完成之后：applyNodes 收到的是含新节点的列表。
+      expect(core.lastAppliedNames, ['机场 A']);
+      expect(
+        container.read(nodesProvider).nodes.map((n) => n.name).toList(),
+        ['机场 A'],
+      );
+    });
+
+    test('核心没跑：新增订阅不触发重建，下次拨开关自然带上', () async {
+      await buildContainer();
+      core.statusValue = CoreStatus.stopped;
+      service.results[_customUrl] = _result([
+        _node('机场 A', address: '203.0.113.2'),
+      ]);
+      final result = await container
+          .read(subscriptionsProvider.notifier)
+          .add(_customUrl);
+      expect(result.error, isNull);
+      expect(result.rebuildFailed, isFalse);
+      expect(core.applyCalls, 0);
+      expect(
+        container.read(nodesProvider).nodes.map((n) => n.name).toList(),
+        ['机场 A'],
+      );
+    });
+
+    test('重建失败：新增流程不破坏，节点已在列表里，只报 rebuildFailed', () async {
+      await buildContainer();
+      core.statusValue = CoreStatus.started;
+      core.applyOk = false;
+      service.results[_customUrl] = _result([
+        _node('机场 A', address: '203.0.113.2'),
+      ]);
+      final result = await container
+          .read(subscriptionsProvider.notifier)
+          .add(_customUrl);
+      expect(result.error, isNull);
+      expect(result.rebuildFailed, isTrue);
+      expect(core.applyCalls, 1);
+      expect(
+        container.read(nodesProvider).nodes.map((n) => n.name).toList(),
+        ['机场 A'],
+      );
     });
   });
 }

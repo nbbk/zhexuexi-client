@@ -81,9 +81,9 @@ class _StubSubscriptionsNotifier extends SubscriptionsNotifier {
   Future<void> load() async {}
 
   @override
-  Future<String?> add(String url) async {
+  Future<AddSubscriptionResult> add(String url) async {
     calls.add('add:$url');
-    return null;
+    return (error: null, rebuildFailed: false);
   }
 }
 
