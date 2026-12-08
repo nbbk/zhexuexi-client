@@ -13,14 +13,14 @@
 
 三件套里的客户端：打开就能连，节点自动选最快的，流量和到期一眼看得见，换域名、换订阅不用重装。
 
-- 只接自家体系：中转面板 `relay-node` + 后端节点 `zhexuexi-node-backend` + 本客户端。老一代落地一键安装 `landing-node` 已停更，只留最早那台老 TikTok 落地在用，新落地一律走后端节点，不走 `landing-node`。
+- 只接自家体系：中转面板 `zhexuexi-panel` + 后端节点 `zhexuexi-node-backend` + 本客户端。老一代落地一键安装 `landing-node` 已停更，只留最早那台老 TikTok 落地在用，新落地一律走后端节点，不走 `landing-node`。
 - 订阅走 B 体系（档位 Plan）：每个订阅用户就是一个能登录的账号；免登录粘贴订阅链接也能用，登录后多出套餐、权限节点、流量与到期。多订阅可以同时挂（自家面板订阅 + XBoard 等第三方机场订阅），节点合并使用。
 - 流量限制走方案 2（节点侧按人计量）：所有节点（中转 + 直连）都要能限流。中转走面板 A 方案，直连走节点 agent + 每人一个 UUID + Xray stats 上报。
 
 ## 架构（三件套）
 
 ```
-面板 relay-node（控制面：订阅、分组、档位、限流、备份）
+面板 zhexuexi-panel（控制面：订阅、分组、档位、限流、备份）
   ↑ 订阅 / 远程配置 / 更新通道
 客户端 zhexuexi-client（Flutter + sing-box：订阅 → 节点模型 → sing-box 核心 → 一键开关）
   ↑ 直连链接（-A）/ 中转链接（-B）
@@ -31,7 +31,7 @@
 
 ## 相关仓库
 
-- 中转面板：[nbbk/relay-node](https://github.com/nbbk/relay-node) —— 中转 + 管理面板（已发 1.4.78），订阅、分组、档位、按人限流、备份、更新托管
+- 中转面板：[nbbk/zhexuexi-panel](https://github.com/nbbk/zhexuexi-panel) —— 中转 + 管理面板（已发 1.4.78），订阅、分组、档位、按人限流、备份、更新托管
 - 后端节点：[nbbk/zhexuexi-node-backend](https://github.com/nbbk/zhexuexi-node-backend) —— 轻量节点后端 agent（0.1.16），管 Xray + sing-box 双核心
 - 本仓：`nbbk/zhexuexi-client` —— 哲学系客户端，只做客户端，不动上面两个仓库
 - 老一代落地（已停更）：[nbbk/landing-node](https://github.com/nbbk/landing-node) —— 只留最早那台老 TikTok 落地在用，新落地不用它
@@ -64,4 +64,4 @@
 
 ## 硬性边界
 
-绝不动现有仓库：`landing-node`、`relay-node`、`zhexuexi-node-backend` 一个文件都不要碰。客户端的开发全部在本仓里做，上面三个仓只作为被对接的上游；若执行中发现必须改其他仓才能实现，停下来记进 DEV-PLAN §7“待用户拍板”清单，不要擅自改。
+绝不动现有仓库：`landing-node`、`zhexuexi-panel`、`zhexuexi-node-backend` 一个文件都不要碰。客户端的开发全部在本仓里做，上面三个仓只作为被对接的上游；若执行中发现必须改其他仓才能实现，停下来记进 DEV-PLAN §7“待用户拍板”清单，不要擅自改。
