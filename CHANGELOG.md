@@ -448,6 +448,14 @@
 - 测试：`flutter analyze lib test` **No issues found**。`flutter test --no-pub` 全量 **1048/1048 全过，EXIT=0**（0.1.48 基线 1037＋新增 11 项：speed_test 新组 10 项＋nodes_page 组头自动选择 1 项；其余是已有测试改写）。推仓脚本 dry-run 通过（`push-client-086.py`，未推送）。
 - 未核实：真机（每组自动选择只测该组、顶部改名、后台重测只重测该组、取消后已测结果保留、Windows/安卓）。
 
+### v0.1.56 带 #名字 的 vmess:// 链接也能解析（2026-12-08）
+
+- 背景（用户 2026-12-08 09:21 报）：面板订阅转换生成的订阅链接导入客户端后 0 个节点，客户端报“解析失败 34 个节点（已跳过，其余节点正常）”。真数据核实：那条订阅 74 个节点＝Trojan 40＋VMess 34，34 个失败就是全部 34 个 VMess，40 个 Trojan 是好的；原机场订阅直接导入时 VMess 节点能正常解析使用。根因：面板在 VMess 链接的 base64 后面拼了 `#名字`（VMess 的名字本来在 base64 的 JSON 的 ps 字段里，链接本身没有 #），客户端 `_nodeFromVmessLink` 把 `vmess://` 后面整串拿去 base64 解码，`#` 不是 base64 字符，解码抛错 → 节点失败。真数据验证：34 条带 # 的 VMess 解码成功 0/34，去掉 # 后 34/34 成功且字段齐全。
+- 做法：只改 `_nodeFromVmessLink` 一个函数（`lib/services/subscription_parser.dart`）：base64 解码之前，先去掉第一个 `#` 及后面的部分（切法与 `_nodeFromSsLink` 相同），名字仍从 JSON 的 ps 取。其他解析器一律不动；配置生成逻辑、UI、其他行为一律不动。面板侧的根因修法（生成时 VMess 不再拼 #）放面板 1.4.88，本版是客户端侧容错：以后别家机场的 `vmess://base64#名字` 链接也能认。
+- 升版：`pubspec.yaml` `0.1.55+56` → `0.1.56+57`、`lib/brand/remote_config.dart` `appVersion` → `0.1.56`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.56（引入版本标注不动）。
+- 验证（见 `031-invest/056-changes.md`）：`flutter analyze lib test` **No issues found**。`flutter test --no-pub` 全量 **1095/1095 全过，EXIT=0**（0.1.55 基线 1090＋新增 5 项：带 # 的 vmess 能解析且与不带 # 的同一条完全一致、不带 # 的解析结果全部字段不变、空 # 能解析、畸形 vmess 仍失败、带 # 的 vmess 与 trojan 混排全解析 0 失败）。推仓脚本 dry-run 通过（`push-client-093.py`，未推送）。
+- 未核实：真机（重导一条含 VMess 的第三方订阅，VMess 节点出现且能测速；原有订阅照常；Windows＋安卓）。
+
 ### v0.1.55 节点弹窗“出口探测”改名“IPv6 出口”（2026-12-07）
 
 - 背景（用户 2026-12-07 07:49 报）：0.1.54 真机上测速全通，但 9929 的节点弹窗仍显示“出口✗”。那行只测 IPv6 出口（`node.ipv6Egress`），不是节点通不通；没 v6 的节点（9929）延迟有数、出口✗ 是正常的，但文案读起来像节点坏了。用户定文案改成“IPv6 出口：有/无”。

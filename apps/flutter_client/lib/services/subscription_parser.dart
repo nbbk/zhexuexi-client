@@ -482,7 +482,17 @@ Node? _nodeFromUriLink(String link, String scheme) {
 }
 
 Node? _nodeFromVmessLink(String link) {
-  final payload = link.substring('vmess://'.length);
+  // VMess 的名字在 base64 的 JSON（ps 字段）里，链接本身没有 #；但有的
+  // 订阅源会在 base64 后面拼 #名字（面板订阅转换就是这么生成的：
+  // vmess://<base64>#<名字>）。# 不是 base64 字符，解码前必须先去掉，
+  // 否则整条解不出来（真数据：34 条带 # 的 VMess 解码成功 0/34，
+  // 去掉 # 后 34/34 成功且字段齐全）。切法与 _nodeFromSsLink 相同：
+  // 取第一个 # 之前的部分当正文，名字仍从 JSON 的 ps 取，# 后面的
+  // 部分不参与解析。
+  final withoutScheme = link.substring('vmess://'.length);
+  final hashIndex = withoutScheme.indexOf('#');
+  final payload =
+      hashIndex >= 0 ? withoutScheme.substring(0, hashIndex) : withoutScheme;
   final decoded = _tryBase64Decode(payload.trim());
   if (decoded == null) return null;
   final json = jsonDecode(decoded);

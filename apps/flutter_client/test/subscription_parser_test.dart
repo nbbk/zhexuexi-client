@@ -3,6 +3,7 @@
 // fixture 全部用脱敏数据（example.com / 203.0.113.x / 假 UUID），形状按
 // 面板 1.3.37 的实际输出（sing-box JSON 新 DNS 格式）与 panel-adapter.md
 // §6 的字段清单编。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -741,6 +742,108 @@ proxies:
       expect(detectFormat('{"outbounds": []}'), SubscriptionFormat.singbox);
       expect(detectFormat('proxies:\n  - name: x\n'), SubscriptionFormat.clash);
       expect(detectFormat('dmxlc3M6Ly9hYmM='), SubscriptionFormat.base64);
+    });
+  });
+
+  group('0.1.56：vmess:// 链接带 #名字 也能解析', () {
+    // 面板订阅转换生成的 VMess 链接是 vmess://<base64>#<名字>：名字在
+    // base64 的 JSON（ps 字段）里，面板又在后面拼了一个 #名字。修前
+    // _nodeFromVmessLink 把 # 后面的部分也拿去 base64 解码，# 不是
+    // base64 字符，整条失败（真数据：34 条带 # 的 VMess，修前 0 条
+    // 能解析，去掉 # 后 34/34 成功且字段齐全）。修法：解码前去掉第一
+    // 个 # 及后面的部分，名字仍从 ps 取。
+    String vmessLink(Map<String, Object?> fields) {
+      final b64 =
+          base64Encode(utf8.encode(jsonEncode(fields))).replaceAll('=', '');
+      return 'vmess://$b64';
+    }
+
+    const vmessFields = <String, Object?>{
+      'v': '2',
+      'ps': '日本-直连',
+      'add': '203.0.113.12',
+      'port': '8080',
+      'id': '11111111-2222-3333-4444-555555555555',
+      'aid': '0',
+      'net': 'ws',
+      'type': 'none',
+      'host': 'jp.example.com',
+      'path': '/example-path2',
+      'tls': '',
+    };
+
+    void expectVmess(Node? node) {
+      expect(node, isNotNull);
+      expect(node!.name, '日本-直连');
+      expect(node.protocol, NodeProtocol.vmess);
+      expect(node.address, '203.0.113.12');
+      expect(node.port, 8080);
+      expect(node.uuidOrPassword, '11111111-2222-3333-4444-555555555555');
+      expect(node.transport, 'ws');
+      expect(node.tls, isFalse);
+      expect(node.isPlainText, isTrue);
+      expect(node.wsPath, '/example-path2');
+      expect(node.wsHost, 'jp.example.com');
+    }
+
+    test('带 # 的 vmess:// 链接能解析，且与不带 # 的同一条完全一致', () {
+      final plain = vmessLink(vmessFields);
+      // 面板拼的 #名字是 encodeURIComponent 后的：中文名变成 % 编码。
+      final withFrag = '$plain#${Uri.encodeComponent('机场前缀-日本-直连')}';
+      final a = parseNodeLink(plain);
+      final b = parseNodeLink(withFrag);
+      expectVmess(a);
+      expectVmess(b);
+      // 名字从 JSON 的 ps 取，# 后面的部分不参与解析，两条结果一致。
+      expect(b!.name, a!.name);
+      expect(b.address, a.address);
+      expect(b.port, a.port);
+      expect(b.uuidOrPassword, a.uuidOrPassword);
+      expect(b.transport, a.transport);
+      expect(b.tls, a.tls);
+      expect(b.wsPath, a.wsPath);
+      expect(b.wsHost, a.wsHost);
+      expect(b.sni, a.sni);
+      expect(b.source, a.source);
+    });
+
+    test('不带 # 的 vmess:// 链接解析结果与修前一字不差（全部字段）', () {
+      final node = parseNodeLink(vmessLink(vmessFields));
+      expectVmess(node);
+      expect(node!.source, NodeSource.direct);
+      expect(node.sni, 'jp.example.com');
+    });
+
+    test('空 #（只有 #、后面没名字）也能解析', () {
+      final node = parseNodeLink('${vmessLink(vmessFields)}#');
+      expectVmess(node);
+    });
+
+    test('畸形 vmess 仍解析失败', () {
+      // base64 解不出来。
+      expect(parseNodeLink('vmess://!!!not-base64!!!'), isNull);
+      // base64 能解，但 JSON 缺 id。
+      final noId = vmessLink({...vmessFields}..remove('id'));
+      expect(parseNodeLink(noId), isNull);
+      // base64 能解，但名字为空。
+      final noName = vmessLink({...vmessFields, 'ps': ''});
+      expect(parseNodeLink(noName), isNull);
+      // 带 # 的畸形也一样失败（先去 # 再判，不是无条件放行）。
+      expect(
+        parseNodeLink('$noId#${Uri.encodeComponent('机场前缀')}'),
+        isNull,
+      );
+    });
+
+    test('订阅列表里带 # 的 vmess 与 trojan 混排：全解析、0 失败', () {
+      final body =
+          '${vmessLink(vmessFields)}#${Uri.encodeComponent('机场前缀-日本-直连')}\n'
+          'trojan://example-trojan-password@203.0.113.11:443?sni=example.com#香港-直连\n';
+      final result = parseLinkList(body);
+      expect(result.nodes.length, 2);
+      expect(result.failedCount, 0);
+      expect(result.nodes[0].protocol, NodeProtocol.vmess);
+      expect(result.nodes[1].protocol, NodeProtocol.trojan);
     });
   });
 }
