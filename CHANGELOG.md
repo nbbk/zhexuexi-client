@@ -448,6 +448,14 @@
 - 测试：`flutter analyze lib test` **No issues found**。`flutter test --no-pub` 全量 **1048/1048 全过，EXIT=0**（0.1.48 基线 1037＋新增 11 项：speed_test 新组 10 项＋nodes_page 组头自动选择 1 项；其余是已有测试改写）。推仓脚本 dry-run 通过（`push-client-086.py`，未推送）。
 - 未核实：真机（每组自动选择只测该组、顶部改名、后台重测只重测该组、取消后已测结果保留、Windows/安卓）。
 
+### v0.1.58 拉取订阅时用服务器文件名当默认名（2026-12-09）
+
+- 背景（用户 2026-12-09 09:38 报）：自家客户端和第三方客户端拉取自家订阅都只显示域名、不是名称，而第三方 XBoard 订阅拉取后有名字。根因：客户端拉订阅只读 subscription-userinfo 头，从不读 Content-Disposition，加订阅时名字默认取域名；面板 /sub/ 发了文件名（管理面板现设“CP跨境”），/sc/ 的文件名由面板 1.4.94 另行补上。
+- 做法：拉取时同时读 Content-Disposition，优先 filename*（RFC 5987，UTF-8 百分号解码），其次 filename=（去引号），去后缀（.yaml/.json/.txt）得到名字；空名或通用词 subscription 视为没有名字。新建订阅前先拉一次取建议名（最多等 5 秒，拉不到回落域名、不破坏新增），新建条目的默认名就是它，用户仍可改名；刷新绝不覆盖已有名字；主订阅不动。解析函数单独抽出（`parseSubscriptionNameFromContentDisposition`），便于单测。上传脚本自动清理旧版（用户 2026-12-09 10:06 拍板）：`tools/update-server/upload-update.sh` 传完后在服务器更新目录里清一次——`zhexuexi-windows-<版本号>.zip` 按版本号排只留最新 2 个，删前打印清单；`version.json` 与 APK 绝不删；安装包 exe 不进更新服务器、不处理。真的清理发生在 0.1.58 发版传包那一步，到时服务器只剩 0.1.57 与 0.1.58。
+- 升版：`pubspec.yaml` `0.1.57+58` → `0.1.58+59`、`lib/brand/remote_config.dart` `appVersion` → `0.1.58`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.58（引入版本标注不动）。
+- 验证（见 `031-invest/058-changes.md`）：`flutter analyze lib test` 无问题；`flutter test --no-pub` 全量 1119/1119 全过（0.1.57 基线 1098＋新增 21 项）；上传脚本清理逻辑本地假目录实测通过（19 个 zip 删 17 留 2，version.json 与 APK 不动）。
+- 未核实：真机（自家订阅拉取后显示服务器文件名；XBoard 订阅名字不变；刷新不改名；Windows＋安卓）；发版传包时服务器自动清到只剩 0.1.57 与 0.1.58（到时核对目录）。
+
 ### v0.1.57 新增订阅后自动重建一次（2026-12-08）
 
 - 背景（用户 2026-12-08 14:46 报）：新增一条订阅链接后，要手动把代理开关关了再开一次，新订阅组的节点才能测试。原因：刷新/新增订阅只更新列表，核心运行配置不变，只有拨开关才按最新订阅重建（`rebuildConfigWithCurrentSettings` 只在首页开关与设置页改动时调）。

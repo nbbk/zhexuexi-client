@@ -72,6 +72,26 @@ class _StubSubscriptionService extends SubscriptionService {
   final Map<String, NodeListResult> results = {};
   final Map<String, SubscriptionException> failures = {};
 
+  /// 0.1.58：新建订阅前 `add()` 会先调 `fetch()` 只取建议名（文件名），
+  /// 桩必须覆盖它——不然会走到真 `SubscriptionService.fetch` 的 Dio
+  /// 实网请求（沙箱里偶尔挂住不回；testWidgets 的假时钟下
+  /// `Future.timeout` 的 5 秒定时器也不触发，测试直接挂到 10 分钟
+  /// 超时——全量 0.1.58 第一遍就是这么挂的）。没配名字的返回 null，
+  /// 调用方回落域名；配了失败的按 `failures` 抛错。
+  final Map<String, String> fetchSuggestedNames = {};
+
+  @override
+  Future<SubscriptionFetchResult> fetch(String subscriptionUrl) async {
+    final failure = failures[subscriptionUrl];
+    if (failure != null) throw failure;
+    return SubscriptionFetchResult(
+      body: '',
+      userinfo: null,
+      statusCode: 200,
+      suggestedName: fetchSuggestedNames[subscriptionUrl],
+    );
+  }
+
   @override
   Future<String?> readSubscriptionUrl() async => primaryUrl;
 

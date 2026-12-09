@@ -35,7 +35,9 @@ class SubscriptionEntry {
   /// 唯一 id：主订阅是 [primaryId]，手动加的是 `custom_<毫秒时间戳>`。
   final String id;
 
-  /// 显示名：手动加的默认取域名/ host，用户可改；主订阅默认“主订阅”。
+  /// 显示名：新建时优先用拉取到的服务器文件名（0.1.58，见
+  /// [SubscriptionStore.addCustom] 的 suggestedName），没有时默认
+  /// 取域名 / host，用户可改；主订阅默认“主订阅”。
   final String name;
 
   /// 完整订阅地址（手动加的原样存、原样拿去拉，不拆令牌）。
@@ -162,10 +164,15 @@ class SubscriptionStore {
   /// 手动加一条订阅：校验合法 http(s) URL；不要求令牌以 `sub_` 开头
   ///（XBoard 等机场的令牌格式不一样，整条链接原样存）。
   /// 同一条链接加过就不再加（多订阅列表里不出现重复条目）。
+  /// [suggestedName] 是拉订阅时服务器发来的文件名（0.1.58：调用方
+  /// 先拉一次、从 Content-Disposition 里解析出来）；给了就当新建
+  /// 条目的默认名，没给（或空串）回落域名。只在新建时用一次，
+  /// 之后刷新绝不改名。
   /// 成功返回新条目；不合法返回错误文案（给用户看的）。
   Future<({SubscriptionEntry? entry, String? error})> addCustom(
-    String url,
-  ) async {
+    String url, {
+    String? suggestedName,
+  }) async {
     final trimmed = url.trim();
     final error = validateCustomUrl(trimmed);
     if (error != null) return (entry: null, error: error);
@@ -177,9 +184,12 @@ class SubscriptionStore {
     while (entries.any((e) => e.id == id)) {
       id = '${id}_1';
     }
+    final suggested = suggestedName?.trim();
     final entry = SubscriptionEntry(
       id: id,
-      name: defaultNameFor(trimmed),
+      name: (suggested != null && suggested.isNotEmpty)
+          ? suggested
+          : defaultNameFor(trimmed),
       url: trimmed,
       enabled: true,
       isPrimary: false,
@@ -295,6 +305,8 @@ class SubscriptionStore {
   }
 
   /// 手动加的订阅默认名：取域名 / host。
+  /// 服务器给了文件名时（0.1.58）addCustom 优先用文件名，
+  /// 这里只作回落（没文件名、拉取失败时）。
   static String defaultNameFor(String url) {
     final uri = Uri.tryParse(url.trim());
     if (uri == null || uri.host.isEmpty) return url.trim();

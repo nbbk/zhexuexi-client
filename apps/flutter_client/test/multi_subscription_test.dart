@@ -103,6 +103,27 @@ class _StubSubscriptionService extends SubscriptionService {
     }
     return result;
   }
+
+  /// 拉取桩（0.1.58）：按地址给建议名（Content-Disposition 文件名
+  /// 解析出来的）；没给的返回 null；进 fetchFailures 的抛网络错。
+  final Map<String, String?> fetchSuggestedNames = {};
+  final Set<String> fetchFailures = {};
+
+  @override
+  Future<SubscriptionFetchResult> fetch(String subscriptionUrl) async {
+    if (fetchFailures.contains(subscriptionUrl)) {
+      throw const SubscriptionException(
+        kind: SubscriptionErrorKind.network,
+        message: '网络不通，稍后再试',
+      );
+    }
+    return SubscriptionFetchResult(
+      body: '',
+      userinfo: null,
+      statusCode: 200,
+      suggestedName: fetchSuggestedNames[subscriptionUrl],
+    );
+  }
 }
 
 /// 插件 fake：只提供状态流，不碰平台通道。
@@ -179,11 +200,13 @@ Node _node(
 NodeListResult _result(
   List<Node> nodes, {
   SubscriptionUserinfo? userinfo,
+  String? suggestedName,
 }) => NodeListResult(
   nodes: nodes,
   failedCount: 0,
   userinfo: userinfo,
   format: SubscriptionFormat.singbox,
+  suggestedName: suggestedName,
 );
 
 const _primaryUrl =
@@ -889,6 +912,118 @@ void main() {
         container.read(nodesProvider).nodes.map((n) => n.name).toList(),
         ['机场 A'],
       );
+    });
+  });
+
+  group('0.1.58 拉取订阅时用服务器文件名当默认名', () {
+    late _FakeSecureStorage storage;
+    late _StubSubscriptionService service;
+    late _StubCoreService core;
+    late ProviderContainer container;
+
+    Future<void> buildContainer() async {
+      storage = _FakeSecureStorage();
+      service = _StubSubscriptionService();
+      core = _StubCoreService();
+      container = ProviderContainer(
+        overrides: [
+          subscriptionServiceProvider.overrideWithValue(service),
+          subscriptionStoreProvider.overrideWithValue(
+            SubscriptionStore(storage: storage),
+          ),
+          coreServiceProvider.overrideWithValue(core),
+        ],
+      );
+      addTearDown(container.dispose);
+    }
+
+    Future<SubscriptionEntry> addedCustomEntry() async {
+      return container
+          .read(subscriptionsProvider)
+          .firstWhere((e) => !e.isPrimary);
+    }
+
+    test('拉取带文件名：新建条目默认名就是文件名', () async {
+      await buildContainer();
+      service.fetchSuggestedNames[_customUrl] = '机场X';
+      service.results[_customUrl] = _result([
+        _node('机场 A', address: '203.0.113.2'),
+      ]);
+      final result = await container
+          .read(subscriptionsProvider.notifier)
+          .add(_customUrl);
+      expect(result.error, isNull);
+      expect((await addedCustomEntry()).name, '机场X');
+      expect(
+        container.read(nodesProvider).nodes.map((n) => n.name).toList(),
+        ['机场 A'],
+      );
+    });
+
+    test('拉取失败：新建条目回落域名', () async {
+      await buildContainer();
+      service.fetchFailures.add(_customUrl);
+      service.results[_customUrl] = _result([
+        _node('机场 A', address: '203.0.113.2'),
+      ]);
+      final result = await container
+          .read(subscriptionsProvider.notifier)
+          .add(_customUrl);
+      expect(result.error, isNull);
+      expect((await addedCustomEntry()).name, 'airport.example.com');
+    });
+
+    test('没有文件名：新建条目回落域名', () async {
+      await buildContainer();
+      service.results[_customUrl] = _result([
+        _node('机场 A', address: '203.0.113.2'),
+      ]);
+      final result = await container
+          .read(subscriptionsProvider.notifier)
+          .add(_customUrl);
+      expect(result.error, isNull);
+      expect((await addedCustomEntry()).name, 'airport.example.com');
+    });
+
+    test('刷新不改名：刷新带另一个建议名，已有名字不动', () async {
+      await buildContainer();
+      service.fetchSuggestedNames[_customUrl] = '机场X';
+      service.results[_customUrl] = _result([
+        _node('机场 A', address: '203.0.113.2'),
+      ]);
+      final added = await container
+          .read(subscriptionsProvider.notifier)
+          .add(_customUrl);
+      expect(added.error, isNull);
+      expect((await addedCustomEntry()).name, '机场X');
+      // 刷新那次服务端给了另一个名字：条目名与节点归属名都不动。
+      service.results[_customUrl] = _result(
+        [_node('机场 A', address: '203.0.113.2')],
+        suggestedName: '另一个名字',
+      );
+      await container.read(nodesProvider.notifier).refresh();
+      expect((await addedCustomEntry()).name, '机场X');
+      expect(
+        container.read(nodesProvider).nodes.first.subscriptionName,
+        '机场X',
+      );
+    });
+
+    test('addCustom：带建议名用建议名，不带用域名', () async {
+      final store = SubscriptionStore(storage: _FakeSecureStorage());
+      final withName = await store.addCustom(
+        _customUrl,
+        suggestedName: '机场X',
+      );
+      expect(withName.entry?.name, '机场X');
+      const otherUrl = 'https://other.example.com/sub/xyz';
+      final withoutName = await store.addCustom(otherUrl);
+      expect(withoutName.entry?.name, 'other.example.com');
+      final blankName = await store.addCustom(
+        'https://third.example.com/sub/xyz',
+        suggestedName: '   ',
+      );
+      expect(blankName.entry?.name, 'third.example.com');
     });
   });
 }

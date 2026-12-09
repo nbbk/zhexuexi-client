@@ -42,9 +42,14 @@ class SubscriptionsNotifier extends Notifier<List<SubscriptionEntry>> {
   /// 核心没跑时不做：下次拨开关建配置时自然带上新节点。重建失败
   /// 不破坏新增流程（节点已在列表里），只把 rebuildFailed 置 true
   /// 交给调用方提示，拨一次开关即可。
+  /// 0.1.58：新建前先拉一次、只取服务器文件名当新建条目的默认名
+  /// （Content-Disposition 文件名去后缀；没有、或拉不到时回落域名）。
+  /// 名字只在新建时用一次：之后刷新绝不改名（用户改过的名字更不能动）。
+  /// 主订阅不动（主订阅的默认名仍是“主订阅”，不走这条路）。
   Future<AddSubscriptionResult> add(String url) async {
     final store = ref.read(subscriptionStoreProvider);
-    final result = await store.addCustom(url);
+    final suggestedName = await _fetchSuggestedName(url);
+    final result = await store.addCustom(url, suggestedName: suggestedName);
     if (result.error != null) {
       return (error: result.error, rebuildFailed: false);
     }
@@ -56,6 +61,22 @@ class SubscriptionsNotifier extends Notifier<List<SubscriptionEntry>> {
     }
     final rebuilt = await rebuildConfigWithCurrentSettingsFromRef(ref);
     return (error: null, rebuildFailed: !rebuilt);
+  }
+
+  /// 拉一次订阅、只取服务器文件名当新建条目的默认名（0.1.58）。
+  /// 只要名字，不要正文结果；拉不到（网络问题、链接失效、超时）
+  /// 一律返回 null，调用方回落域名、不破坏新增流程。
+  /// 总共最多等 5 秒：名字只是锦上添花，不能拖慢添加。
+  Future<String?> _fetchSuggestedName(String url) async {
+    try {
+      final service = ref.read(subscriptionServiceProvider);
+      final fetched = await service
+          .fetch(url)
+          .timeout(const Duration(seconds: 5));
+      return fetched.suggestedName;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 改名（主订阅与手动加的都支持；空名字返回 false）。

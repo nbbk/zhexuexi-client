@@ -798,3 +798,111 @@ int? _asInt(Object? value) {
   if (value is String) return int.tryParse(value);
   return null;
 }
+
+/// 从 Content-Disposition 响应头里解析订阅文件名，返回去后缀后的名字。
+///
+/// 0.1.58：拉订阅时用服务器发来的文件名当新建订阅的默认名（代替域名）。
+/// 优先 `filename*`（RFC 5987：charset 须是 UTF-8，值做百分号解码），
+/// 其次 `filename=`（去引号）。响应头名大小写不敏感是 Dio 的事
+/// （`Headers.value` 不区分大小写），这里只解析头的值。
+/// 名字为空、或通用词 `subscription` 时返回 null，调用方回落域名。
+String? parseSubscriptionNameFromContentDisposition(String? headerValue) {
+  if (headerValue == null) return null;
+  String? filenameStar;
+  String? filename;
+  for (final part in _splitContentDisposition(headerValue)) {
+    final eq = part.indexOf('=');
+    if (eq < 0) continue;
+    final name = part.substring(0, eq).trim().toLowerCase();
+    final value = part.substring(eq + 1).trim();
+    if (name == 'filename*') {
+      filenameStar ??= value;
+    } else if (name == 'filename') {
+      filename ??= value;
+    }
+  }
+  final fromStar = filenameStar == null
+      ? null
+      : _decodeRfc5987Value(filenameStar);
+  final raw = fromStar ?? (filename == null ? null : _unquote(filename));
+  return _cleanSubscriptionFileName(raw);
+}
+
+/// 按 `;` 切 Content-Disposition，双引号里的 `;` 不切（文件名里可能有 `;`）。
+List<String> _splitContentDisposition(String headerValue) {
+  final parts = <String>[];
+  final buf = StringBuffer();
+  var inQuotes = false;
+  for (var i = 0; i < headerValue.length; i++) {
+    final ch = headerValue[i];
+    if (ch == '\\' && inQuotes && i + 1 < headerValue.length) {
+      buf.write(ch);
+      buf.write(headerValue[++i]);
+      continue;
+    }
+    if (ch == '"') inQuotes = !inQuotes;
+    if (ch == ';' && !inQuotes) {
+      parts.add(buf.toString());
+      buf.clear();
+      continue;
+    }
+    buf.write(ch);
+  }
+  parts.add(buf.toString());
+  return parts;
+}
+
+/// RFC 5987：`charset'lang'percent-encoded`，只认 UTF-8。
+///
+/// 格式不对、charset 不是 UTF-8、百分号解码失败时返回 null，调用方回落 filename=。
+String? _decodeRfc5987Value(String value) {
+  var v = value.trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    v = v.substring(1, v.length - 1);
+  }
+  final firstQuote = v.indexOf("'");
+  if (firstQuote < 0) return null;
+  final secondQuote = v.indexOf("'", firstQuote + 1);
+  if (secondQuote < 0) return null;
+  final charset = v.substring(0, firstQuote).trim().toLowerCase();
+  if (charset != 'utf-8') return null;
+  final encoded = v.substring(secondQuote + 1);
+  if (encoded.isEmpty) return null;
+  try {
+    return Uri.decodeComponent(encoded);
+  } on FormatException {
+    // 百分号序列不完整（如 %E8%A9）：非法，调用方回落 filename=。
+    return null;
+  } on ArgumentError {
+    // 非法百分号（如 %ZZ）：Uri.decodeComponent 抛 ArgumentError，
+    // 不是 FormatException，同样回落 filename=。
+    return null;
+  }
+}
+
+/// 去掉 filename= 外层双引号（有的话），引号里的 `\"` 与 `\\` 还原。
+String _unquote(String value) {
+  var v = value.trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    v = v.substring(1, v.length - 1);
+    v = v.replaceAll(r'\"', '"').replaceAll(r'\\', '\\');
+  }
+  return v;
+}
+
+/// 文件名 → 订阅名：去后缀（.yaml/.yml/.json/.txt 各一个），
+///
+/// 去首尾空白；空、或通用词 `subscription`（不分大小写）时返回 null。
+String? _cleanSubscriptionFileName(String? filename) {
+  if (filename == null) return null;
+  var name = filename.trim();
+  for (final ext in const ['.yaml', '.yml', '.json', '.txt']) {
+    if (name.toLowerCase().endsWith(ext)) {
+      name = name.substring(0, name.length - ext.length).trim();
+      break;
+    }
+  }
+  if (name.isEmpty) return null;
+  if (name.toLowerCase() == 'subscription') return null;
+  return name;
+}

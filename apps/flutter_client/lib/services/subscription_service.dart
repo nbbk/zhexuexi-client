@@ -180,6 +180,10 @@ class SubscriptionService {
         response.headers.value('subscription-userinfo'),
       ),
       statusCode: response.statusCode ?? 0,
+      // 0.1.58：服务器文件名（Content-Disposition）当新建订阅的默认名。
+      suggestedName: parseSubscriptionNameFromContentDisposition(
+        response.headers.value('content-disposition'),
+      ),
     );
   }
 
@@ -274,6 +278,11 @@ class SubscriptionService {
           response.headers.value('subscription-userinfo'),
         ),
         format: format,
+        // 0.1.58：同上。刷新不拿它改名（名字只在新建时定一次），
+        // 这里照原样带上，供调用方（新增流程）与以后排查用。
+        suggestedName: parseSubscriptionNameFromContentDisposition(
+          response.headers.value('content-disposition'),
+        ),
       );
     } on FormatException {
       throw const SubscriptionException(
@@ -341,6 +350,7 @@ class SubscriptionFetchResult {
     required this.body,
     required this.userinfo,
     required this.statusCode,
+    this.suggestedName,
   });
 
   /// 订阅正文（sing-box JSON，阶段 1 再解析成节点列表）。
@@ -350,6 +360,11 @@ class SubscriptionFetchResult {
   final SubscriptionUserinfo? userinfo;
 
   final int statusCode;
+
+  /// 服务器发来的订阅名（Content-Disposition 文件名去后缀；
+  /// 没有文件名、或文件名是通用词时为 null，调用方回落域名）。
+  /// 0.1.58：只在新建订阅时当默认名，刷新不改名。
+  final String? suggestedName;
 }
 
 /// 拉订阅并解析后的节点列表结果。
@@ -359,6 +374,7 @@ class NodeListResult {
     required this.failedCount,
     required this.userinfo,
     required this.format,
+    this.suggestedName,
   });
 
   /// 解析出的节点。
@@ -372,6 +388,10 @@ class NodeListResult {
 
   /// 最终生效的订阅格式。
   final SubscriptionFormat format;
+
+  /// 服务器发来的订阅名（同 SubscriptionFetchResult.suggestedName）。
+  /// 刷新不拿它改名，只在新建订阅时当默认名。
+  final String? suggestedName;
 }
 
 /// 订阅失败的种类（界面按种类给不同的提示，不把技术细节推给用户）。
