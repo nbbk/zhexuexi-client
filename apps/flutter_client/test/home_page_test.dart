@@ -299,18 +299,21 @@ Node _node(
 );
 
 /// 远程配置桩：只返回给定的配置与来源，不拉网络、不读缓存。
+/// checking 可指定（0.1.59：拉取进行中时离线提示条不出现）。
 class _StubRemoteConfigNotifier extends RemoteConfigNotifier {
   _StubRemoteConfigNotifier(
     this._config, {
     this.source = RemoteConfigSource.fresh,
+    this.checking = false,
   });
 
   final RemoteConfig _config;
   final RemoteConfigSource source;
+  final bool checking;
 
   @override
   RemoteConfigState build() =>
-      RemoteConfigState(config: _config, source: source);
+      RemoteConfigState(config: _config, source: source, checking: checking);
 }
 
 /// bundled 配置（包内默认值、没拉到远程时）：不强制更新。
@@ -403,6 +406,7 @@ void main() {
     String? selected,
     RemoteConfig? remoteConfig,
     RemoteConfigSource remoteSource = RemoteConfigSource.fresh,
+    bool remoteChecking = false,
     Size viewSize = const Size(800, 1600),
     NodesNotifier? nodesOverride,
     SettingsNotifier? settingsOverride,
@@ -442,8 +446,11 @@ void main() {
           ),
           if (remoteConfig != null)
             remoteConfigProvider.overrideWith(
-              () =>
-                  _StubRemoteConfigNotifier(remoteConfig, source: remoteSource),
+              () => _StubRemoteConfigNotifier(
+                remoteConfig,
+                source: remoteSource,
+                checking: remoteChecking,
+              ),
             ),
           if (settingsOverride != null)
             settingsProvider.overrideWith(() => settingsOverride),
@@ -885,7 +892,10 @@ void main() {
     expect(find.textContaining('当前节点：测试机-reality-443'), findsOneWidget);
   });
 
-  testWidgets('卡片固定尺寸（强制更新＋离线场景）：五张状态卡都等高 72', (tester) async {
+  // 0.1.59：强制更新与离线提示卡不再固定 72——标题副标题完整换行
+  // 显示，卡片由内容定高（与 bundled 提示同款做法）；公告与当前
+  // 节点卡仍固定 72。
+  testWidgets('卡片尺寸（0.1.59）：强制更新＋离线提示卡按内容定高，公告与当前节点仍 72', (tester) async {
     await pumpHome(
       tester,
       nodes: [_node('甲-直连')],
@@ -893,9 +903,8 @@ void main() {
       remoteSource: RemoteConfigSource.cached,
       viewSize: const Size(390, 2000),
     );
+    // 公告、当前节点仍 72、等宽。
     final statusSizes = [
-      cardBoxSize(tester, '当前版本过低'),
-      cardBoxSize(tester, '配置中心暂时连不上'),
       cardBoxSize(tester, '维护通知'),
       cardBoxSize(tester, '当前节点'),
     ];
@@ -903,6 +912,57 @@ void main() {
       expect(size.height, 72);
     }
     expect(statusSizes.map((s) => s.width).toSet(), hasLength(1));
+    // 强制更新卡：标题副标题完整显示、不省略，卡片高度由内容定、
+    // 不再固定 72（测试环境字体下标题一行放得下，实测 66；真机上
+    // 标题换行后卡片会比 72 高——两种情况都不是钉死的 72）。
+    final forceTitle = tester.widget<Text>(find.text('当前版本过低，请升级后使用'));
+    expect(forceTitle.maxLines, isNull);
+    expect(forceTitle.overflow, isNot(TextOverflow.ellipsis));
+    final forceSubtitle = tester.widget<Text>(find.text('最低可用版本 0.2.0'));
+    expect(forceSubtitle.maxLines, isNull);
+    expect(forceSubtitle.overflow, isNot(TextOverflow.ellipsis));
+    expect(cardBoxSize(tester, '当前版本过低').height, isNot(72));
+    // 离线卡：标题完整显示、不省略，卡片高度由内容定、不再固定 72，
+    // 带“重试”。
+    final offlineTitle = tester.widget<Text>(
+      find.text('配置中心暂时连不上，正在用上次的配置'),
+    );
+    expect(offlineTitle.maxLines, isNull);
+    expect(offlineTitle.overflow, isNot(TextOverflow.ellipsis));
+    expect(cardBoxSize(tester, '配置中心暂时连不上').height, isNot(72));
+    expect(find.text('重试'), findsOneWidget);
+  });
+
+  // 0.1.59：离线提示只在真正拉取失败后出现——拉取进行中（checking）
+  // 不显示，启动那一下不再闪一条。
+  testWidgets('离线提示（0.1.59）：拉取进行中不出现', (tester) async {
+    await pumpHome(
+      tester,
+      remoteConfig: _bundledConfig(),
+      remoteSource: RemoteConfigSource.cached,
+      remoteChecking: true,
+      viewSize: const Size(390, 2000),
+    );
+    expect(find.text('配置中心暂时连不上，正在用上次的配置'), findsNothing);
+    expect(find.text('重试'), findsNothing);
+  });
+
+  testWidgets('离线提示（0.1.59）：拉取失败后出现、标题完整显示', (tester) async {
+    await pumpHome(
+      tester,
+      remoteConfig: _bundledConfig(),
+      remoteSource: RemoteConfigSource.cached,
+      viewSize: const Size(390, 2000),
+    );
+    expect(find.text('配置中心暂时连不上，正在用上次的配置'), findsOneWidget);
+    final title = tester.widget<Text>(
+      find.text('配置中心暂时连不上，正在用上次的配置'),
+    );
+    expect(title.maxLines, isNull);
+    expect(title.overflow, isNot(TextOverflow.ellipsis));
+    // 卡片高度由内容定、不再固定 72（测试环境字体下实测 66）。
+    expect(cardBoxSize(tester, '配置中心暂时连不上').height, isNot(72));
+    expect(find.text('重试'), findsOneWidget);
   });
 
   // 问题 5：首页当前节点卡片可点，弹节点列表弹窗选节点。

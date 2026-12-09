@@ -589,21 +589,19 @@ class _HomePageState extends ConsumerState<HomePage> {
       children: [
         // 远程配置状态条（切片 7）：拉不到配置时给一句提示，不静默；
         // 强制更新时拦住大开关（点开关弹升级说明）。
+        // 强制更新提示（0.1.59）：标题与副标题完整显示、不省略——
+        // 与下面 bundled 提示同款做法（问题 9）：不设 maxLines、
+        // 不设省略号，允许换行，卡片高度由内容定（不固定 72）。
         if (remoteState.forceUpdateRequired)
           GlassCard(
-            height: _homeCardHeight,
             margin: const EdgeInsets.only(bottom: AppTokens.spacingXs),
             child: ListTile(
               leading: const AppIcon(icon: AppIcons.download),
               title: const Text(
                 '当前版本过低，请升级后使用',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
                 '最低可用版本 ${remoteState.config.minAppVersion}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
               trailing: TextButton(
                 onPressed: _showForceUpdateDialog,
@@ -611,16 +609,18 @@ class _HomePageState extends ConsumerState<HomePage> {
               ),
             ),
           ),
-        if (remoteState.offline)
+        // 离线提示（0.1.59）：标题完整显示、不省略，卡片高度由内容定
+        // （同款做法，见 bundled 提示）；只在真正拉取失败后才出现——
+        // 拉取进行中（checking）不显示，启动那一下不再闪一条。
+        // 拉失败后 checking 复位、offline 仍 true，提示条照常出现；
+        // 拉成功变 fresh，offline 变 false，提示条消失。
+        if (remoteState.offline && !remoteState.checking)
           GlassCard(
-            height: _homeCardHeight,
             margin: const EdgeInsets.only(bottom: AppTokens.spacingXs),
             child: ListTile(
               leading: const AppIcon(icon: AppIcons.cloudOff),
               title: const Text(
                 '配置中心暂时连不上，正在用上次的配置',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
               trailing: TextButton(
                 onPressed: _retryConfig,

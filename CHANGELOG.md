@@ -456,6 +456,14 @@
 - 验证（见 `031-invest/058-changes.md`）：`flutter analyze lib test` 无问题；`flutter test --no-pub` 全量 1119/1119 全过（0.1.57 基线 1098＋新增 21 项）；上传脚本清理逻辑本地假目录实测通过（19 个 zip 删 17 留 2，version.json 与 APK 不动）。
 - 未核实：真机（自家订阅拉取后显示服务器文件名；XBoard 订阅名字不变；刷新不改名；Windows＋安卓）；发版传包时服务器自动清到只剩 0.1.57 与 0.1.58（到时核对目录）。
 
+### v0.1.59 首页离线提示文案能看全＋启动不再闪一条（2026-12-10）
+
+- 背景（用户 2026-12-09 深夜真机报，附截图）：客户端刚打开时，首页最上面总有一条“配置中心暂时连不上，正在用上次的…”＋“重试”，文案被截断、看不全，不知道是什么。根因两处：① 首页离线提示条是固定 72 高的 GlassCard，标题 maxLines: 1＋省略号，390 宽下被截成“配置中心暂时连不上，正在用上次的…”；② 每次启动都闪一下——`RemoteConfigNotifier.init()` 先读本地缓存立刻生效（source=cached → offline=true，提示条马上出现），再后台拉取，拉到了才变 fresh、提示条消失，哪怕配置中心是通的，启动那一下也必闪一条。
+- 改法（只改 `lib/features/home/home_page.dart` 这一处附近）：离线提示条照抄下面 bundled 提示已修过的同款做法（问题 9）——去掉固定高度（高度由内容定）、标题去掉 maxLines 与省略号、允许换行，全文能看全，“重试”按钮保留；提示条只在真正拉取失败后才出现，条件改成 `remoteState.offline && !remoteState.checking`（拉取进行中不显示；拉失败后 checking 复位、offline 仍 true，提示条照常出现；拉成功变 fresh，提示条消失）。同文件上面那条强制更新提示是同一毛病（标题＋副标题都单行＋省略号、固定高度），顺手按同样做法改掉。settings_page.dart 那边的提示不在本次范围，没动。没有改任何出站／规则／订阅配置生成逻辑，所以本版不用跑真机 sing-box check。
+- 升版：`pubspec.yaml` `0.1.58+59` → `0.1.59+60`、`lib/brand/remote_config.dart` `appVersion` → `0.1.59`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.59（引入版本标注不动）。教程里没有离线提示条的说明，本版教程不动。
+- 测试：`flutter analyze lib test` 无问题；`flutter test --no-pub` 全量 1123/1123 全过（0.1.58 基线 1119＋新增 4 项：离线提示 widget 2 项——失败后出现且全文完整、拉取进行中不出现——＋remote_config notifier 2 项——拉取进行中 checking=true、失败后复位且 source 仍 cached、成功后复位且 source=fresh；另改写 1 项：旧的“强制更新＋离线场景五张卡都 72”断言改成两条提示卡按内容定高）。推仓脚本 dry-run 通过（`push-client-097.py`，未推送）。
+- 未核实：真机（刚打开时配置中心通的情况下首页不再闪离线提示条；断网时提示条全文完整显示；Windows＋安卓）。
+
 ### v0.1.57 新增订阅后自动重建一次（2026-12-08）
 
 - 背景（用户 2026-12-08 14:46 报）：新增一条订阅链接后，要手动把代理开关关了再开一次，新订阅组的节点才能测试。原因：刷新/新增订阅只更新列表，核心运行配置不变，只有拨开关才按最新订阅重建（`rebuildConfigWithCurrentSettings` 只在首页开关与设置页改动时调）。

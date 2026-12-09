@@ -1111,6 +1111,113 @@ void main() {
       expect(container.read(remoteConfigProvider).config.configVersion, 2);
       await prefs.remove(RemoteConfigService.cacheKey);
     });
+
+    test('0.1.59：拉取进行中 checking=true，失败后复位、source 仍 cached', () async {
+      // 首页离线提示只在 offline && !checking 时出现：启动那一下
+      // 正在拉，提示条不闪；拉失败后 checking 复位，提示条才出现。
+      // 失败路径上 checking 一定复位（_refreshInner 的 finally），
+      // 否则提示条会被永久吞掉。
+      final keys = _TempKeys();
+      await keys.init();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(RemoteConfigService.cacheKey);
+      final envelope = await keys.signEnvelope(_payload(version: 2));
+      // 先拉成功一次，留一份缓存。
+      final service = RemoteConfigService(
+        dio: _configDio({configUrl: (status: 200, body: envelope)}),
+        configUrls: [configUrl],
+        prefs: prefs,
+        publicKeyBase64: keys.publicKeyBase64,
+      );
+      final container = ProviderContainer(
+        overrides: [remoteConfigServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+      await container.read(remoteConfigProvider.notifier).init();
+      expect(
+        container.read(remoteConfigProvider).source,
+        RemoteConfigSource.fresh,
+      );
+      // 第二轮：地址全挂、每轮拖 200ms；拉取进行中 checking=true。
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError,
+              ),
+            );
+          },
+        ),
+      );
+      final failing = RemoteConfigService(
+        dio: dio,
+        configUrls: [configUrl],
+        prefs: prefs,
+        publicKeyBase64: keys.publicKeyBase64,
+      );
+      final container2 = ProviderContainer(
+        overrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
+      );
+      addTearDown(container2.dispose);
+      final notifier2 = container2.read(remoteConfigProvider.notifier);
+      final future = notifier2.refresh();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(container2.read(remoteConfigProvider).checking, isTrue);
+      await future;
+      final state = container2.read(remoteConfigProvider);
+      expect(state.checking, isFalse);
+      expect(state.source, RemoteConfigSource.cached);
+      expect(state.offline, isTrue);
+      await prefs.remove(RemoteConfigService.cacheKey);
+    });
+
+    test('0.1.59：拉取成功后 checking 复位、source=fresh、提示条消失', () async {
+      final keys = _TempKeys();
+      await keys.init();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(RemoteConfigService.cacheKey);
+      final envelope = await keys.signEnvelope(_payload(version: 3));
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 200,
+                data: envelope,
+              ),
+            );
+          },
+        ),
+      );
+      final service = RemoteConfigService(
+        dio: dio,
+        configUrls: [configUrl],
+        prefs: prefs,
+        publicKeyBase64: keys.publicKeyBase64,
+      );
+      final container = ProviderContainer(
+        overrides: [remoteConfigServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(remoteConfigProvider.notifier);
+      final future = notifier.refresh();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(container.read(remoteConfigProvider).checking, isTrue);
+      await future;
+      final state = container.read(remoteConfigProvider);
+      expect(state.checking, isFalse);
+      expect(state.source, RemoteConfigSource.fresh);
+      expect(state.offline, isFalse);
+      expect(state.config.configVersion, 3);
+      await prefs.remove(RemoteConfigService.cacheKey);
+    });
   });
 
   group('订阅 404 重试（切片 7）', () {
