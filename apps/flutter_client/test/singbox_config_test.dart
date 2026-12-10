@@ -1618,7 +1618,7 @@ void main() {
     String dnsStrategy(Map<String, dynamic> config) =>
         (config['dns'] as Map<String, dynamic>)['strategy'] as String;
 
-    test('选 v4 入站：selector 默认是该入站 tag，strategy 是 prefer_ipv4', () {
+    test('选 v4 入站：selector 默认是该入站 tag，strategy 是 ipv4_only（0.1.61 fail-closed）', () {
       final nodes = [v4Hy2(), v6Hy2()];
       final result = SingboxConfigBuilder.build(
         nodes,
@@ -1630,7 +1630,10 @@ void main() {
         '测试机-hy2-443-A',
         '测试机-hy2-443-v6-A',
       ]);
-      expect(dnsStrategy(result.config), 'prefer_ipv4');
+      // 0.1.61：无档位 v4 节点＋没测过时不再是 prefer_ipv4（仍回
+      // AAAA，安卓 Chrome 先试 v6 撞上没 v6 的出口而死），改成
+      // ipv4_only；探明有 v6 后才是 prefer_ipv4（见 046 测试）。
+      expect(dnsStrategy(result.config), 'ipv4_only');
     });
 
     test('选 v6 入站（域名＋-v6- 名）：selector 默认是该入站 tag，strategy 是 prefer_ipv6', () {
@@ -1646,16 +1649,18 @@ void main() {
 
     test('自动选择：选中节点后 strategy 跟节点族走，没选才默认 prefer_ipv4', () {
       final nodes = [v4Hy2(), v6Hy2()];
-      // 0.1.45 follow-up：自动选择挑中 v4 入站就 prefer_ipv4，挑中
-      // v6 入站就 prefer_ipv6——不然自动选中无 v6 的节点时，v6 流量
-      // 进隧道撞上无 v6 的节点，就是 0.1.43 全断的重演。
+      // 0.1.45 follow-up：自动选择挑中 v4 入站就 ipv4_only（0.1.61
+      // fail-closed：没测过时不发 AAAA），挑中 v6 入站就
+      // prefer_ipv6——不然自动选中无 v6 的节点时，v6 流量进隧道撞
+      // 上无 v6 的节点，就是 0.1.43 全断的重演。探明有 v6 的 v4
+      // 入站仍是 prefer_ipv4（见 046 测试）。
       final autoV4 = SingboxConfigBuilder.build(
         nodes,
         selectedNodeName: '测试机-hy2-443-A',
         autoSelect: true,
       );
       expect(_outboundsByTag(autoV4.config)['Proxy']!['default'], '测试机-hy2-443-A');
-      expect(dnsStrategy(autoV4.config), 'prefer_ipv4');
+      expect(dnsStrategy(autoV4.config), 'ipv4_only');
       final autoV6 = SingboxConfigBuilder.build(
         nodes,
         selectedNodeName: '测试机-hy2-443-v6-A',
@@ -1705,14 +1710,16 @@ void main() {
       );
       // 0.1.45 follow-up：autoSelect 不再短路——自动选择选中节点后
       // 同样跟节点族走；只有没选中时才默认 prefer_ipv4（0.1.46，
-      // P2-5：默认从 prefer_ipv6 改成 prefer_ipv4）。
+      // P2-5：默认从 prefer_ipv6 改成 prefer_ipv4）。0.1.61：
+      // 选中的 v4 入站没测过时是 ipv4_only（fail-closed），不是
+      // prefer_ipv4；v6 入站与没选中时不变。
       expect(
         SingboxConfigBuilder.dnsStrategyForSelection(
           nodes,
           '测试机-hy2-443-A',
           autoSelect: true,
         ).strategy,
-        'prefer_ipv4',
+        'ipv4_only',
       );
       expect(
         SingboxConfigBuilder.dnsStrategyForSelection(
@@ -2169,7 +2176,7 @@ void main() {
       );
     });
 
-    test('全局策略不动：选 v4 节点时仍是 prefer_ipv4，-v6 出站挂 ipv6_only', () {
+    test('全局策略不动：选 v4 节点时是 ipv4_only（0.1.61 fail-closed），-v6 出站挂 ipv6_only', () {
       final v6 = Node(
         name: '测试机-hy2-443-v6-A',
         protocol: NodeProtocol.hysteria2,
@@ -2198,7 +2205,10 @@ void main() {
       );
       expect(result.skipped, isEmpty);
       final dns = result.config['dns'] as Map<String, dynamic>;
-      expect(dns['strategy'], 'prefer_ipv4');
+      // 0.1.61：无档位 v4 节点＋没测过时全局策略是 ipv4_only
+      // （以前是 prefer_ipv4）；-v6 出站的解析器不受全局策略影响，
+      // 仍挂 ipv6_only——这才是本用例要钉的。
+      expect(dns['strategy'], 'ipv4_only');
       expect(
         _outboundsByTag(result.config)['测试机-hy2-443-v6-A']!['domain_resolver'],
         {'server': 'dns-direct', 'strategy': 'ipv6_only'},

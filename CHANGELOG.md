@@ -472,6 +472,16 @@
 - 测试：`flutter analyze lib test` 无问题；`flutter test --no-pub` 全量 1142/1142 全过（0.1.59 基线 1123＋新增 19 项：档位决策 7 项＋build 拒绝规则 3 项＋订阅解析 3 项＋校验器 1 项＋核心探测模式重建 3 项＋测速批 2 项；基线全量 1 项抖动——settings_page_test“模式切换入口”在基线全量里因配置写盘时序失败，单跑通过，本版全量里已过）。推仓脚本 dry-run 通过（`push-client-098.py`，未推送）。
 - 未核实：真机（真实上游下三档模式的出口 IP 核查、测速与 DNS 策略切换；Windows＋安卓）。
 
+### v0.1.61 安卓上游入站浏览没网 fail-closed＋hopPorts 丢失＋节点行改版（2026-12-10）
+
+- 背景（用户 2026-12-10 报）：美国01 的 reality-443 与 hy2-443 入站配了逐入站自定义上游 SOCKS5，安卓上浏览没网（YouTube、谷歌打不开），但点测延迟能出数字；Windows 上这两条入站有网；安卓直连 SS 入站能上 YouTube。用户亲测撤掉上游后安卓立刻恢复。根因分两层：面板 1.4.99 的 sing-box JSON 订阅没把 `egress_ip_version` 写进出站（全仓 grep 证实 `subscription.go` 里根本没有 `egress` 字样），客户端登录路径下档位恒为 null；档位为 null 时 DNS 决策落到跟随节点，v4 节点给 `prefer_ipv4`、仍回 AAAA，安卓 Chrome 拿到 AAAA 先试 v6、撞上没 v6 的上游而死、不回落 v4，浏览全灭（测延迟走 sing-box 自身拨号、优先 v4，能通）。
+- 做法（Bug 1，客户端侧 fail-closed，与面板 1.4.100 互补）：无档位 v4 节点＋没测过时给 `ipv4_only`（没证明有 v6 之前不发 AAAA），探明有 v6 时仍是 `prefer_ipv4`，v6 节点仍是 `prefer_ipv6`，显式优先档仍是真覆盖；策略是 `ipv4_only` 时 v6 拒绝规则自动跟上。探测门控放行 fail-closed（`_probeV6AllowedForBatch` 与 `rebuildConfigForProbe` 各一处），不然直连节点永远翻不了身用 v6。只改解析端，不碰出站与 detour，不漏节点 IP；测延迟功能一字不动。
+- 做法（Bug 2，0.1.42 旧账）：刷新订阅时 `_tagNodes`／`_loadTaggedSingleNodes`／`NodeOverrideStore.applyTo` 逐字段复制漏了 `hopPorts`，HY2 跳跃段每次刷新丢失、退回单端口 443。三处各补一行 `hopPorts`（编辑不改它、原样带过）。
+- 做法（节点行改版，用户定）：行尾铅笔去掉，改长按（安卓）／右键（Windows）弹出菜单（编辑、测速、删除、复制链接，标题栏完整节点名）；名字一行硬截断（clip，截断到哪就是哪，不加省略号）、不跑马灯；长按与右键只唤起菜单、不选中节点，只有单击才是选择。删除只对手动单节点（二次确认），订阅节点不能单独删、只提示（没有“隐藏节点”机制，不做假删除）。复制链接新增 `buildNodeLink`（与 `parseNodeLink` 互逆，八路协议；SS 链接没位置放档位所以带不回去，与 0.1.60 解析器的结论一致）。
+- 升版：`pubspec.yaml` `0.1.60+61` → `0.1.61+62`、`lib/brand/remote_config.dart` `appVersion` → `0.1.61`、`test/settings_page_test.dart` 4 处与 `test/app_update_test.dart` 夹具串 16 处同步改 0.1.61（引入版本标注不动）。教程已同步（选节点长按菜单、DNS 解析策略、出口优先、逐节点探测四段）。
+- 测试：`flutter analyze lib test` 无问题；`flutter test --no-pub` 全量 1171/1171 全过（0.1.60 基线 1142＋净新增 29 项：新增 30 项、去掉 1 项旧用例——“点铅笔进详情页”被 7 项菜单用例取代；fail-closed 决策 5 项＋build 拒绝规则 2 项＋探测门控 2 项＋hopPorts 3 项＋链接往返 11 项＋长按菜单 7 项）。真 sing-box 1.14.4 `check`：本地三份全过、测试机（166.0.17.193）三份全过，反向对照改 bogus 必 FATAL。推仓脚本 dry-run 通过（`push-client-099.py`，未推送）。
+- 未核实：真机（安卓上游入站浏览恢复、测延迟照常；HY2 刷新两次后跳跃段还在；节点行改版：无铅笔、名字一行硬截断、长按／右键菜单四项各走一遍、长按后选中态不变；Windows＋安卓）。面板侧：面板 1.4.100 须补 sing-box JSON／Clash 里的 `egress_ip_version` 字段，否则登录路径下档位仍是 null、本版的 fail-closed 是唯一保护。
+
 ### v0.1.57 新增订阅后自动重建一次（2026-12-08）
 
 - 背景（用户 2026-12-08 14:46 报）：新增一条订阅链接后，要手动把代理开关关了再开一次，新订阅组的节点才能测试。原因：刷新/新增订阅只更新列表，核心运行配置不变，只有拨开关才按最新订阅重建（`rebuildConfigWithCurrentSettings` 只在首页开关与设置页改动时调）。

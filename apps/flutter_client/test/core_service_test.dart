@@ -658,6 +658,54 @@ void main() {
       service.dispose();
     });
 
+    test('无档位且还没测过：临时重建成探测模式，探测状态记成有 v6（0.1.61 Bug 1）', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      // 无档位、没测过：正常配置是 ipv4_only（fail-closed），探测
+      // 发不出 AAAA。探测模式把选中节点当成有 v6（与 auto 同款），
+      // AAAA 才能发出去、量出真相；否则直连节点永远翻不了身用 v6。
+      final node = Node(
+        name: '甲-直连',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'example.com',
+        egressIpVersion: null,
+      );
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.ready,
+      );
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.hasIPv6);
+      // 批尾恢复：量出有 v6 时覆写值与实测一致，不用再重建。
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.hasIPv6,
+        ),
+        isFalse,
+      );
+      // 量出无 v6 时要重建回 ipv4_only。
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      service.dispose();
+    });
+
     test('档位 auto 但已探明有 v6：不重建（0.1.60）', () async {
       final store = _FakeIPv6EgressStore();
       final service = makeService(ipv6EgressStore: store);

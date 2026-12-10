@@ -1087,6 +1087,26 @@ void main() {
       );
     });
 
+    test('无档位且未确认：先请核心重建成探测模式再测，不锁死在 ipv4_only（0.1.61 Bug 1）', () async {
+      core.statusValue = CoreStatus.started;
+      // 默认选中的智利-直连不带档位、没测过：批开始决策是
+      // (ipv4_only, followNode)（fail-closed），但探测必须跑——
+      // 不然直连节点永远量不出有 v6、永远锁在 ipv4_only。
+      // 五个节点都不带档位（_fiveNodes 默认），与 auto 那项同款。
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      // 请过一次核心重建成探测模式，v6 探测跑起来了（默认表里三个
+      // 能测通的节点都有 v6，各 1 个地址就停）。
+      expect(core.rebuildProbeCalls, 1);
+      expect(v6DelayHits, 3);
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['日本-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+    });
+
     test('缓存 24 小时内成功结论不复测：第二轮不再调 v6 探测', () async {
       core.statusValue = CoreStatus.started;
       final notifier = await loadNodes();
@@ -1110,9 +1130,11 @@ void main() {
       // 第二轮：香港/日本是新鲜的 hasIPv6，不复测；智利是 noIPv6，
       // 重测（5 个地址全 503，还是 noIPv6）。批开始策略是 ipv4_only
       // （选中节点智利被标无 v6），先请核心重建成探测模式再测。
+      // 0.1.61：第一轮批开始也是 ipv4_only（无档位＋没测过，
+      // fail-closed），同样重建过一次，所以总数是 2 不是 1。
       expect(await notifier.testAllSpeeds(), isTrue);
       expect(v6DelayHits, 12);
-      expect(core.rebuildProbeCalls, 1);
+      expect(core.rebuildProbeCalls, 2);
       final byName2 = {
         for (final n in container.read(nodesProvider).nodes) n.name: n,
       };
@@ -1442,6 +1464,8 @@ void main() {
     /// 第一轮把选中节点（智利-直连，默认选中）标成 noIPv6：v6 表里
     /// 不放它，5 个地址全 503 → noIPv6；第二轮批开始策略就是
     /// ipv4_only（forcedNoIPv6），门控会请核心重建成探测模式。
+    /// 0.1.61：第一轮批开始也是 ipv4_only（无档位＋没测过，
+    /// fail-closed），门控同样重建一次，所以第一轮后计数是 1。
     Future<NodesNotifier> loadNodesWithNoIPv6Selected() async {
       core.statusValue = CoreStatus.started;
       v6Delays = {'香港-中转': 280, '日本-直连': 200};
@@ -1451,14 +1475,15 @@ void main() {
         for (final n in container.read(nodesProvider).nodes) n.name: n,
       };
       expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.noIPv6);
-      expect(core.rebuildProbeCalls, 0);
+      expect(core.rebuildProbeCalls, 1);
       return notifier;
     }
 
     test('重建成功：delay 能测出，不报“核心没有响应”', () async {
       final notifier = await loadNodesWithNoIPv6Selected();
       expect(await notifier.testAllSpeeds(), isTrue);
-      expect(core.rebuildProbeCalls, 1);
+      // 0.1.61：第一轮 fail-closed 重建 1 次＋本轮 noIPv6 重建 1 次。
+      expect(core.rebuildProbeCalls, 2);
 
       final byName = {
         for (final n in container.read(nodesProvider).nodes) n.name: n,

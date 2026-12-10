@@ -1018,9 +1018,14 @@ static SingboxConfigResult build(
   /// 6. 没有档位（老面板／第三方订阅）→ 走 0.1.47 的老顺序：
   ///    显式“IPv4 优先”→ `prefer_ipv4`、显式“IPv6 优先”→
   ///    `prefer_ipv6`，来源 [DnsStrategySource.preference]（真覆盖）；
-  ///    默认档“跟随节点”→ 跟选中入站的族走（v4 入站 `prefer_ipv4`，
-  ///    v6 入站 `prefer_ipv6`，0.1.45 的逻辑；没选中节点时默认
-  ///    `prefer_ipv4`），来源 [DnsStrategySource.followNode]。
+  ///    默认档“跟随节点”→ 跟选中入站的族走（v6 入站 `prefer_ipv6`，
+  ///    没选中节点时默认 `prefer_ipv4`），来源
+  ///    [DnsStrategySource.followNode]；v4 入站再看探测结果
+  ///    （0.1.61 Bug 1，fail-closed）：探明有 v6 时 `prefer_ipv4`
+  ///    （族决定，v6 通就先试哪个都行），没测过时 `ipv4_only`
+  ///    （没证明有 v6 之前不发 AAAA——`prefer_ipv4` 仍回 AAAA，
+  ///    安卓 Chrome 拿到 AAAA 先试 v6，撞上没 v6 的出口而死、不
+  ///    回落 v4；探明无 v6 时步骤 2 已回 `ipv4_only`）。
   ///
   /// 注意（0.1.46 核实）：DNS 规则在 sing-box 1.14.4 里没有
   /// `strategy` 字段（本地 schema 快照），“按出站写 ipv4_only”
@@ -1103,8 +1108,32 @@ static SingboxConfigResult build(
       }
       for (final node in nodes) {
         if (node.name == selectedNodeName) {
+          if (isIPv6Node(node)) {
+            return (
+              strategy: 'prefer_ipv6',
+              source: DnsStrategySource.followNode,
+            );
+          }
+          // v4 节点、无档位（0.1.61 Bug 1，fail-closed）：没证明
+          // 有 v6 之前不发 AAAA——`prefer_ipv4` 仍回 AAAA，安卓
+          // Chrome 拿到 AAAA 先试 v6，撞上没 v6 的出口（上游）而
+          // 死、不回落 v4，浏览全灭；测延迟走 sing-box 自身拨号、
+          // 优先 v4，能通。探明有 v6 时仍是 `prefer_ipv4`（族决定，
+          // v6 通就先试哪个都行）；探明无 v6 时步骤 2 已回
+          // `ipv4_only`，不到这里。
+          if (selectedNodeIPv6Egress(
+                nodes,
+                selectedNodeName,
+                nodeIPv6Egress,
+              ) ==
+              NodeIPv6Egress.hasIPv6) {
+            return (
+              strategy: 'prefer_ipv4',
+              source: DnsStrategySource.followNode,
+            );
+          }
           return (
-            strategy: isIPv6Node(node) ? 'prefer_ipv6' : 'prefer_ipv4',
+            strategy: 'ipv4_only',
             source: DnsStrategySource.followNode,
           );
         }

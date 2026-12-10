@@ -151,6 +151,10 @@ class NodeOverrideStore {
       congestionControl: fields.containsKey('congestionControl')
           ? fields['congestionControl'] as String?
           : node.congestionControl,
+      // 跳跃段（0.1.61 Bug 2）：hopPorts 不在可编辑字段表里，
+      // 本地编辑不改它，原样带过去——不然编辑一次节点，订阅下发的
+      // 跳跃段就丢了。
+      hopPorts: node.hopPorts,
       // 入站档位（0.1.60）：本地编辑不改档位，原样带过去——不然
       // 编辑一次节点，订阅下发的档位就丢了。
       egressIpVersion: node.egressIpVersion,

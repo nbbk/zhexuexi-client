@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:animations/animations.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +13,7 @@ import '../../core/ipv6_support.dart';
 import '../../core/node_ipv6_egress.dart';
 import '../../core/node_model.dart';
 import '../../services/content_intake.dart';
+import '../../services/node_link_builder.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/single_node_store.dart';
 import '../../services/speed_result_store.dart';
@@ -1189,10 +1190,17 @@ Future<void> _showNodeInfo(BuildContext context, Node node) {
 ///
 /// 选中态不只靠文字变色：边框高亮＋背景加深，不再写“使用中”角标，
 /// 切换时 [AnimatedContainer] 250ms 平滑过渡；点一行有 InkWell
-/// 按压反馈（splash）；行尾铅笔进详情/编辑页（[OpenContainer] 450ms，
-/// 点铅笔只进详情、不选中；点行其他位置选中节点）。
+/// 按压反馈（splash）。
 /// 圆圈往左靠、名称留足空间：卡片横向内边距 8、圆圈与名称间距 8，
-/// 名称单行省略（maxLines: 1＋ellipsis），再长的名字也不折行、不裁。
+/// 名称单行硬截断（maxLines: 1＋clip，截断到哪就是哪，不加省略号
+/// ——省略号本身也占空间；完整名字在长按菜单的标题栏里看）。
+///
+/// 长按（安卓）／右键（Windows）出菜单（0.1.61）：编辑／测速／
+/// 删除／复制链接。长按与右键只唤起菜单、绝不选中节点——只有单击
+/// 才是选择（见 [_showNodeMenu] 的注释与 nodes_page_test 的锁死
+/// 用例：长按过程中不触发选择，松开后只出菜单、选中态不变）。
+/// 行尾原来那个铅笔图标已去掉（0.1.61），省出来的空间给名字；
+/// 编辑走菜单里的“编辑”，进的还是详情页。
 ///
 /// 易变数据（延迟/失败/选中/单测状态）用 select 读：只重建这一行，
 /// 不重建整表。行高固定 64（SliverFixedExtentList 的 itemExtent）：
@@ -1249,21 +1257,33 @@ class _NodeRow extends ConsumerWidget {
       ),
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
-          // 点一行选中该节点；测速失败的节点也能手动点（用户自己负责），
-          // 只是自动选择永远不会选它。
-          onTap: () async {
-            final ok = await ref.read(nodesProvider.notifier).selectNode(node);
-            if (!ok && context.mounted) {
-              final reason = ref.read(nodesProvider).selectionReason;
-              if (reason != null) {
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(SnackBar(content: Text(reason)));
+        child: GestureDetector(
+          // 长按（安卓）／右键（Windows）只唤起菜单（0.1.61）：
+          // onLongPressStart/onSecondaryTapDown 只在按住不放／右键
+          // 按下那一刻触发，不经过下面 InkWell 的 onTap——长按过程
+          // 中不选中节点，松开后只出菜单、选中态保持不变；只有单击
+          // 才是选择节点（nodes_page_test 有锁死用例）。
+          // 位置取按下的点，菜单就开在手指／鼠标边上。
+          onLongPressStart: (details) =>
+              _showNodeMenu(context, ref, node, details.globalPosition),
+          onSecondaryTapDown: (details) =>
+              _showNodeMenu(context, ref, node, details.globalPosition),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
+            // 点一行选中该节点；测速失败的节点也能手动点（用户自己负责），
+            // 只是自动选择永远不会选它。
+            onTap: () async {
+              final ok =
+                  await ref.read(nodesProvider.notifier).selectNode(node);
+              if (!ok && context.mounted) {
+                final reason = ref.read(nodesProvider).selectionReason;
+                if (reason != null) {
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(SnackBar(content: Text(reason)));
+                }
               }
-            }
-          },
-          child: AnimatedContainer(
+            },
+            child: AnimatedContainer(
             duration: AppMotion.state,
             // 卡片横向内边距 8（圆圈往左靠，给名称留足空间）。
             padding: const EdgeInsets.symmetric(
@@ -1317,12 +1337,14 @@ class _NodeRow extends ConsumerWidget {
                 ),
                 const SizedBox(width: AppTokens.spacingXs),
                 Expanded(
-                  // 名称单行：再长的名字也只占一行，超出省略，
-                  // 不折行、不挤占行高（行高固定 64，折行会被裁）。
+                  // 名称单行硬截断（0.1.61 纠正：截断到哪就是哪，不加
+                  // 省略号——省略号本身也占空间；不折行、不挤占行高，
+                  // 行高固定 64，折行会被裁）。完整名字在长按菜单的
+                  // 标题栏里看全。
                   child: Text(
                     node.name,
                     maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    overflow: TextOverflow.clip,
                     style: TextStyle(
                       color: failed
                           ? appThemeTokensOf(context).secondaryText
@@ -1399,38 +1421,150 @@ class _NodeRow extends ConsumerWidget {
                   latencyAt: latencyAt,
                   latencyFromGroupHistory: latencyFromGroupHistory,
                 ),
-                // 详情/编辑：铅笔进详情页（OpenContainer 450ms）；
-                // 点铅笔只进详情、不选中（手势仲裁内层优先）。
-                // 详情页里能看到地址、端口、协议等，也能改（小火箭同款）。
-                OpenContainer(
-                  transitionDuration: AppMotion.effective(
-                    context,
-                    AppMotion.detail,
-                  ),
-                  closedElevation: 0,
-                  closedColor: Colors.transparent,
-                  openColor: Theme.of(context).scaffoldBackgroundColor,
-                  closedShape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTokens.radiusMedium),
-                  ),
-                  tappable: false,
-                  closedBuilder: (context, openContainer) => IconButton(
-                    icon: const AppIcon(
-                      icon: AppIcons.pencil,
-                      size: AppIconSize.sm,
-                    ),
-                    tooltip: '查看详情与编辑',
-                    onPressed: openContainer,
-                  ),
-                  openBuilder: (context, _) => NodeDetailPage(node: node),
-                ),
+                // 0.1.61：行尾铅笔已去掉，编辑走长按／右键菜单里的
+                // “编辑”（进的还是详情页，见 [_showNodeMenu]）。
               ],
             ),
           ),
         ),
       ),
+    ),
     );
   }
+}
+
+/// 节点行长按／右键菜单（0.1.61）：标题栏是完整节点名（列表里一行
+/// 硬截断看不全的，在这里看全；名字很长时换行显示，不省略），
+/// 下面四项：编辑／测速／删除／复制链接。
+///
+/// 只唤起菜单、不选中节点：调用方是行外层 GestureDetector 的
+/// onLongPressStart/onSecondaryTapDown——按住不放／右键按下那一刻
+/// 就触发，不经过行的 InkWell onTap，所以长按过程中不会选中、
+/// 松开后只出菜单、选中态保持不变；只有单击才是选择节点。
+Future<void> _showNodeMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Node node,
+  Offset position,
+) async {
+  final result = await showMenu<String>(
+    context: context,
+    position: RelativeRect.fromLTRB(
+      position.dx,
+      position.dy,
+      position.dx + 1,
+      position.dy + 1,
+    ),
+    items: [
+      // 标题栏：完整节点名，不可点（enabled: false），名字很长时
+      // 换行显示、不省略。
+      PopupMenuItem<String>(
+        enabled: false,
+        child: Text(
+          node.name,
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+      ),
+      const PopupMenuDivider(),
+      const PopupMenuItem<String>(
+        key: ValueKey('node-menu-edit'),
+        value: 'edit',
+        child: Text('编辑'),
+      ),
+      const PopupMenuItem<String>(
+        key: ValueKey('node-menu-speed'),
+        value: 'speed',
+        child: Text('测速'),
+      ),
+      const PopupMenuItem<String>(
+        key: ValueKey('node-menu-delete'),
+        value: 'delete',
+        child: Text('删除'),
+      ),
+      const PopupMenuItem<String>(
+        key: ValueKey('node-menu-copy'),
+        value: 'copy',
+        child: Text('复制链接'),
+      ),
+    ],
+  );
+  if (result == null || !context.mounted) return;
+  switch (result) {
+    case 'edit':
+      // 进详情页（原来铅笔点的就是这页）：地址、端口、协议等
+      // 都能看、能改（小火箭同款）。
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => NodeDetailPage(node: node),
+        ),
+      );
+    case 'speed':
+      await ref.read(nodesProvider.notifier).testSingleSpeed(node);
+    case 'delete':
+      await _deleteNode(context, ref, node);
+    case 'copy':
+      await _copyNodeLink(context, node);
+  }
+}
+
+/// 菜单“删除”：只有手动加的单节点能删（订阅里的节点是订阅的原文，
+/// 本地删了下次刷新又回来——没有“隐藏节点”的机制，本版不做假删除，
+/// 点了就明说）；单节点删之前二次确认（破坏性动作的老规矩）。
+Future<void> _deleteNode(
+  BuildContext context,
+  WidgetRef ref,
+  Node node,
+) async {
+  if (node.subscriptionId != SingleNodeStore.singleNodesId) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('订阅里的节点不能单独删除，删订阅请去订阅页操作')),
+    );
+    return;
+  }
+  final ok = await showAppDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('删除这个节点？'),
+      content: Text('删除后「${node.name}」不再显示。'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('删除'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final removed =
+      await ref.read(nodesProvider.notifier).removeSingleNode(node);
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(removed ? '已删除「${node.name}」' : '删除失败')),
+  );
+}
+
+/// 菜单“复制链接”：按模型字段现拼一条分享链接（见
+/// [buildNodeLink]）；拼不出来的协议（unknown、SS 缺 method、
+/// SOCKS5 缺用户名、没凭证）明说不支持，不静默失败。
+Future<void> _copyNodeLink(BuildContext context, Node node) async {
+  final link = buildNodeLink(node);
+  if (link == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('这个节点不支持复制链接')),
+    );
+    return;
+  }
+  await Clipboard.setData(ClipboardData(text: link));
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+      .showSnackBar(const SnackBar(content: Text('已复制')));
 }
 
 /// 过期延迟的 tooltip 文案（0.1.25）：“X分钟前 / X小时前 / X天前”。

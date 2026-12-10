@@ -1,12 +1,14 @@
 // 切片 1：节点页 widget 测试（分组、搜索、解析失败提示、绑定入口）。
 //
-// 节点行新布局（2026-11-26）：卡片里只有协议圆圈＋名称单行＋延迟芯片
-// ＋铅笔详情按钮，不再显示地址行、“使用中”角标、“明文”角标；
-// 选中态只看边框＋背景。
+// 节点行新布局（2026-11-26）：卡片里只有协议圆圈＋名称单行＋延迟芯片，
+// 不再显示地址行、“使用中”角标、“明文”角标；选中态只看边框＋背景。
+// 0.1.61：行尾铅笔已去掉，编辑走长按／右键菜单（编辑／测速／删除／
+// 复制链接）；名称单行硬截断（clip，不加省略号）。
 //
 // 不碰真面板：nodesProvider 用桩 notifier 覆盖，状态直接给定。
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +17,7 @@ import 'package:zhexuexi_client/core/app_theme.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/features/nodes/nodes_page.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
+import 'package:zhexuexi_client/services/subscription_parser.dart';
 
 class _StubNodesNotifier extends NodesNotifier {
   _StubNodesNotifier(this._state);
@@ -130,6 +133,23 @@ class _StubNodesNotifier extends NodesNotifier {
   }) async {
     calls.add('select:${node.name}');
     return true;
+  }
+
+  /// testSingleSpeed 被调了几次（0.1.61 长按菜单“测速”测试用）。
+  @override
+  Future<bool> testSingleSpeed(Node node) async {
+    calls.add('speed:${node.name}');
+    return true;
+  }
+
+  /// removeSingleNode 被调了几次、返回值（0.1.61 长按菜单“删除”
+  /// 测试用；默认 true，设 false 测删除失败提示）。
+  bool removeSingleResult = true;
+
+  @override
+  Future<bool> removeSingleNode(Node node) async {
+    calls.add('delete:${node.name}');
+    return removeSingleResult;
   }
 }
 
@@ -611,7 +631,7 @@ void main() {
     expect(texts.indexOf('日本-直连') < texts.indexOf('智利-直连'), isTrue);
   });
 
-  testWidgets('节点行：只有名称一行，超长名单行省略，不折行', (tester) async {
+  testWidgets('节点行：只有名称一行，超长名硬截断、不折行、不加省略号（0.1.61）', (tester) async {
     const longName = '美国01-reality-443-这是一个很长很长的节点名字';
     await _pumpPage(
       tester,
@@ -624,12 +644,13 @@ void main() {
     await _expandGroup(tester, '未分组（1）');
     final nameText = tester.widget<Text>(find.text(longName));
     expect(nameText.maxLines, 1);
-    expect(nameText.overflow, TextOverflow.ellipsis);
+    // 0.1.61 纠正：截断到哪就是哪，不加省略号（省略号本身也占空间）。
+    expect(nameText.overflow, TextOverflow.clip);
     // 行里没有地址文本，也没有“使用中”。
     expect(find.textContaining('203.0.113.10'), findsNothing);
     expect(find.text('使用中'), findsNothing);
-    // 每行一个铅笔详情按钮。
-    expect(find.byTooltip('查看详情与编辑'), findsOneWidget);
+    // 0.1.61：行尾铅笔已去掉，编辑走长按菜单。
+    expect(find.byTooltip('查看详情与编辑'), findsNothing);
   });
 
   testWidgets('选中行有边框与背景色，未选中行没有', (tester) async {
@@ -665,7 +686,40 @@ void main() {
     expect(find.byWidgetPredicate(hasSelectedBorder), findsOneWidget);
   });
 
-  testWidgets('点铅笔进详情页，不选中节点', (tester) async {
+  testWidgets('长按菜单（0.1.61）：长按出菜单，标题是完整节点名，四项都在，不选中节点', (tester) async {
+    final stub = await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [
+          _node('智利-直连', NodeSource.direct),
+          _node('日本-直连', NodeSource.direct),
+        ],
+        status: NodesStatus.loaded,
+        selectedNodeName: '日本-直连',
+      ),
+    );
+    // 默认折叠，先展开分组再长按。
+    await _expandGroup(tester, '未分组（2）');
+    // 长按没选中的那一行：菜单出来，选中态不许动（锁死：长按过程
+    // 中不触发选择，松开后只出菜单、节点保持原选中不变）。
+    await tester.longPress(find.text('智利-直连'));
+    await tester.pumpAndSettle();
+    // 标题栏是完整节点名（行里一个、菜单标题栏里一个，共两个）。
+    expect(find.text('智利-直连'), findsNWidgets(2));
+    expect(find.text('编辑'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('node-menu-speed')),
+      findsOneWidget,
+    );
+    expect(find.text('删除'), findsOneWidget);
+    expect(find.text('复制链接'), findsOneWidget);
+    expect(stub.calls, isNot(contains('select:智利-直连')));
+    // 选中态还是日本-直连（桩的 selectNode 只记调用不改状态，
+    // 这里锁的是“没调 select”——状态没变是它的直接后果）。
+    expect(stub.calls.where((c) => c.startsWith('select:')), isEmpty);
+  });
+
+  testWidgets('右键菜单（0.1.61）：右键出菜单，同样不选中节点', (tester) async {
     final stub = await _pumpPage(
       tester,
       NodesState(
@@ -673,12 +727,133 @@ void main() {
         status: NodesStatus.loaded,
       ),
     );
-    // 默认折叠，先展开分组再点铅笔。
     await _expandGroup(tester, '未分组（1）');
-    await tester.tap(find.byTooltip('查看详情与编辑'));
+    await tester.tap(
+      find.text('智利-直连'),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('编辑'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('node-menu-speed')),
+      findsOneWidget,
+    );
+    expect(stub.calls.where((c) => c.startsWith('select:')), isEmpty);
+  });
+
+  testWidgets('长按菜单“编辑”：进详情页，不选中节点（0.1.61，取代铅笔）', (tester) async {
+    final stub = await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [_node('智利-直连', NodeSource.direct)],
+        status: NodesStatus.loaded,
+      ),
+    );
+    await _expandGroup(tester, '未分组（1）');
+    await tester.longPress(find.text('智利-直连'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('node-menu-edit')));
     await tester.pumpAndSettle();
     expect(find.text('设为当前节点'), findsOneWidget);
     expect(stub.calls, isNot(contains('select:智利-直连')));
+  });
+
+  testWidgets('长按菜单“测速”：只测这一个节点，不选中（0.1.61）', (tester) async {
+    final stub = await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [_node('智利-直连', NodeSource.direct)],
+        status: NodesStatus.loaded,
+      ),
+    );
+    await _expandGroup(tester, '未分组（1）');
+    await tester.longPress(find.text('智利-直连'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('node-menu-speed')));
+    await tester.pumpAndSettle();
+    expect(stub.calls, contains('speed:智利-直连'));
+    expect(stub.calls, isNot(contains('select:智利-直连')));
+  });
+
+  testWidgets('长按菜单“复制链接”：拼好的链接进剪贴板（0.1.61）', (tester) async {
+    String? clipboardText;
+    TestWidgetsFlutterBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    try {
+      await _pumpPage(
+        tester,
+        NodesState(
+          nodes: [_node('智利-直连', NodeSource.direct)],
+          status: NodesStatus.loaded,
+        ),
+      );
+      await _expandGroup(tester, '未分组（1）');
+      await tester.longPress(find.text('智利-直连'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('node-menu-copy')));
+      await tester.pumpAndSettle();
+      expect(clipboardText, startsWith('vless://'));
+      // 名字在链接 # 后面是百分号编码的（中文），直接比对不到原名；
+      // 解析回来再比对（与 node_link_builder_test 的往返口径一致）。
+      final back = parseNodeLink(clipboardText!);
+      expect(back, isNotNull);
+      expect(back!.name, '智利-直连');
+      expect(back.protocol, NodeProtocol.vless);
+      expect(find.text('已复制'), findsOneWidget);
+    } finally {
+      _unmockClipboard();
+    }
+  });
+
+  testWidgets('长按菜单“删除”：订阅节点不能单独删，只提示不调删除（0.1.61）', (tester) async {
+    final stub = await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [_node('智利-直连', NodeSource.direct)],
+        status: NodesStatus.loaded,
+      ),
+    );
+    await _expandGroup(tester, '未分组（1）');
+    await tester.longPress(find.text('智利-直连'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('node-menu-delete')));
+    await tester.pumpAndSettle();
+    expect(stub.calls.where((c) => c.startsWith('delete:')), isEmpty);
+    expect(find.text('订阅里的节点不能单独删除，删订阅请去订阅页操作'), findsOneWidget);
+  });
+
+  testWidgets('长按菜单“删除”：单节点二次确认后删除（0.1.61）', (tester) async {
+    final stub = await _pumpPage(
+      tester,
+      NodesState(
+        nodes: [
+          _node(
+            '手动节点-A',
+            NodeSource.direct,
+            subscriptionId: 'single_nodes',
+            subscriptionName: '手动添加',
+          ),
+        ],
+        status: NodesStatus.loaded,
+      ),
+    );
+    await _expandGroup(tester, '手动添加（1）');
+    await tester.longPress(find.text('手动节点-A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('node-menu-delete')));
+    await tester.pumpAndSettle();
+    // 二次确认：先弹“删除这个节点？”。
+    expect(find.text('删除这个节点？'), findsOneWidget);
+    expect(stub.calls.where((c) => c.startsWith('delete:')), isEmpty);
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(stub.calls, contains('delete:手动节点-A'));
+    expect(find.text('已删除「手动节点-A」'), findsOneWidget);
   });
 
   testWidgets('测速中：一键测速按钮变“取消测速”且可用，点了取消测速', (tester) async {

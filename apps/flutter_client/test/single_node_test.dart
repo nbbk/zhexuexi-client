@@ -383,6 +383,27 @@ void main() {
       );
     });
 
+    test('单节点 HY2 链接带 hop_ports：刷新后跳跃段不丢（0.1.61 Bug 2）', () async {
+      // _loadTaggedSingleNodes 与 _tagNodes 同款逐字段复制，漏了
+      // hopPorts 就会在刷新那一步把粘贴的 HY2 跳跃段丢掉。
+      await buildContainer();
+      final notifier = container.read(nodesProvider.notifier);
+      const hy2WithHop =
+          'hysteria2://$_uuid@203.0.113.1:443'
+          '?sni=hy2test.example.com&alpn=h3&hop_ports=21000-30000'
+          '#测试机-hy2-443-A';
+      expect(await notifier.addSingleNode(hy2WithHop), isNull);
+      final nodes = container.read(nodesProvider).nodes;
+      expect(nodes.length, 1);
+      expect(nodes[0].hopPorts, '21000-30000');
+      expect(nodes[0].hopRange, (21000, 30000));
+      // 再刷一次也不丢。
+      await notifier.refresh();
+      final nodes2 = container.read(nodesProvider).nodes;
+      expect(nodes2.length, 1);
+      expect(nodes2[0].hopPorts, '21000-30000');
+    });
+
     test('notifier.addNodesFromContent：JSON 正文一次加两个', () async {
       await buildContainer();
       final notifier = container.read(nodesProvider.notifier);

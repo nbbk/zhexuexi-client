@@ -702,6 +702,10 @@ class NodesNotifier extends Notifier<NodesState> {
             flow: n.flow,
             alpn: n.alpn,
             congestionControl: n.congestionControl,
+            // 跳跃段（0.1.61 Bug 2，0.1.42 旧账）：与 egressIpVersion
+            // 同款逐字段复制，漏了这里订阅下发的 hop_ports 在刷新
+            // 那一步就丢了、HY2 退回单端口 443。
+            hopPorts: n.hopPorts,
             // 入站档位（0.1.60）：_tagNodes 是逐字段复制，漏了这里
             // 订阅下发的档位在刷新那一步就丢了、DNS 决策永远看不到
             // 它（0.1.42 的 hopPorts 就是这么漏掉的，见 060-changes.md
@@ -951,6 +955,10 @@ class NodesNotifier extends Notifier<NodesState> {
   ///   是纯 v6 主机名，没有 AAAA 就没法量）。探测模式把选中节点当
   ///   有 v6（不是 unknown——auto＋unknown 的决策还是 ipv4_only，
   ///   见 [CoreService.rebuildConfigForProbe]）。
+  /// - 策略是 `ipv4_only` 且原因是无档位＋没测过（0.1.61，fail-
+  ///   closed，来源 followNode）：同样要先重建成探测模式再测，
+  ///   不然直连节点永远量不出有 v6、永远锁在 ipv4_only（见
+  ///   [CoreService.rebuildConfigForProbe] 的无档位分支）。
   /// - 策略是 `ipv4_only` 且原因是出口优先“关闭”（disabled）或
   ///   入站档位 v4（egressIpVersion）：不跑——用户显式关了 v6、
   ///   或管理员定了只用 IPv4，必须尊重。
@@ -972,7 +980,12 @@ class NodesNotifier extends Notifier<NodesState> {
       if (selected?.egressIpVersion != EgressIpVersion.auto) {
         return (allowed: false, rebuildFailed: false);
       }
-    } else if (decision.source != DnsStrategySource.forcedNoIPv6) {
+    } else if (decision.source != DnsStrategySource.forcedNoIPv6 &&
+        decision.source != DnsStrategySource.followNode) {
+      // fail-closed（0.1.61）以外的原因都不跑：出口优先“关闭”
+      // （disabled）是用户显式关 v6，必须尊重；其余来源到不了
+      // ipv4_only。followNode＋ipv4_only 只可能是 fail-closed
+      // （无档位＋没测过），放行去重建探测模式。
       return (allowed: false, rebuildFailed: false);
     }
     final core = ref.read(coreServiceProvider);
@@ -1348,6 +1361,10 @@ class NodesNotifier extends Notifier<NodesState> {
             flow: n.flow,
             alpn: n.alpn,
             congestionControl: n.congestionControl,
+            // 跳跃段（0.1.61 Bug 2）：与 _tagNodes 同款逐字段复制，
+            // 漏了这里粘贴的单节点链接带的 hop_ports 在刷新那一步
+            // 就丢了。
+            hopPorts: n.hopPorts,
             // 入站档位（0.1.60）：与 [_tagNodes] 同款逐字段复制，
             // 漏了这里粘贴的单节点链接带的档位在刷新那一步就丢了。
             egressIpVersion: n.egressIpVersion,

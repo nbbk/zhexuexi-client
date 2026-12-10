@@ -229,6 +229,32 @@ void main() {
       expect(node.name, '订阅节点');
     });
 
+    test('applyTo：hopPorts 原样带过去（0.1.61 Bug 2，0.1.42 旧账）', () {
+      // hopPorts 不在可编辑字段表里（fieldsOf 不含它），编辑一次节点
+      // 不能把它丢了——否则 HY2 跳跃段被编辑清掉、退回单端口 443。
+      final node = Node(
+        name: 'HY2 节点',
+        protocol: NodeProtocol.hysteria2,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: 'example-hy2-password',
+        tls: true,
+        sni: 'example.com',
+        alpn: 'h3',
+        hopPorts: '21000-30000',
+      );
+      final applied = NodeOverrideStore.applyTo(node, {
+        ...NodeOverrideStore.fieldsOf(node),
+        'name': '改名后',
+      });
+      expect(applied.name, '改名后');
+      expect(applied.hopPorts, '21000-30000');
+      expect(applied.hopRange, (21000, 30000));
+      // 原节点不动。
+      expect(node.hopPorts, '21000-30000');
+    });
+
     test('applyTo：字段表里缺的项沿用原节点（协议切走又切回不丢参数）', () {
       final node = _node('订阅节点');
       final applied = NodeOverrideStore.applyTo(node, {'name': '新名'});

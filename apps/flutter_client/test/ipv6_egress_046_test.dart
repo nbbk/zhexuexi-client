@@ -291,9 +291,13 @@ void main() {
       expect(d6.source, DnsStrategySource.preference);
     });
 
-    test('4. 默认档“跟随节点”：选中节点有 v6 或未知时跟节点族走', () {
+    test('4. 默认档“跟随节点”：v6 入站跟节点族走；v4 入站没测过时 fail-closed（0.1.61）', () {
+      // 0.1.61 改动：v4 入站没测过时不再是 prefer_ipv4（仍回 AAAA，
+      // 安卓 Chrome 先试 v6 撞上没 v6 的出口而死、不回落），改成
+      // ipv4_only（fail-closed，不发 AAAA）；v6 入站与探明有 v6
+      // 的 v4 入站不变。
       final d4 = decision('测试机-hy2-443-A');
-      expect(d4.strategy, 'prefer_ipv4');
+      expect(d4.strategy, 'ipv4_only');
       expect(d4.source, DnsStrategySource.followNode);
       final d6 = decision('测试机-hy2-443-v6-A');
       expect(d6.strategy, 'prefer_ipv6');
@@ -457,11 +461,11 @@ void main() {
       );
       expect(d.strategy, 'ipv4_only');
       expect(d.source, DnsStrategySource.disabled);
-      // 没带档位：默认档跟节点族走（v4 入站 prefer_ipv4），
-      // 与 0.1.47 的老行为一字不差。
+      // 没带档位：默认档跟节点族走，但 v4 入站没测过时 fail-closed
+      // 成 ipv4_only（0.1.61 Bug 1），不再是 0.1.47 的 prefer_ipv4。
       final plain = egressNode('美国01-reality-443-A', null);
       final d2 = decision([plain], '美国01-reality-443-A');
-      expect(d2.strategy, 'prefer_ipv4');
+      expect(d2.strategy, 'ipv4_only');
       expect(d2.source, DnsStrategySource.followNode);
       // 没带档位＋显式优先档仍是真覆盖。
       final d3 = decision(
@@ -497,6 +501,94 @@ void main() {
         ),
         EgressIpVersion.v4,
       );
+    });
+  });
+
+  group('dnsStrategyForSelection 无档位 fail-closed（0.1.61 Bug 1）', () {
+    Node plainNode(String name) => Node(
+      name: name,
+      protocol: NodeProtocol.hysteria2,
+      address: '203.0.113.1',
+      port: 443,
+      source: NodeSource.direct,
+      uuidOrPassword: 'example-hy2-password',
+      tls: true,
+      sni: 'example.com',
+      alpn: 'h3',
+      // 不带 egressIpVersion：面板 1.4.99 的 sing-box JSON 渲染
+      // （singboxOutboundFromLink）没把链接上的 egress_ip_version
+      // 写进出站，客户端拉 ?format=singbox 拿到的就是 null。
+      egressIpVersion: null,
+    );
+
+    ({String strategy, DnsStrategySource source}) decision(
+      List<Node> nodes,
+      String? selected, {
+      EgressPreference preference = EgressPreference.followNode,
+      Map<String, NodeIPv6Egress> egress = const {},
+    }) => SingboxConfigBuilder.dnsStrategyForSelection(
+      nodes,
+      selected,
+      egressPreference: preference,
+      nodeIPv6Egress: egress,
+    );
+
+    test('无档位 v4 节点＋没测过 → ipv4_only（fail-closed，不发 AAAA）', () {
+      // 根因：没档位时老行为是 prefer_ipv4，仍回 AAAA；安卓 Chrome
+      // 拿到 AAAA 先试 v6，撞上没 v6 的上游而死、不回落 v4，浏览全灭；
+      // 测延迟走 sing-box 自身拨号、优先 v4，能通。没证明有 v6 之前
+      // 不发 AAAA（与 auto 未确认同款 fail-closed）。
+      final node = plainNode('美国01-reality-443-A');
+      final d = decision([node], '美国01-reality-443-A');
+      expect(d.strategy, 'ipv4_only');
+      expect(d.source, DnsStrategySource.followNode);
+    });
+
+    test('无档位 v4 节点＋探明有 v6 → prefer_ipv4（族决定，不变）', () {
+      final node = plainNode('美国01-reality-443-A');
+      final d = decision(
+        [node],
+        '美国01-reality-443-A',
+        egress: {node.dedupKey: NodeIPv6Egress.hasIPv6},
+      );
+      expect(d.strategy, 'prefer_ipv4');
+      expect(d.source, DnsStrategySource.followNode);
+    });
+
+    test('无档位 v4 节点＋探明无 v6 → ipv4_only（forcedNoIPv6，不变）', () {
+      final node = plainNode('美国01-reality-443-A');
+      final d = decision(
+        [node],
+        '美国01-reality-443-A',
+        egress: {node.dedupKey: NodeIPv6Egress.noIPv6},
+      );
+      expect(d.strategy, 'ipv4_only');
+      expect(d.source, DnsStrategySource.forcedNoIPv6);
+    });
+
+    test('无档位 v6 节点＋没测过 → prefer_ipv6（-v6 链接本身就是 v6，不变）', () {
+      final node = plainNode('测试机-hy2-443-v6-A');
+      final d = decision([node], '测试机-hy2-443-v6-A');
+      expect(d.strategy, 'prefer_ipv6');
+      expect(d.source, DnsStrategySource.followNode);
+    });
+
+    test('无档位＋显式优先档仍是真覆盖（用户点的档不受 fail-closed 影响）', () {
+      final node = plainNode('美国01-reality-443-A');
+      final d6 = decision(
+        [node],
+        '美国01-reality-443-A',
+        preference: EgressPreference.preferIPv6,
+      );
+      expect(d6.strategy, 'prefer_ipv6');
+      expect(d6.source, DnsStrategySource.preference);
+      final d4 = decision(
+        [node],
+        '美国01-reality-443-A',
+        preference: EgressPreference.preferIPv4,
+      );
+      expect(d4.strategy, 'prefer_ipv4');
+      expect(d4.source, DnsStrategySource.preference);
     });
   });
 
@@ -559,6 +651,32 @@ void main() {
       );
       expect(_dnsStrategy(has.config), 'prefer_ipv6');
       expect(hasV6Reject(has.config), isFalse);
+    });
+
+    test('无档位 v4 节点＋没测过：DNS ipv4_only＋拒绝规则在首位（0.1.61 Bug 1）', () {
+      // 面板 JSON 不带档位时，build 也要 fail-closed：只回 A、
+      // v6 在握手前就 reject，浏览器立刻回落 v4。
+      final node = egressNode('美国01-reality-443-A', null);
+      final result = SingboxConfigBuilder.build(
+        [node],
+        selectedNodeName: '美国01-reality-443-A',
+      );
+      expect(_dnsStrategy(result.config), 'ipv4_only');
+      expect(
+        _routeRules(result.config)[0],
+        {'ip_version': 6, 'action': 'reject'},
+      );
+    });
+
+    test('无档位 v4 节点＋探明有 v6：DNS prefer_ipv4＋不写拒绝规则', () {
+      final node = egressNode('美国01-reality-443-A', null);
+      final result = SingboxConfigBuilder.build(
+        [node],
+        selectedNodeName: '美国01-reality-443-A',
+        nodeIPv6Egress: {node.dedupKey: NodeIPv6Egress.hasIPv6},
+      );
+      expect(_dnsStrategy(result.config), 'prefer_ipv4');
+      expect(hasV6Reject(result.config), isFalse);
     });
   });
 

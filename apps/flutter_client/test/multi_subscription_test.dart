@@ -449,8 +449,37 @@ void main() {
       expect(service.calls, [_primaryUrl, _customUrl]);
     });
 
-    test('只刷一条：重拉该条、其余用缓存，成功后列表跟着变', () async {
+    test('刷新：HY2 跳跃段 hopPorts 不丢（0.1.61 Bug 2，0.1.42 旧账）', () async {
+      // _tagNodes 是逐字段复制，漏了 hopPorts 就会在每次刷新后把
+      // HY2 跳跃段丢掉、退回单端口 443（0.1.60 补 egressIpVersion
+      // 时同款漏法，只记了一笔没修）。
       await buildContainer(primaryUrl: _primaryUrl);
+      final hy2 = Node(
+        name: '美国01-hy2-443-A',
+        protocol: NodeProtocol.hysteria2,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: 'example-hy2-password',
+        tls: true,
+        sni: 'example.com',
+        alpn: 'h3',
+        hopPorts: '21000-30000',
+      );
+      service.results[_primaryUrl] = _result([hy2]);
+      await container.read(nodesProvider.notifier).refresh();
+      final state = container.read(nodesProvider);
+      expect(state.status, NodesStatus.loaded);
+      expect(state.nodes.length, 1);
+      expect(state.nodes[0].hopPorts, '21000-30000');
+      expect(state.nodes[0].hopRange, (21000, 30000));
+      // 再刷一次也不丢（第二次刷新同样走 _tagNodes）。
+      await container.read(nodesProvider.notifier).refresh();
+      final state2 = container.read(nodesProvider);
+      expect(state2.nodes[0].hopPorts, '21000-30000');
+    });
+
+    test('只刷一条：重拉该条、其余用缓存，成功后列表跟着变', () async {      await buildContainer(primaryUrl: _primaryUrl);
       final custom = await addCustom();
       service.results[_primaryUrl] = _result([_node('自家 A')]);
       service.results[_customUrl] = _result([

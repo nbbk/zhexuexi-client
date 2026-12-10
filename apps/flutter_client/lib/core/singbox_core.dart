@@ -617,14 +617,15 @@ class CoreService {
   ///
   /// 只在调用方确认“当前策略是 ipv4_only 且原因是选中节点的
   /// noIPv6 标记（不是出口优先‘关闭’），或选中节点档位是 auto 且
-  /// 还没测过（0.1.60：未确认按只用 IPv4，同样是 ipv4_only）”时调
-  /// ——“关闭”是用户显式关 v6，必须尊重，不探测；档位 v4 同理
-  /// （就是不要 v6，不探测）。没 apply 过、没选中节点、选中节点
-  /// 在列表里找不到、或选中节点当前不是 noIPv6／（auto 且 unknown）
-  /// 时返回 [ProbeRebuildResult.notNeeded]；重建成功且延迟接口就绪门
-  /// 通过后返回 [ProbeRebuildResult.ready]；重建后接口在预算内
-  /// 没回来返回 [ProbeRebuildResult.apiNotBack]（调用方须立刻恢复
-  /// 正常配置、整批按失败处理，不许发 delay 调用）。
+  /// 还没测过（0.1.60：未确认按只用 IPv4，同样是 ipv4_only），或
+  /// 选中节点无档位且还没测过（0.1.61：fail-closed，同样是
+  /// ipv4_only）”时调——“关闭”是用户显式关 v6，必须尊重，不探测；
+  /// 档位 v4 同理（就是不要 v6，不探测）。没 apply 过、没选中节点、
+  /// 选中节点在列表里找不到、或选中节点当前不是 noIPv6／（auto 且
+  /// unknown）／（无档位且 unknown）时返回 [ProbeRebuildResult.notNeeded]；
+  /// 重建成功且延迟接口就绪门通过后返回 [ProbeRebuildResult.ready]；
+  /// 重建后接口在预算内没回来返回 [ProbeRebuildResult.apiNotBack]
+  /// （调用方须立刻恢复正常配置、整批按失败处理，不许发 delay 调用）。
   Future<ProbeRebuildResult> rebuildConfigForProbe(
     String? selectedNodeName,
   ) async {
@@ -651,14 +652,16 @@ class CoreService {
     // 相；批尾按实测结论恢复（见 [_rebuildIfSelectedEgressChanged]：
     // 量出有 v6 时覆写值与实测一致、不重建——探测模式的配置本身就
     // 是正确的 prefer_ipv6；量出无 v6／说不清时重建回 ipv4_only）。
-    // 档位是 v4 时不进这里（调用方 [_probeV6AllowedForBatch] 已拦
-    // 住：v4 档就是不要 v6，不探测）；没有档位的 unknown 节点策略
-    // 本来就不是 ipv4_only，同样不进这里。
+    // 0.1.61 例外：选中节点无档位且还没测过（unknown）时同理——
+    // fail-closed 的策略也是 ipv4_only，探测模式同样把选中节点当
+    // 成有 v6；档位是 v4 时不进这里（调用方 [_probeV6AllowedForBatch]
+    // 已拦住：v4 档就是不要 v6，不探测）；有档位且不是 auto 时不进。
     final current = override[selected.dedupKey];
     if (current == NodeIPv6Egress.noIPv6) {
       override[selected.dedupKey] = NodeIPv6Egress.unknown;
     } else if (current == null || current == NodeIPv6Egress.unknown) {
-      if (selected.egressIpVersion != EgressIpVersion.auto) {
+      if (selected.egressIpVersion != EgressIpVersion.auto &&
+          selected.egressIpVersion != null) {
         return ProbeRebuildResult.notNeeded;
       }
       override[selected.dedupKey] = NodeIPv6Egress.hasIPv6;
