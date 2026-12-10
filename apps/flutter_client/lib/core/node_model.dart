@@ -1,3 +1,4 @@
+import 'egress_ip_version.dart';
 import 'hop_ports.dart';
 import 'node_ipv6_egress.dart';
 
@@ -109,6 +110,7 @@ class Node {
     this.subscriptionId,
     this.subscriptionName,
     this.originDedupKey,
+    this.egressIpVersion,
   });
 
   /// 显示名（订阅里的节点名；旧后缀 -中转/-直连，面板 1.4.25 起
@@ -201,6 +203,14 @@ class Node {
   /// 有本地改动时是改动前节点的 [dedupKey]，刷新后凭它找回覆盖；
   /// 没改动时为 null。不参与 [dedupKey] 计算。
   final String? originDedupKey;
+
+  /// 入站“出口 IP 版本”档位（0.1.60）：面板随订阅下发的
+  /// `egress_ip_version`（auto／v4／v6），见 [EgressIpVersion]。
+  /// null 表示订阅没带这个字段（老面板／第三方订阅），按 0.1.45–
+  /// 0.1.47 的老行为走，不当成 auto。
+  /// 注意：不参与 [dedupKey] 计算——与 [hopPorts] 同款理由，
+  /// 管理员改档不该让节点变成另一条，否则测速历史与本地改动全丢。
+  final EgressIpVersion? egressIpVersion;
 
   /// 去重键：节点内容相同即同一条（名字不同也算同一条，去重只看内容，
   /// 不看名字与订阅来源）。多订阅合并时内容相同的只留第一条。

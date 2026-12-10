@@ -19,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/core_provider.dart';
+import 'package:zhexuexi_client/core/egress_ip_version.dart';
 import 'package:zhexuexi_client/core/egress_preference.dart';
 import 'package:zhexuexi_client/core/node_ipv6_egress.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
@@ -279,6 +280,7 @@ Node _node(
   String transport = 'tcp',
   String address = '203.0.113.1',
   String? realityPublicKey,
+  EgressIpVersion? egressIpVersion,
 }) => Node(
   name: name,
   protocol: NodeProtocol.vless,
@@ -289,6 +291,7 @@ Node _node(
   transport: transport,
   tls: true,
   realityPublicKey: realityPublicKey,
+  egressIpVersion: egressIpVersion,
 );
 
 /// 五个节点：香港-中转 300ms、智利-直连 86ms、日本-直连 210ms、
@@ -1014,6 +1017,74 @@ void main() {
       expect(v6DelayHits, 0);
       // “关闭”是用户显式关 v6，不请核心重建成探测模式（必须尊重）。
       expect(core.rebuildProbeCalls, 0);
+    });
+
+    test('档位 auto 且未确认：先请核心重建成探测模式再测，不锁死在 ipv4_only（0.1.60）', () async {
+      core.statusValue = CoreStatus.started;
+      // 默认选中的是智利-直连（第一个直连节点）：给它 auto 档，
+      // 其余节点不带档位。批开始决策是 (ipv4_only, egressIpVersion)，
+      // 但探测必须跑——不然 auto 永远量不出有 v6、永远锁在 ipv4_only。
+      subscription.nodes = [
+        _node('香港-中转', NodeSource.relay, address: '203.0.113.1'),
+        _node(
+          '智利-直连',
+          NodeSource.direct,
+          address: '203.0.113.2',
+          egressIpVersion: EgressIpVersion.auto,
+        ),
+        _node('日本-直连', NodeSource.direct, address: '203.0.113.3'),
+        _node('坏节点-直连', NodeSource.direct, address: '203.0.113.4'),
+        _node(
+          'grpc-直连',
+          NodeSource.direct,
+          transport: 'grpc',
+          address: '203.0.113.5',
+        ),
+      ];
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      // 请过一次核心重建成探测模式，v6 探测跑起来了（默认表里三个
+      // 能测通的节点都有 v6，各 1 个地址就停）。
+      expect(core.rebuildProbeCalls, 1);
+      expect(v6DelayHits, 3);
+      final byName = {
+        for (final n in container.read(nodesProvider).nodes) n.name: n,
+      };
+      expect(byName['智利-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['香港-中转']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+      expect(byName['日本-直连']!.ipv6Egress, NodeIPv6Egress.hasIPv6);
+    });
+
+    test('档位 v4：不请核心重建、不探测 v6（0.1.60）', () async {
+      core.statusValue = CoreStatus.started;
+      // 默认选中的智利-直连带 v4 档：批开始决策是 (ipv4_only,
+      // egressIpVersion)，v4 档就是不要 v6——不重建、不探测。
+      subscription.nodes = [
+        _node('香港-中转', NodeSource.relay, address: '203.0.113.1'),
+        _node(
+          '智利-直连',
+          NodeSource.direct,
+          address: '203.0.113.2',
+          egressIpVersion: EgressIpVersion.v4,
+        ),
+        _node('日本-直连', NodeSource.direct, address: '203.0.113.3'),
+        _node('坏节点-直连', NodeSource.direct, address: '203.0.113.4'),
+        _node(
+          'grpc-直连',
+          NodeSource.direct,
+          transport: 'grpc',
+          address: '203.0.113.5',
+        ),
+      ];
+      final notifier = await loadNodes();
+      expect(await notifier.testAllSpeeds(), isTrue);
+      expect(core.rebuildProbeCalls, 0);
+      expect(v6DelayHits, 0);
+      final state = container.read(nodesProvider);
+      expect(
+        state.nodes.every((n) => n.ipv6Egress == NodeIPv6Egress.unknown),
+        isTrue,
+      );
     });
 
     test('缓存 24 小时内成功结论不复测：第二轮不再调 v6 探测', () async {

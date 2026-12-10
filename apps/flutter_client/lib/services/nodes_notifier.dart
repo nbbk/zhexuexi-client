@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
+import '../core/egress_ip_version.dart';
 import '../core/egress_preference.dart';
 import '../core/ipv6_support.dart';
 import '../core/node_ipv6_egress.dart';
@@ -701,6 +702,11 @@ class NodesNotifier extends Notifier<NodesState> {
             flow: n.flow,
             alpn: n.alpn,
             congestionControl: n.congestionControl,
+            // 入站档位（0.1.60）：_tagNodes 是逐字段复制，漏了这里
+            // 订阅下发的档位在刷新那一步就丢了、DNS 决策永远看不到
+            // 它（0.1.42 的 hopPorts 就是这么漏掉的，见 060-changes.md
+            // 的“顺带发现”——hopPorts 本版不动，只记一笔）。
+            egressIpVersion: n.egressIpVersion,
             subscriptionId: entry.id,
             subscriptionName: entry.name,
           ),
@@ -939,8 +945,15 @@ class NodesNotifier extends Notifier<NodesState> {
   ///   调用方立刻恢复正常配置、整批按失败处理，不发 delay 调用。
   ///   重建失败（核心没起过/没 apply 过）就不跑，下次再测。批尾
   ///   [_restoreProbeConfig] 会把配置恢复回来。
-  /// - 策略是 `ipv4_only` 且原因是出口优先“关闭”（disabled）：不跑
-  ///   ——用户显式关了 v6，必须尊重。
+  /// - 策略是 `ipv4_only` 且原因是入站档位 auto 未确认
+  ///   （0.1.60，egressIpVersion）：同样要先重建成探测模式再测，
+  ///   不然 auto 永远量不出有 v6、永远锁在 ipv4_only（探测地址全
+  ///   是纯 v6 主机名，没有 AAAA 就没法量）。探测模式把选中节点当
+  ///   有 v6（不是 unknown——auto＋unknown 的决策还是 ipv4_only，
+  ///   见 [CoreService.rebuildConfigForProbe]）。
+  /// - 策略是 `ipv4_only` 且原因是出口优先“关闭”（disabled）或
+  ///   入站档位 v4（egressIpVersion）：不跑——用户显式关了 v6、
+  ///   或管理员定了只用 IPv4，必须尊重。
   Future<({bool allowed, bool rebuildFailed})> _probeV6AllowedForBatch(
     List<Node> nodes,
   ) async {
@@ -948,7 +961,18 @@ class NodesNotifier extends Notifier<NodesState> {
     if (decision.strategy != 'ipv4_only') {
       return (allowed: true, rebuildFailed: false);
     }
-    if (decision.source != DnsStrategySource.forcedNoIPv6) {
+    if (decision.source == DnsStrategySource.egressIpVersion) {
+      // 档位定的 ipv4_only：只有 auto 未确认能靠探测模式翻身（v4
+      // 档不要 v6，不探测）。选中节点不在列表里时按不允许处理。
+      final selected = state.selectedNodeName == null
+          ? null
+          : nodes
+                .where((n) => n.name == state.selectedNodeName)
+                .firstOrNull;
+      if (selected?.egressIpVersion != EgressIpVersion.auto) {
+        return (allowed: false, rebuildFailed: false);
+      }
+    } else if (decision.source != DnsStrategySource.forcedNoIPv6) {
       return (allowed: false, rebuildFailed: false);
     }
     final core = ref.read(coreServiceProvider);
@@ -984,10 +1008,11 @@ class NodesNotifier extends Notifier<NodesState> {
   ///   倍）。失败结论（noIPv6）不锁 24 小时——每次测速都重测
   ///   （0.1.47），一次抖动或探测地址故障不再把节点锁死一天；
   /// - 本批开始时 DNS 策略已是 `ipv4_only` 且原因是出口优先
-  ///   “关闭”：AAAA 空答，测了也是假阴性——换个选中节点、或把开
-  ///   关拨回优先档，探测就恢复。策略是 `ipv4_only` 但原因是选中
-  ///   节点被标无 v6 时，调用方先临时重建成探测模式再测（见
-  ///   [_probeV6AllowedForBatch]），不跳过。
+  ///   “关闭”或入站档位 v4：AAAA 空答，测了也是假阴性——换个选中
+  ///   节点、或把开关拨回优先档，探测就恢复。策略是 `ipv4_only`
+  ///   但原因是选中节点被标无 v6、或档位 auto 还没测过时，调用方
+  ///   先临时重建成探测模式再测（见 [_probeV6AllowedForBatch]），
+  ///   不跳过。
   ///   注意：这个判断由调用方在批开始前算一次、整批共用
   ///   [probeV6Allowed]，不在这里每节点重算——配置只在测速收尾重建，
   ///   批内核心跑的还是批开始那份配置；每节点重算会在批内刚把选中
@@ -1323,6 +1348,9 @@ class NodesNotifier extends Notifier<NodesState> {
             flow: n.flow,
             alpn: n.alpn,
             congestionControl: n.congestionControl,
+            // 入站档位（0.1.60）：与 [_tagNodes] 同款逐字段复制，
+            // 漏了这里粘贴的单节点链接带的档位在刷新那一步就丢了。
+            egressIpVersion: n.egressIpVersion,
             subscriptionId: SingleNodeStore.singleNodesId,
             subscriptionName: SingleNodeStore.singleNodesName,
           ),

@@ -78,6 +78,11 @@ enum DnsStrategySource {
   /// 已探明无 v6 强制 v4：选中节点被逐节点探测标成无 v6 出口。
   forcedNoIPv6,
 
+  /// 入站出口版本档位（0.1.60）：选中节点的 `egress_ip_version`
+  /// 档位定的策略（v4／auto 未确认 → `ipv4_only`；v6 → `ipv6_only`；
+  /// auto 已探明有 v6 → `prefer_ipv6`）。
+  egressIpVersion,
+
   /// 关闭（仅 IPv4）：出口优先拨到“关闭”，一律 `ipv4_only`。
   disabled,
 }

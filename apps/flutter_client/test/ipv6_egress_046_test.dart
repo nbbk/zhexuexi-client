@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zhexuexi_client/core/egress_ip_version.dart';
 import 'package:zhexuexi_client/core/egress_preference.dart';
 import 'package:zhexuexi_client/core/ipv6_support.dart';
 import 'package:zhexuexi_client/core/node_ipv6_egress.dart';
@@ -340,6 +341,224 @@ void main() {
         ),
         NodeIPv6Egress.noIPv6,
       );
+    });
+  });
+
+  group('dnsStrategyForSelection 入站出口 IP 版本档位（0.1.60）', () {
+    Node egressNode(String name, EgressIpVersion? version) => Node(
+      name: name,
+      protocol: NodeProtocol.hysteria2,
+      address: '203.0.113.1',
+      port: 443,
+      source: NodeSource.direct,
+      uuidOrPassword: 'example-hy2-password',
+      tls: true,
+      sni: 'example.com',
+      alpn: 'h3',
+      egressIpVersion: version,
+    );
+
+    ({String strategy, DnsStrategySource source}) decision(
+      List<Node> nodes,
+      String? selected, {
+      EgressPreference preference = EgressPreference.followNode,
+      Map<String, NodeIPv6Egress> egress = const {},
+    }) => SingboxConfigBuilder.dnsStrategyForSelection(
+      nodes,
+      selected,
+      egressPreference: preference,
+      nodeIPv6Egress: egress,
+    );
+
+    test('fromKey：只认 auto/v4/v6，其余回 null（不当成 auto）', () {
+      expect(EgressIpVersion.fromKey('auto'), EgressIpVersion.auto);
+      expect(EgressIpVersion.fromKey('v4'), EgressIpVersion.v4);
+      expect(EgressIpVersion.fromKey('v6'), EgressIpVersion.v6);
+      // 未知值与 null 都回 null（没有档位），不回落成 auto——
+      // 老面板／第三方订阅不带字段时必须走老行为，不能悄悄收紧。
+      expect(EgressIpVersion.fromKey('bogus'), isNull);
+      expect(EgressIpVersion.fromKey(''), isNull);
+      expect(EgressIpVersion.fromKey(null), isNull);
+      expect(EgressIpVersion.auto.key, 'auto');
+      expect(EgressIpVersion.v4.key, 'v4');
+      expect(EgressIpVersion.v6.key, 'v6');
+    });
+
+    test('v4 档 → ipv4_only，压过全局“IPv6 优先”', () {
+      final nodes = [egressNode('美国01-reality-443-A', EgressIpVersion.v4)];
+      final d = decision(
+        nodes,
+        '美国01-reality-443-A',
+        preference: EgressPreference.preferIPv6,
+      );
+      expect(d.strategy, 'ipv4_only');
+      expect(d.source, DnsStrategySource.egressIpVersion);
+    });
+
+    test('v6 档 → ipv6_only，压过全局“IPv4 优先”', () {
+      final nodes = [egressNode('美国01-reality-443-A', EgressIpVersion.v6)];
+      final d = decision(
+        nodes,
+        '美国01-reality-443-A',
+        preference: EgressPreference.preferIPv4,
+      );
+      expect(d.strategy, 'ipv6_only');
+      expect(d.source, DnsStrategySource.egressIpVersion);
+    });
+
+    test('auto 档：未确认 → ipv4_only；探明有 v6 → prefer_ipv6；探明无 v6 → ipv4_only（forcedNoIPv6）', () {
+      final node = egressNode(
+        '美国01-reality-443-A',
+        EgressIpVersion.auto,
+      );
+      final nodes = [node];
+      // 没测过（unknown）：fail-closed，只用 IPv4。
+      final unconfirmed = decision(nodes, '美国01-reality-443-A');
+      expect(unconfirmed.strategy, 'ipv4_only');
+      expect(unconfirmed.source, DnsStrategySource.egressIpVersion);
+      // 探明有 v6：用 v6（prefer_ipv6，v4 回落仍走同一条上游）。
+      final has = decision(
+        nodes,
+        '美国01-reality-443-A',
+        egress: {node.dedupKey: NodeIPv6Egress.hasIPv6},
+      );
+      expect(has.strategy, 'prefer_ipv6');
+      expect(has.source, DnsStrategySource.egressIpVersion);
+      // 探明无 v6：ipv4_only，来源是实测结论（forcedNoIPv6）。
+      final no = decision(
+        nodes,
+        '美国01-reality-443-A',
+        egress: {node.dedupKey: NodeIPv6Egress.noIPv6},
+      );
+      expect(no.strategy, 'ipv4_only');
+      expect(no.source, DnsStrategySource.forcedNoIPv6);
+    });
+
+    test('v6 档撞上实测无 v6 → ipv4_only（信实测，不信断言）', () {
+      final node = egressNode(
+        '美国01-reality-443-A',
+        EgressIpVersion.v6,
+      );
+      final d = decision(
+        [node],
+        '美国01-reality-443-A',
+        egress: {node.dedupKey: NodeIPv6Egress.noIPv6},
+      );
+      expect(d.strategy, 'ipv4_only');
+      expect(d.source, DnsStrategySource.forcedNoIPv6);
+    });
+
+    test('全局“关闭”压过 v6 档；没带档位的节点走老顺序', () {
+      final v6 = egressNode('美国01-reality-443-A', EgressIpVersion.v6);
+      final d = decision(
+        [v6],
+        '美国01-reality-443-A',
+        preference: EgressPreference.ipv4Only,
+      );
+      expect(d.strategy, 'ipv4_only');
+      expect(d.source, DnsStrategySource.disabled);
+      // 没带档位：默认档跟节点族走（v4 入站 prefer_ipv4），
+      // 与 0.1.47 的老行为一字不差。
+      final plain = egressNode('美国01-reality-443-A', null);
+      final d2 = decision([plain], '美国01-reality-443-A');
+      expect(d2.strategy, 'prefer_ipv4');
+      expect(d2.source, DnsStrategySource.followNode);
+      // 没带档位＋显式优先档仍是真覆盖。
+      final d3 = decision(
+        [plain],
+        '美国01-reality-443-A',
+        preference: EgressPreference.preferIPv6,
+      );
+      expect(d3.strategy, 'prefer_ipv6');
+      expect(d3.source, DnsStrategySource.preference);
+    });
+
+    test('selectedNodeEgressIpVersion：没选中／不在列表／没带档位时回 null', () {
+      final nodes = [egressNode('美国01-reality-443-A', EgressIpVersion.v4)];
+      expect(
+        SingboxConfigBuilder.selectedNodeEgressIpVersion(nodes, null),
+        isNull,
+      );
+      expect(
+        SingboxConfigBuilder.selectedNodeEgressIpVersion(nodes, '不存在的节点'),
+        isNull,
+      );
+      expect(
+        SingboxConfigBuilder.selectedNodeEgressIpVersion(
+          [egressNode('美国01-reality-443-A', null)],
+          '美国01-reality-443-A',
+        ),
+        isNull,
+      );
+      expect(
+        SingboxConfigBuilder.selectedNodeEgressIpVersion(
+          nodes,
+          '美国01-reality-443-A',
+        ),
+        EgressIpVersion.v4,
+      );
+    });
+  });
+
+  group('build：入站档位与 v6 拒绝规则（0.1.60）', () {
+    Node egressNode(String name, EgressIpVersion? version) => Node(
+      name: name,
+      protocol: NodeProtocol.hysteria2,
+      address: '203.0.113.1',
+      port: 443,
+      source: NodeSource.direct,
+      uuidOrPassword: 'example-hy2-password',
+      tls: true,
+      sni: 'example.com',
+      alpn: 'h3',
+      egressIpVersion: version,
+    );
+
+    bool hasV6Reject(Map<String, dynamic> config) => _routeRules(
+      config,
+    ).any((r) => r['action'] == 'reject' && r['ip_version'] == 6);
+
+    test('v4 档：DNS ipv4_only＋拒绝规则在首位', () {
+      final node = egressNode('美国01-reality-443-A', EgressIpVersion.v4);
+      final result = SingboxConfigBuilder.build(
+        [node],
+        selectedNodeName: '美国01-reality-443-A',
+      );
+      expect(_dnsStrategy(result.config), 'ipv4_only');
+      expect(
+        _routeRules(result.config)[0],
+        {'ip_version': 6, 'action': 'reject'},
+      );
+    });
+
+    test('v6 档：DNS ipv6_only＋不写拒绝规则（v6 要能流过去）', () {
+      final node = egressNode('美国01-reality-443-A', EgressIpVersion.v6);
+      final result = SingboxConfigBuilder.build(
+        [node],
+        selectedNodeName: '美国01-reality-443-A',
+      );
+      expect(_dnsStrategy(result.config), 'ipv6_only');
+      expect(hasV6Reject(result.config), isFalse);
+    });
+
+    test('auto 档：未确认时 ipv4_only＋拒绝规则；探明有 v6 后 prefer_ipv6＋不写拒绝规则', () {
+      final node = egressNode(
+        '美国01-reality-443-A',
+        EgressIpVersion.auto,
+      );
+      final unconfirmed = SingboxConfigBuilder.build(
+        [node],
+        selectedNodeName: '美国01-reality-443-A',
+      );
+      expect(_dnsStrategy(unconfirmed.config), 'ipv4_only');
+      expect(hasV6Reject(unconfirmed.config), isTrue);
+      final has = SingboxConfigBuilder.build(
+        [node],
+        selectedNodeName: '美国01-reality-443-A',
+        nodeIPv6Egress: {node.dedupKey: NodeIPv6Egress.hasIPv6},
+      );
+      expect(_dnsStrategy(has.config), 'prefer_ipv6');
+      expect(hasV6Reject(has.config), isFalse);
     });
   });
 

@@ -10,6 +10,7 @@ import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
+import 'package:zhexuexi_client/core/egress_ip_version.dart';
 import 'package:zhexuexi_client/core/geoip_database.dart';
 import 'package:zhexuexi_client/core/hop_ports.dart';
 import 'package:zhexuexi_client/core/node_ipv6_egress.dart';
@@ -570,6 +571,122 @@ void main() {
         isTrue,
       );
       // 选中节点有 v6，批开始策略不是“因为无 v6 才 ipv4_only”，
+      // 不用探测模式。
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.notNeeded,
+      );
+      service.dispose();
+    });
+
+    test('档位 auto 且还没测过：临时重建成探测模式，探测状态记成有 v6（0.1.60）', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      // 选中节点档位 auto、没测过：正常配置是 ipv4_only（未确认按
+      // 只用 IPv4），探测发不出 AAAA。探测模式把选中节点当成有 v6
+      //（不是 unknown——auto＋unknown 的决策还是 ipv4_only），
+      // AAAA 才能发出去。
+      final node = Node(
+        name: '甲-直连',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'example.com',
+        egressIpVersion: EgressIpVersion.auto,
+      );
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.unknown);
+      // 核心停着时只写盘、没重启，不等接口，直接 ready。
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.ready,
+      );
+      expect(service.lastSelectedNodeEgress, NodeIPv6Egress.hasIPv6);
+      // 批尾恢复：量出有 v6 时覆写值与实测一致，不用再重建——
+      // 探测模式的配置本身就是正确的 prefer_ipv6。
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.hasIPv6,
+        ),
+        isFalse,
+      );
+      // 量出无 v6 时要重建回 ipv4_only。
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.noIPv6,
+        ),
+        isTrue,
+      );
+      service.dispose();
+    });
+
+    test('档位 v4 且还没测过：不重建（0.1.60）', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      final node = Node(
+        name: '甲-直连',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'example.com',
+        egressIpVersion: EgressIpVersion.v4,
+      );
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      // v4 档就是不要 v6，不探测、不重建。
+      expect(
+        await service.rebuildConfigForProbe('甲-直连'),
+        ProbeRebuildResult.notNeeded,
+      );
+      service.dispose();
+    });
+
+    test('档位 auto 但已探明有 v6：不重建（0.1.60）', () async {
+      final store = _FakeIPv6EgressStore();
+      final service = makeService(ipv6EgressStore: store);
+      await service.init();
+      final node = Node(
+        name: '甲-直连',
+        protocol: NodeProtocol.vless,
+        address: '203.0.113.1',
+        port: 443,
+        source: NodeSource.direct,
+        uuidOrPassword: '11111111-2222-3333-4444-555555555555',
+        tls: true,
+        sni: 'example.com',
+        egressIpVersion: EgressIpVersion.auto,
+      );
+      final applied = await service.applyNodes(
+        [node],
+        selectedNodeName: '甲-直连',
+      );
+      expect(applied.ok, isTrue);
+      await store.writeResult(node.dedupKey, NodeIPv6Egress.hasIPv6);
+      expect(
+        await service.rebuildIfSelectedEgressChanged(
+          '甲-直连',
+          NodeIPv6Egress.hasIPv6,
+        ),
+        isTrue,
+      );
+      // 已探明有 v6，批开始策略是 prefer_ipv6，本来就能发 AAAA，
       // 不用探测模式。
       expect(
         await service.rebuildConfigForProbe('甲-直连'),

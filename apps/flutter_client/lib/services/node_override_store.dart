@@ -151,6 +151,9 @@ class NodeOverrideStore {
       congestionControl: fields.containsKey('congestionControl')
           ? fields['congestionControl'] as String?
           : node.congestionControl,
+      // 入站档位（0.1.60）：本地编辑不改档位，原样带过去——不然
+      // 编辑一次节点，订阅下发的档位就丢了。
+      egressIpVersion: node.egressIpVersion,
       subscriptionId: node.subscriptionId,
       subscriptionName: node.subscriptionName,
       originDedupKey: node.originDedupKey ?? node.dedupKey,

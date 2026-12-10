@@ -84,7 +84,8 @@ void main() {
 
     test('缺段与 strategy 不对都报出来', () {
       // 0.1.46，P2-5：合法 strategy 是 prefer_ipv4／prefer_ipv6／
-      // ipv4_only 三档；这里用一个非法值，照样要报出来。
+      // ipv4_only 三档；0.1.60 起入站档位 v6 时生成器写 ipv6_only，
+      // 也合法——四档。非法值照样要报出来。
       final errors = SingBoxSchemaConfigValidator.structuralErrors({
         'dns': {'servers': [], 'strategy': 'bogus-strategy'},
       });
@@ -92,6 +93,23 @@ void main() {
       expect(errors.any((e) => e.contains('缺少 outbounds 段')), isTrue);
       expect(errors.any((e) => e.contains('缺少 route 段')), isTrue);
       expect(errors.any((e) => e.contains('dns.strategy 不是合法值')), isTrue);
+    });
+
+    test('ipv6_only 是合法策略值（0.1.60：入站档位 v6 时生成器写它）', () {
+      final errors = SingBoxSchemaConfigValidator.structuralErrors({
+        'dns': {'servers': [], 'strategy': 'ipv6_only'},
+        'inbounds': [
+          {'type': 'mixed', 'tag': 'mixed-in'},
+        ],
+        'outbounds': [
+          {'type': 'direct', 'tag': 'direct'},
+        ],
+        'route': {
+          'final': 'direct',
+          'default_domain_resolver': 'dns-direct',
+        },
+      });
+      expect(errors.any((e) => e.contains('dns.strategy 不是合法值')), isFalse);
     });
   });
 

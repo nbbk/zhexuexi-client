@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:yaml/yaml.dart';
 
+import '../core/egress_ip_version.dart';
 import '../core/hop_ports.dart';
 import '../core/node_model.dart';
 
@@ -197,6 +198,14 @@ Node? _nodeFromSingboxOutbound(Map<String, dynamic> ob) {
     alpn: alpn,
     congestionControl: congestionControl,
     hopPorts: hopPorts,
+    // 出口 IP 版本档位（0.1.60）：订阅 JSON 每条出站顶层的
+    // `egress_ip_version`（面板 1.4.99 下发，auto／v4／v6）；
+    // 全部协议都读（与只 HY2/TUIC 读的 hop_ports 不同——上游能
+    // 配在任何协议的入站上）。不带／不认得时为 null（没有档位，
+    // 不当成 auto，见 [EgressIpVersion.fromKey]）。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(ob['egress_ip_version']),
+    ),
   );
 }
 
@@ -362,6 +371,11 @@ Node? _nodeFromClashProxy(YamlMap proxy) {
     alpn: alpn,
     congestionControl: congestionControl,
     hopPorts: hopPorts,
+    // 出口 IP 版本档位（0.1.60）：Clash 每条 proxy 顶层的
+    // `egress_ip_version`（面板 1.4.99 下发）；全部协议都读。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(proxy['egress_ip_version']),
+    ),
   );
 }
 
@@ -478,6 +492,11 @@ Node? _nodeFromUriLink(String link, String scheme) {
     realityShortId: _nonEmptyString(query['sid']),
     fingerprint: _nonEmptyString(query['fp']),
     flow: _nonEmptyString(query['flow']),
+    // 出口 IP 版本档位（0.1.60）：链接查询参数 `egress_ip_version`
+    //（面板 1.4.99 下发；与 hop_ports 同款载体）。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(query['egress_ip_version']),
+    ),
   );
 }
 
@@ -522,6 +541,12 @@ Node? _nodeFromVmessLink(String link) {
     wsPath: _queryPath(json['path'] as String?),
     wsHost: (network == 'ws' || network == 'h2') && wsHost != null && wsHost.isNotEmpty ? wsHost : null,
     isPlainText: !tls,
+    // 出口 IP 版本档位（0.1.60）：VMess JSON 里的 `egress_ip_version`
+    // 字段（面板 1.4.99 下发；链接本身没有查询参数，名字在 JSON 里，
+    // 档位也在 JSON 里）。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(json['egress_ip_version']),
+    ),
   );
 }
 
@@ -621,6 +646,10 @@ Node? _nodeFromHy2Link(String link) {
     // 教训：域名＋AAAA 路线的 v6 链接地址里没有冒号，段的读取与
     // 名字判定无关，不会误判）。
     hopPorts: normalizeHopPorts(uri.queryParameters['hop_ports']),
+    // 出口 IP 版本档位（0.1.60）：链接查询参数 `egress_ip_version`。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(uri.queryParameters['egress_ip_version']),
+    ),
   );
 }
 
@@ -653,6 +682,10 @@ Node? _nodeFromTuicLink(String link) {
     ),
     // 端口跳跃段（0.1.42，②）：同 HY2，链接查询参数 `hop_ports`。
     hopPorts: normalizeHopPorts(uri.queryParameters['hop_ports']),
+    // 出口 IP 版本档位（0.1.60）：链接查询参数 `egress_ip_version`。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(uri.queryParameters['egress_ip_version']),
+    ),
   );
 }
 
@@ -680,6 +713,10 @@ Node? _nodeFromAnytlsLink(String link) {
     tls: true,
     sni: (sni == null || sni.isEmpty) ? null : sni,
     isPlainText: false,
+    // 出口 IP 版本档位（0.1.60）：链接查询参数 `egress_ip_version`。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(uri.queryParameters['egress_ip_version']),
+    ),
   );
 }
 
@@ -711,6 +748,10 @@ Node? _nodeFromSocks5Link(String link) {
     tls: false,
     username: username,
     isPlainText: true,
+    // 出口 IP 版本档位（0.1.60）：链接查询参数 `egress_ip_version`。
+    egressIpVersion: EgressIpVersion.fromKey(
+      _nonEmptyString(uri.queryParameters['egress_ip_version']),
+    ),
   );
 }
 

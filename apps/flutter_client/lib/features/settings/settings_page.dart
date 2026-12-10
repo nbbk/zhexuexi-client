@@ -929,6 +929,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final effectiveStrategy = effectiveDecision.strategy;
     final effectiveStrategyLabel = switch (effectiveStrategy) {
       'ipv4_only' => '仅 IPv4（ipv4_only）',
+      'ipv6_only' => '仅 IPv6（ipv6_only）',
       'prefer_ipv6' => 'IPv6 优先（prefer_ipv6）',
       _ => 'IPv4 优先（prefer_ipv4）',
     };
@@ -936,6 +937,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       DnsStrategySource.followNode => '跟随节点',
       DnsStrategySource.preference => '开关覆盖',
       DnsStrategySource.forcedNoIPv6 => '已探明无 v6，强制 v4',
+      DnsStrategySource.egressIpVersion => '入站出口版本档位',
       DnsStrategySource.disabled => '已关闭，仅 IPv4',
     };
     final effectiveStrategyDetail = nodesState.selectedNodeName == null
@@ -1033,8 +1035,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               // 出口优先（0.1.46，P2-5；0.1.47 改真覆盖）：四档开关——
               // 关闭一律 ipv4_only；跟随节点按选中入站的族走；手动
               // 优先档是显式覆盖（选中了节点也生效）；选中节点已探
-              // 明无 v6 时仍是 ipv4_only（硬保护，与开关无关）。见
-              // [SingboxConfigBuilder.dnsStrategyForSelection]。
+              // 明无 v6 时仍是 ipv4_only（硬保护，与开关无关）。0.1.60
+              // 起选中节点带入站“出口 IP 版本”档位时，档位比开关更
+              // 具体、优先于手动优先档（但压不过“关闭”与已探明无 v6）。
+              // 见 [SingboxConfigBuilder.dnsStrategyForSelection]。
               const ListTile(
                 title: Text('出口优先'),
                 subtitle: Text('四档：关闭 / 跟随节点 / IPv4 优先 / IPv6 优先，手动档选中节点也生效'),

@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhexuexi_client/core/egress_ip_version.dart';
 import 'package:zhexuexi_client/core/ipv6_support.dart';
 import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/services/subscription_parser.dart';
@@ -734,6 +735,137 @@ proxies:
       expect(result.nodes.length, 2);
       expect(result.nodes[0].hopPorts, '21000-30000');
       expect(result.nodes[1].hopPorts, '21000-30000');
+    });
+  });
+
+  group('0.1.60：三路解析都读 egress_ip_version（入站出口 IP 版本档位）', () {
+    test('sing-box JSON：每条出站顶层的 egress_ip_version 字段，全部协议都读', () {
+      final result = parseSingboxJson('''
+{"outbounds": [
+  {"type": "vless", "tag": "美国01-reality-443-A", "server": "203.0.113.1", "server_port": 443,
+   "uuid": "11111111-2222-3333-4444-555555555555", "egress_ip_version": "v4",
+   "tls": {"enabled": true, "server_name": "example.com"}},
+  {"type": "hysteria2", "tag": "美国01-hy2-443-A", "server": "203.0.113.1", "server_port": 443,
+   "password": "example-password", "egress_ip_version": "auto",
+   "tls": {"enabled": true, "server_name": "example.com"}},
+  {"type": "trojan", "tag": "美国01-trojan-A", "server": "203.0.113.1", "server_port": 443,
+   "password": "example-password", "egress_ip_version": "v6"},
+  {"type": "vless", "tag": "日本-直连", "server": "203.0.113.2", "server_port": 443,
+   "uuid": "11111111-2222-3333-4444-555555555555",
+   "tls": {"enabled": true, "server_name": "example.com"}},
+  {"type": "vless", "tag": "韩国-直连", "server": "203.0.113.3", "server_port": 443,
+   "uuid": "11111111-2222-3333-4444-555555555555", "egress_ip_version": "bogus",
+   "tls": {"enabled": true, "server_name": "example.com"}}
+]}
+''');
+      expect(result.nodes.length, 5);
+      expect(result.failedCount, 0);
+      // VLESS 也读（与只 HY2/TUIC 读的 hop_ports 不同——上游能配
+      // 在任何协议的入站上）。
+      expect(
+        result.nodes[0].egressIpVersion,
+        EgressIpVersion.v4,
+      );
+      expect(
+        result.nodes[1].egressIpVersion,
+        EgressIpVersion.auto,
+      );
+      expect(
+        result.nodes[2].egressIpVersion,
+        EgressIpVersion.v6,
+      );
+      // 不带字段 → null（没有档位，不当成 auto）。
+      expect(result.nodes[3].egressIpVersion, isNull);
+      // 不认得的值 → null，节点不丢。
+      expect(result.nodes[4].egressIpVersion, isNull);
+    });
+
+    test('Clash YAML：每条 proxy 顶层的 egress_ip_version 字段', () {
+      final result = parseClashYaml('''
+proxies:
+  - name: 美国01-reality-443-A
+    type: vless
+    server: 203.0.113.1
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    tls: true
+    servername: example.com
+    egress_ip_version: v4
+  - name: 美国01-hy2-443-A
+    type: hysteria2
+    server: 203.0.113.1
+    port: 443
+    password: example-hy2-password
+    sni: example.com
+    egress_ip_version: auto
+  - name: 日本-直连
+    type: vless
+    server: 203.0.113.2
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    tls: true
+    servername: example.com
+''');
+      expect(result.nodes.length, 3);
+      expect(
+        result.nodes[0].egressIpVersion,
+        EgressIpVersion.v4,
+      );
+      expect(
+        result.nodes[1].egressIpVersion,
+        EgressIpVersion.auto,
+      );
+      expect(result.nodes[2].egressIpVersion, isNull);
+    });
+
+    test('链接：vless/trojan/hy2/tuic/anytls/socks5 读查询参数，vmess 读 JSON 字段', () {
+      final vless = parseNodeLink(
+        'vless://11111111-2222-3333-4444-555555555555@203.0.113.1:443?security=tls&sni=example.com&egress_ip_version=v4#美国01-reality-443-A',
+      );
+      expect(vless?.egressIpVersion, EgressIpVersion.v4);
+      final hy2 = parseNodeLink(
+        'hysteria2://example-password@203.0.113.1:443?sni=example.com&egress_ip_version=auto#美国01-hy2-443-A',
+      );
+      expect(hy2?.egressIpVersion, EgressIpVersion.auto);
+      final trojan = parseNodeLink(
+        'trojan://example-password@203.0.113.1:443?sni=example.com&egress_ip_version=v6#美国01-trojan-A',
+      );
+      expect(trojan?.egressIpVersion, EgressIpVersion.v6);
+      // vmess：档位在 base64 的 JSON 里（链接本身没有查询参数）。
+      final vmessFields = <String, Object?>{
+        'v': '2',
+        'ps': '日本-直连',
+        'add': '203.0.113.12',
+        'port': '8080',
+        'id': '11111111-2222-3333-4444-555555555555',
+        'aid': '0',
+        'net': 'ws',
+        'type': 'none',
+        'host': 'jp.example.com',
+        'path': '/example-path2',
+        'tls': '',
+        'egress_ip_version': 'v4',
+      };
+      final vmess = parseNodeLink(
+        'vmess://${base64Encode(utf8.encode(jsonEncode(vmessFields))).replaceAll('=', '')}',
+      );
+      expect(vmess?.egressIpVersion, EgressIpVersion.v4);
+      // 不带参数 → null；非法值 → null，节点不丢。
+      final plain = parseNodeLink(
+        'vless://11111111-2222-3333-4444-555555555555@203.0.113.1:443?security=tls&sni=example.com#日本-直连',
+      );
+      expect(plain?.egressIpVersion, isNull);
+      final bogus = parseNodeLink(
+        'vless://11111111-2222-3333-4444-555555555555@203.0.113.1:443?security=tls&sni=example.com&egress_ip_version=bogus#日本-直连',
+      );
+      expect(bogus?.egressIpVersion, isNull);
+      // SS 链接没有放查询参数的位置（方法:密码@host:port 结构），
+      // 不读档位——SS 入站的档位只走 JSON／Clash 两路订阅。
+      final ss = parseNodeLink(
+        'ss://YWVzLTI1Ni1nY206ZXhhbXBsZS1wYXNzd29yZA==@203.0.113.1:8388#日本-ss-直连',
+      );
+      expect(ss, isNotNull);
+      expect(ss?.egressIpVersion, isNull);
     });
   });
 

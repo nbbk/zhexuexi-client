@@ -8,6 +8,7 @@ import 'package:flutter_sing_box/flutter_sing_box.dart';
 import 'clash_api_client.dart';
 import 'config_validator.dart';
 import 'custom_rule.dart';
+import 'egress_ip_version.dart';
 import 'egress_preference.dart';
 import 'geoip_database.dart';
 import 'hop_ports.dart';
@@ -454,11 +455,14 @@ class CoreService {
     EgressPreference egressPreference = EgressPreference.followNode,
     // 逐节点出口 v6 探测结果覆盖（0.1.47，探测模式重建）：只在
     // [rebuildConfigForProbe] 里传——测速批开始时当前策略是
-    // `ipv4_only`（因为选中节点被标成无 v6），AAAA 本来就是空答，
-    // 探测测了也是假阴性。覆盖后把选中节点当成 unknown，让本轮
-    // 探测能发出 AAAA；批尾 [_rebuildIfSelectedEgressChanged] 会
-    // 把配置恢复回来（覆盖重建记下的“上次状态”是 unknown，与落盘
-    // 的真实状态不一致，必然触发重建）。平时不传，读落盘。
+    // `ipv4_only`（因为选中节点被标成无 v6，或 0.1.60 起档位 auto
+    // 且还没测过），AAAA 本来就是空答，探测测了也是假阴性。覆盖后
+    // 把选中节点当成 unknown（无 v6 标记时）或有 v6（auto 未测时，
+    // 不然决策还是 ipv4_only），让本轮探测能发出 AAAA；批尾
+    // [_rebuildIfSelectedEgressChanged] 会把配置恢复回来（覆盖重建
+    // 记下的“上次状态”是 unknown／有 v6，与落盘的真实状态不一致
+    // 时必然触发重建；auto 量出有 v6 时覆写值与实测一致、不重建，
+    // 探测模式的配置本身就是正确的）。平时不传，读落盘。
     Map<String, NodeIPv6Egress>? ipv6EgressOverride,
     List<CustomRule> customRules = const [],
     bool tunEnabled = false,
@@ -612,10 +616,12 @@ class CoreService {
   /// 仍是旧的 noIPv6，与 unknown 不一致，照样重建恢复）。
   ///
   /// 只在调用方确认“当前策略是 ipv4_only 且原因是选中节点的
-  /// noIPv6 标记（不是出口优先‘关闭’）”时调——“关闭”是用户显式
-  /// 关 v6，必须尊重，不探测。没 apply 过、没选中节点、选中节点
-  /// 在列表里找不到、或选中节点当前不是 noIPv6 时返回
-  /// [ProbeRebuildResult.notNeeded]；重建成功且延迟接口就绪门
+  /// noIPv6 标记（不是出口优先‘关闭’），或选中节点档位是 auto 且
+  /// 还没测过（0.1.60：未确认按只用 IPv4，同样是 ipv4_only）”时调
+  /// ——“关闭”是用户显式关 v6，必须尊重，不探测；档位 v4 同理
+  /// （就是不要 v6，不探测）。没 apply 过、没选中节点、选中节点
+  /// 在列表里找不到、或选中节点当前不是 noIPv6／（auto 且 unknown）
+  /// 时返回 [ProbeRebuildResult.notNeeded]；重建成功且延迟接口就绪门
   /// 通过后返回 [ProbeRebuildResult.ready]；重建后接口在预算内
   /// 没回来返回 [ProbeRebuildResult.apiNotBack]（调用方须立刻恢复
   /// 正常配置、整批按失败处理，不许发 delay 调用）。
@@ -637,10 +643,28 @@ class CoreService {
     // 0.1.47 follow-up：只有选中节点当前被标成无 v6 才需要探测模式
     // （批开始策略是 ipv4_only 的原因就是它）。有 v6／未知时策略
     // 本来就不是“因为无 v6 才 ipv4_only”，重建是白白闪断一次。
-    if (override[selected.dedupKey] != NodeIPv6Egress.noIPv6) {
+    // 0.1.60 例外：选中节点档位是 auto 且还没测过（unknown）时，
+    // 批开始策略同样是 ipv4_only（未确认按只用 IPv4，fail-closed），
+    // 但把状态覆写回 unknown 改变不了决策——auto＋unknown 本来就
+    // 是 ipv4_only，探测还是发不出 AAAA。探测模式改成把选中节点
+    // 当成有 v6（prefer_ipv6），AAAA 才能发出去、探测才能量出真
+    // 相；批尾按实测结论恢复（见 [_rebuildIfSelectedEgressChanged]：
+    // 量出有 v6 时覆写值与实测一致、不重建——探测模式的配置本身就
+    // 是正确的 prefer_ipv6；量出无 v6／说不清时重建回 ipv4_only）。
+    // 档位是 v4 时不进这里（调用方 [_probeV6AllowedForBatch] 已拦
+    // 住：v4 档就是不要 v6，不探测）；没有档位的 unknown 节点策略
+    // 本来就不是 ipv4_only，同样不进这里。
+    final current = override[selected.dedupKey];
+    if (current == NodeIPv6Egress.noIPv6) {
+      override[selected.dedupKey] = NodeIPv6Egress.unknown;
+    } else if (current == null || current == NodeIPv6Egress.unknown) {
+      if (selected.egressIpVersion != EgressIpVersion.auto) {
+        return ProbeRebuildResult.notNeeded;
+      }
+      override[selected.dedupKey] = NodeIPv6Egress.hasIPv6;
+    } else {
       return ProbeRebuildResult.notNeeded;
     }
-    override[selected.dedupKey] = NodeIPv6Egress.unknown;
     final result = await applyNodes(
       nodes,
       mode: _lastApplyMode,

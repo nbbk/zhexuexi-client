@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'custom_rule.dart';
+import 'egress_ip_version.dart';
 import 'egress_preference.dart';
 import 'geoip_database.dart';
 import 'ipv6_support.dart';
@@ -471,22 +472,32 @@ static SingboxConfigResult build(
       {'action': 'sniff', 'timeout': '300ms'},
       {'ip_is_private': true, 'outbound': 'direct'},
     ]);
-    // v6 拒绝规则（0.1.46，P1-4 / P2-5）：选中节点已知无 v6 出口、
-    // 或出口优先是“关闭（仅 IPv4）”时，v6 连接在握手前就 reject，
-    // 应用立即回落 v4。放最前面（sniff 之前）：sniff 会先读域名，
-    // 读完才匹配后面的规则，v6 连接走到代理出站才死、浏览器不会
-    // 回落 v4（0.1.43 全断的机理）。只在有节点且不是直连模式时写：
-    // 直连模式没有代理出站，v6 直连不该拦。代价：字面量 IPv6 目标
-    // 也被拦——但 DNS 已是 ipv4_only，应用拿不到 AAAA，实际发起
-    // 的 v6 连接只剩字面量 IP，极少。
+    // 本次选择的 DNS 策略（0.1.45–0.1.47；0.1.60 接入站档位，见
+    // [dnsStrategyForSelection]）：只算一次，路由的 v6 拒绝规则与
+    // 下面 dns 段的 strategy 共用同一份决策——两者永远一致，不会
+    // 出现“DNS 是 ipv4_only、拒绝规则却没写（字面量 v6 目标撞上
+    // 去没 v6 的出口一直挂着不回落）”或反过来。拒绝规则当且仅当
+    // 策略是 ipv4_only 时写：与 0.1.46 的条件（关闭／探明无 v6）
+    // 完全等价，0.1.60 起档位 v4／auto 未确认的 ipv4_only 同样带
+    // 上拒绝规则；ipv6_only／prefer_* 时不写（v6 要能流过去）。
+    final dnsDecision = dnsStrategyForSelection(
+      keptNodes,
+      selectedNodeName,
+      autoSelect: autoSelect,
+      egressPreference: egressPreference,
+      nodeIPv6Egress: nodeIPv6Egress,
+    );
+    // v6 拒绝规则（0.1.46，P1-4 / P2-5；0.1.60：条件改成“策略是
+    // ipv4_only”，见上）：v6 连接在握手前就 reject，应用立即回落
+    // v4。放最前面（sniff 之前）：sniff 会先读域名，读完才匹配后
+    // 面的规则，v6 连接走到代理出站才死、浏览器不会回落 v4（0.1.43
+    // 全断的机理）。只在有节点且不是直连模式时写：直连模式没有
+    // 代理出站，v6 直连不该拦。代价：字面量 IPv6 目标也被拦——但
+    // DNS 已是 ipv4_only，应用拿不到 AAAA，实际发起的 v6 连接只剩
+    // 字面量 IP，极少。
     if (nodeTags.isNotEmpty &&
         mode != RoutingMode.direct &&
-        _rejectIPv6ForSelection(
-          keptNodes,
-          selectedNodeName,
-          nodeIPv6Egress,
-          egressPreference,
-        )) {
+        dnsDecision.strategy == 'ipv4_only') {
       routeRules.insert(0, {'ip_version': 6, 'action': 'reject'});
     }
     // 自定义规则插在两条之后、内置规则之前（先命中先走，
@@ -738,23 +749,21 @@ static SingboxConfigResult build(
               : 'dns-direct',
           // 解析策略（0.1.45：跟选中入站的地址族走；0.1.46：再叠加
           // 出口优先开关与逐节点探测结果；0.1.47：开关改真覆盖，默认
-          // 档改成“跟随节点”，见 [dnsStrategyForSelection]）：选中
-          // 节点已知无 v6 出口、或出口优先是“关闭（仅 IPv4）”时
-          // `ipv4_only`（AAAA 空答）；显式优先档按开关覆盖；默认档
-          // 跟节点族走；没选中时按开关（默认档 → `prefer_ipv4`）。
+          // 档改成“跟随节点”，见 [dnsStrategyForSelection]；0.1.60：
+          // 再叠加入站出口 IP 版本档位）：选中节点已知无 v6 出口、
+          // 或出口优先是“关闭（仅 IPv4）”、或档位是 v4／auto 未确认
+          // 时 `ipv4_only`（AAAA 空答）；档位是 v6 时 `ipv6_only`
+          //（只回 AAAA）；档位 auto 且探明有 v6 时 `prefer_ipv6`；
+          // 显式优先档按开关覆盖；默认档跟节点族走；没选中时按开关
+          //（默认档 → `prefer_ipv4`）。与路由的 v6 拒绝规则共用
+          // [dnsDecision]，同一份决策，不另算。
           // 0.1.41：域名型 v6 节点要回 AAAA 记录；只回 A 的域名
           // 照常用 A，v4 节点不受影响。
           // 0.1.54：-v6 域名型出站的解析不再指望全局策略——
           // [_nodeOutbound] 只给 -v6 出站挂 ipv6_only 的
           // domain_resolver，各测各的通道；v4 出站服务器是节点
           // IP，不走 DNS；全局策略只管选中节点流量。
-          'strategy': dnsStrategyForSelection(
-            keptNodes,
-            selectedNodeName,
-            autoSelect: autoSelect,
-            egressPreference: egressPreference,
-            nodeIPv6Egress: nodeIPv6Egress,
-          ).strategy,
+          'strategy': dnsDecision.strategy,
           // 反向映射（2026-11-26 0.1.2 根因 R1）：TUN 下只有目标
           // IP 时，靠反向映射把解析过的域名找回来，route 的
           // domain_suffix 规则才能命中。
@@ -972,44 +981,44 @@ static SingboxConfigResult build(
     return NodeIPv6Egress.unknown;
   }
 
-  /// 本次选择要不要在路由规则最前面加一条 v6 拒绝规则（0.1.46，
-  /// P1-4 / P2-5）：选中节点已知无 v6 出口、或出口优先是“关闭
-  /// （仅 IPv4）”时为 true。
-  static bool _rejectIPv6ForSelection(
-    List<Node> nodes,
-    String? selectedNodeName,
-    Map<String, NodeIPv6Egress> nodeIPv6Egress,
-    EgressPreference egressPreference,
-  ) {
-    if (egressPreference == EgressPreference.ipv4Only) return true;
-    return selectedNodeIPv6Egress(
-          nodes,
-          selectedNodeName,
-          nodeIPv6Egress,
-        ) ==
-        NodeIPv6Egress.noIPv6;
-  }
-
   /// 本次选择对应的 DNS 解析策略与决策来源（0.1.45：选哪个入站就走
   /// 哪个；0.1.46：再叠加出口优先开关与逐节点探测结果；0.1.47：
   /// 开关改真覆盖，默认档改成“跟随节点”，并把来源一起返回——设置
   /// 页“当前解析策略”那行要写明来源，不只给一个 `prefer_ipv4`
   /// 让人猜；测速批内判断“当前策略是不是 ipv4_only”也用同一
-  /// 次决策，不另算）。
+  /// 次决策，不另算；0.1.60：再叠加入站“出口 IP 版本”档位——
+  /// 面板随订阅下发的 `egress_ip_version`（见 [Node.egressIpVersion]，
+  /// 契约见 `031-invest/060-changes.md`）。
   ///
   /// 决策顺序（先命中的为准）：
   /// 1. 出口优先是“关闭（仅 IPv4）”→ `ipv4_only`（AAAA 空答），
   ///    来源 [DnsStrategySource.disabled]；
-  /// 2. 选中节点已知无 v6 出口（P1-4 探测）→ `ipv4_only`，来源
-  ///    [DnsStrategySource.forcedNoIPv6]（硬保护，防 0.1.43 复发，
-  ///    与开关无关——哪怕开关拨到“IPv6 优先”也不放行）；
-  /// 3. 出口优先是显式“IPv4 优先”→ `prefer_ipv4`，来源
-  ///    [DnsStrategySource.preference]（真覆盖：选中了 v6 入站也
-  ///    一样，0.1.46 里这档选了节点后不起作用）；
-  /// 4. 出口优先是显式“IPv6 优先”→ `prefer_ipv6`，来源
-  ///    [DnsStrategySource.preference]（真覆盖：选中了 v4 入站也
-  ///    一样）；
-  /// 5. 默认档“跟随节点”→ 跟选中入站的族走（v4 入站 `prefer_ipv4`，
+  /// 2. 选中节点已知无 v6 出口（P1-4 探测，实测结论）→ `ipv4_only`，
+  ///    来源 [DnsStrategySource.forcedNoIPv6]（硬保护，防 0.1.43
+  ///    复发，与开关无关——哪怕开关拨到“IPv6 优先”也不放行；0.1.60
+  ///    起同样压过入站档位的 v6：档位是管理员的断言，探测是实测
+  ///    结论，断言撞上实测时信实测——档位 v6＋实测无 v6 时给
+  ///    `ipv4_only` 只会让 v4 经同一条上游走（不漏节点 IP），
+  ///    而给 `ipv6_only` 只会全黑（只有 AAAA、v6 又连不上，
+  ///    没有 A 可回落）；且 noIPv6 每次测速都重测，结论翻了就
+  ///    自动回到 `ipv6_only`，不会锁死）；
+  /// 3. 选中节点档位是 v4 → `ipv4_only`，来源
+  ///    [DnsStrategySource.egressIpVersion]（管理员定的逐入站档位，
+  ///    比全局优先档更具体，所以压过步骤 4–5；不压步骤 1–2）；
+  /// 4. 选中节点档位是 v6 → `ipv6_only`（只回 AAAA），来源
+  ///    [DnsStrategySource.egressIpVersion]；
+  /// 5. 选中节点档位是 auto → 跟随能力：探明有 v6 时 `prefer_ipv6`
+  ///   （v6 优先、v4 回落仍走同一条上游，不漏；不用 `ipv6_only`，
+  ///    契约只钉了“未确认时按 ipv4_only”，有 v6 时留 v4 回落更
+  ///    稳，且与全局“IPv6 优先”档同款策略值），来源
+  ///    [DnsStrategySource.egressIpVersion]；未确认（没测过）时
+  ///    `ipv4_only`，来源同上——fail-closed：没证明有 v6 之前
+  ///    不发 AAAA（2026-12-10 的故障就是没测过时默认发了 AAAA，
+  ///    应用去撞不支持 v6 的上游全灭）；
+  /// 6. 没有档位（老面板／第三方订阅）→ 走 0.1.47 的老顺序：
+  ///    显式“IPv4 优先”→ `prefer_ipv4`、显式“IPv6 优先”→
+  ///    `prefer_ipv6`，来源 [DnsStrategySource.preference]（真覆盖）；
+  ///    默认档“跟随节点”→ 跟选中入站的族走（v4 入站 `prefer_ipv4`，
   ///    v6 入站 `prefer_ipv6`，0.1.45 的逻辑；没选中节点时默认
   ///    `prefer_ipv4`），来源 [DnsStrategySource.followNode]。
   ///
@@ -1017,7 +1026,9 @@ static SingboxConfigResult build(
   /// `strategy` 字段（本地 schema 快照），“按出站写 ipv4_only”
   /// 写不出来；这里用全局 `dns.strategy` 实现——0.1.45 起 selector
   /// 已钉死，全部代理流量只走选中节点，全局策略在效果上就是选中
-  /// 节点的策略。
+  /// 节点的策略。档位只影响选中节点的策略，不改全局默认值：没选
+  /// 中节点、或选中节点没有档位时，上面步骤 3–5 全跳过，老行为
+  /// 一字不动——别的节点／订阅／-v6 链接不受影响。
   ///
   /// [autoSelect] 保留只为调用点兼容，不再影响结果（0.1.45 第一版
   /// 曾用它短路回 prefer_ipv6，follow-up 撤掉——自动选择本身不表达
@@ -1043,6 +1054,39 @@ static SingboxConfigResult build(
         return (
           strategy: 'ipv4_only',
           source: DnsStrategySource.forcedNoIPv6,
+        );
+      }
+      final egressIpVersion = selectedNodeEgressIpVersion(
+        nodes,
+        selectedNodeName,
+      );
+      if (egressIpVersion == EgressIpVersion.v4) {
+        return (
+          strategy: 'ipv4_only',
+          source: DnsStrategySource.egressIpVersion,
+        );
+      }
+      if (egressIpVersion == EgressIpVersion.v6) {
+        return (
+          strategy: 'ipv6_only',
+          source: DnsStrategySource.egressIpVersion,
+        );
+      }
+      if (egressIpVersion == EgressIpVersion.auto) {
+        if (selectedNodeIPv6Egress(
+              nodes,
+              selectedNodeName,
+              nodeIPv6Egress,
+            ) ==
+            NodeIPv6Egress.hasIPv6) {
+          return (
+            strategy: 'prefer_ipv6',
+            source: DnsStrategySource.egressIpVersion,
+          );
+        }
+        return (
+          strategy: 'ipv4_only',
+          source: DnsStrategySource.egressIpVersion,
         );
       }
       if (egressPreference == EgressPreference.preferIPv4) {
@@ -1074,6 +1118,21 @@ static SingboxConfigResult build(
           ? DnsStrategySource.followNode
           : DnsStrategySource.preference,
     );
+  }
+
+  /// 选中节点的“出口 IP 版本”档位（0.1.60）。
+  ///
+  /// 与 [selectedNodeIPv6Egress] 同款查法（按名字找节点）；没选中、
+  /// 名字不在列表里、或订阅没带档位时返回 null（没有档位）。
+  static EgressIpVersion? selectedNodeEgressIpVersion(
+    List<Node> nodes,
+    String? selectedNodeName,
+  ) {
+    if (selectedNodeName == null) return null;
+    for (final node in nodes) {
+      if (node.name == selectedNodeName) return node.egressIpVersion;
+    }
+    return null;
   }
 
   /// 节点在配置里的出站 tag（测速认这个 tag，不是节点名）；
