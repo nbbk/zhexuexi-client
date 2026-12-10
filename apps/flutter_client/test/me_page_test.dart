@@ -267,6 +267,10 @@ void main() {
       tester,
       NodesState(status: NodesStatus.loaded, userinfo: _info()),
     );
+    // 0.1.62：我的页顶部留出玻璃栏高＋16，600 高视口下“刷新订阅”被顶到
+    // 折叠线下，先滚到可见再点（真机上 ListView 本来就能滚到它）。
+    await tester.ensureVisible(find.text('刷新订阅'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('刷新订阅'));
     await tester.pumpAndSettle();
     expect(stub.nodes.calls, contains('refresh'));

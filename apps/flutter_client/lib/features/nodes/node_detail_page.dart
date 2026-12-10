@@ -9,6 +9,7 @@ import '../../services/nodes_notifier.dart';
 import '../../services/speed_result_store.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/liquid_glass.dart';
 
 /// 节点详情页：从节点行进详情（[OpenContainer]，450ms）。
 ///
@@ -293,7 +294,8 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
     final testing = (live?.testing ?? false) || (live?.testingAll ?? false);
     final tokens = appThemeTokensOf(context);
     return Scaffold(
-      appBar: AppBar(
+      extendBodyBehindAppBar: true,
+      appBar: LiquidGlassAppBar(
         title: Text(_editing ? '编辑节点' : display.name),
         actions: [
           if (_editing)
@@ -312,7 +314,14 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
       ),
       body: GlassBackground(
         child: ListView(
-          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；
+          // 推入页没有底栏，底部只留 16。
+          padding: EdgeInsets.fromLTRB(
+            AppTokens.spacingMd,
+            liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+            AppTokens.spacingMd,
+            AppTokens.spacingMd,
+          ),
           children: [
             if (_editing)
               _buildEditForm()

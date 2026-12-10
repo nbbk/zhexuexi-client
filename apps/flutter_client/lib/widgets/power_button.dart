@@ -5,167 +5,118 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app_motion.dart';
 import '../core/app_theme.dart';
 import '../core/app_tokens.dart';
+import 'liquid_glass.dart';
 
 /// 大开关的中心图标（可替换组件，图标由参数传入）。
 ///
-/// 不要传统电源符号（⏻）：默认放真实 Logo（[PowerButtonLogo]，
-/// 去弧底图＋三道弧分层，哲人脸＋月桂＋三道信号弧都在，
-/// 弧跟呼吸走、逐圈亮起），不再用手绘近似版；定稿图标以后由 [icon]
+/// 不要传统电源符号（⏻）：默认放样图 `.orb` 的线稿标记
+/// （[PowerMarkPainter]：三道信号弧＋圆点＋两笔哲人侧脸，SVG 路径原样），
+/// 0.1.62 起不再用真实 Logo 图（`_PowerButtonLogo` 与
+/// `logo_no_arcs/logo_arc_*` 图层已撤）；定稿图标以后由 [icon]
 /// 传入替换即可，按钮实现不用改。
-/// 开/关只换 Logo 的呈现：开是全彩高亮，关是去色变暗只剩淡轮廓。
+/// 颜色由调用方按亮度与状态传：[color] 是弧线色、[faceColor] 是
+/// 侧脸与圆点色；已连接时两色都变金色（调用方传金色）。
 class PowerButtonIcon extends StatelessWidget {
   const PowerButtonIcon({
     super.key,
     this.icon,
     required this.color,
+    this.faceColor,
     this.size = 48,
-    this.isOn = true,
-    this.animation,
   });
 
-  /// 定稿图标（以后传）；null 时显示真实 Logo。
+  /// 定稿图标（以后传）；null 时显示线稿标记。
   final IconData? icon;
 
-  /// 传 [icon] 时的图标颜色；Logo 本身是全彩图，不用这个颜色。
+  /// 传 [icon] 时的图标颜色；线稿标记时是弧线色。
   final Color color;
 
+  /// 线稿标记时的侧脸与圆点色；不传时跟 [color]。
+  final Color? faceColor;
+
   final double size;
-
-  /// 是否已连接：开时 Logo 全彩、关时去色变暗只剩淡轮廓。
-  final bool isOn;
-
-  /// 呼吸动画（按钮的呼吸控制器）：开时 Logo 整体透明度轻微起伏，
-  /// 三道弧各跟呼吸走、错开 1/3 周期逐圈亮起（见 [arcAlpha]）；
-  /// 不传时弧全亮、静态。
-  final Animation<double>? animation;
-
-  /// 某道弧在呼吸进度 [progress]（0–1）下的透明度。
-  ///
-  /// 与旧手绘 [SignalPhilosopherPainter] 同式：每道错开 1/3 周期，
-  /// 逐圈亮起。最暗的那道按 0→1→2 轮换（progress 0、1/3、2/3 时
-  /// 依次是第 0、1、2 道最暗）。
-  static double arcAlpha(double progress, int index) {
-    final pulse =
-        0.5 - 0.5 * math.cos(2 * math.pi * (progress - index / 3));
-    return 0.45 + 0.55 * pulse;
-  }
 
   @override
   Widget build(BuildContext context) {
     if (icon != null) {
       return Icon(icon, size: size, color: color);
     }
-    return _PowerButtonLogo(size: size, isOn: isOn, animation: animation);
+    return CustomPaint(
+      size: Size.square(size),
+      painter: PowerMarkPainter(
+        arcColor: color,
+        faceColor: faceColor ?? color,
+      ),
+    );
   }
 }
 
-/// 开关中心图标：真实 Logo（0.1.30 起，不再用手绘近似版；0.1.31 起
-/// 底图去弧、三道弧单独成层）。
-///
-/// 底图是去弧版 Logo（logo_no_arcs.png，脸＋月桂，弧已抠掉）；三道弧
-/// 是原图像素切出来的三层透明图（logo_arc_0/1/2.png，内→外），与底图
-/// 同尺寸同位置叠加，全亮叠加后与原图逐像素一致（派生脚本见
-/// 031-invest/derive-logo-arcs-031.py）。必须拆开成层：静态图上的弧
-/// 本身没法变暗，叠一层只会更亮，只有拆开才能做明暗、恢复以前的
-/// 逐圈亮起。
-///
-/// - 放大：图在 clip 内放大 [logoScale] 倍（脸高占图 50%，1.2 倍后占
-///   按钮约 60%）；实测全部金色像素离图心 ≤0.31，1.2 倍后离钮心
-///   ≤0.37 < 0.5，三道弧不被圆 clip 切掉；
-/// - 开：全彩高亮，弧透明度跟呼吸走（[PowerButtonIcon.arcAlpha]）、
-///   每道错开 1/3 周期；减弱动态时弧全亮；
-/// - 关：去色＋变暗，只剩淡轮廓（弧另按 [offArcAlpha] 再压一档，
-///   与旧手绘关态同值）。
-class _PowerButtonLogo extends StatelessWidget {
-  const _PowerButtonLogo({
-    required this.size,
-    required this.isOn,
-    this.animation,
-  });
+/// 大开关中心线稿标记（0.1.62）：样图 `.orb` 里的 SVG 原样转绘
+/// （viewBox 92×92），形态一笔不改，只按底色换两色。
+/// - 三道信号弧（stroke-width 3，透明度 .45 / .7 / 1，由外向内）；
+/// - 圆点（cx50 cy76 r3.5）；
+/// - 哲人侧脸两笔（stroke-width 2.5）。
+/// 弧用 [arcColor]、侧脸与圆点用 [faceColor]；已连接时两色都变金色
+///（由调用方传金色）。不要拿它当 Logo v1 的实心版——那是
+/// [SignalPhilosopherPainter]，只留作 golden 回归。
+class PowerMarkPainter extends CustomPainter {
+  PowerMarkPainter({required this.arcColor, required this.faceColor});
 
-  static const String baseAsset = 'assets/logo/logo_no_arcs.png';
+  final Color arcColor;
 
-  static const List<String> arcAssets = [
-    'assets/logo/logo_arc_0.png',
-    'assets/logo/logo_arc_1.png',
-    'assets/logo/logo_arc_2.png',
-  ];
+  final Color faceColor;
 
-  static const double logoScale = 1.2;
-
-  static const double offArcAlpha = 0.25;
-
-  /// 去色矩阵（Rec.709 亮度）：关态把 Logo 的金/蓝都压成灰。
-  static const _grayscale = ColorFilter.matrix(<double>[
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0, 0, 0, 1, 0,
-  ]);
-
-  final double size;
-
-  final bool isOn;
-
-  final Animation<double>? animation;
-
-  Widget _layerImage(String asset) =>
-      Image.asset(asset, width: size, height: size, fit: BoxFit.cover);
-
-  /// 三道弧层：开且有呼吸控制器时各跟呼吸走；开且无控制器时全亮；
-  /// 关时统一压到 [offArcAlpha]（再由外层去色＋变暗）。
-  List<Widget> _arcLayers() {
-    if (!isOn) {
-      return [
-        for (final asset in arcAssets)
-          Opacity(opacity: offArcAlpha, child: _layerImage(asset)),
-      ];
-    }
-    final anim = animation;
-    if (anim == null) {
-      return [for (final asset in arcAssets) _layerImage(asset)];
-    }
-    return [
-      for (var i = 0; i < arcAssets.length; i++)
-        AnimatedBuilder(
-          animation: anim,
-          builder: (context, child) => Opacity(
-            opacity: PowerButtonIcon.arcAlpha(anim.value, i),
-            child: child,
-          ),
-          child: _layerImage(arcAssets[i]),
-        ),
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 92;
+    canvas.save();
+    canvas.scale(scale, scale);
+    final arcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    // 三道弧：M18 62 a36 36 0 0 1 54-22（外，.45）／
+    // M26 68 a27 27 0 0 1 38-14（中，.7）／M35 73 a18 18 0 0 1 20-8（内，1）。
+    const arcs = [
+      (Offset(18, 62), Offset(72, 40), 36.0, 0.45),
+      (Offset(26, 68), Offset(64, 54), 27.0, 0.70),
+      (Offset(35, 73), Offset(55, 65), 18.0, 1.0),
     ];
+    for (final (start, end, radius, alpha) in arcs) {
+      final path = Path()
+        ..moveTo(start.dx, start.dy)
+        ..arcToPoint(end, radius: Radius.circular(radius), clockwise: true);
+      canvas.drawPath(
+        path,
+        arcPaint..color = arcColor.withValues(alpha: alpha),
+      );
+    }
+    // 圆点。
+    canvas.drawCircle(
+      const Offset(50, 76),
+      3.5,
+      Paint()..color = faceColor,
+    );
+    // 侧脸两笔：M62 30 c6 8 6 18 0 26 ／ M62 30 c-5 3 -8 8 -8 13。
+    final face = Path()
+      ..moveTo(62, 30)
+      ..cubicTo(68, 38, 68, 48, 62, 56)
+      ..moveTo(62, 30)
+      ..cubicTo(57, 33, 54, 38, 54, 43);
+    canvas.drawPath(
+      face,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round
+        ..color = faceColor,
+    );
+    canvas.restore();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final logo = ClipOval(
-      child: Transform.scale(
-        scale: logoScale,
-        child: Stack(
-          children: [_layerImage(baseAsset), ..._arcLayers()],
-        ),
-      ),
-    );
-    if (!isOn) {
-      return Opacity(
-        opacity: 0.45,
-        child: ColorFiltered(colorFilter: _grayscale, child: logo),
-      );
-    }
-    final anim = animation;
-    if (anim == null) return logo;
-    return AnimatedBuilder(
-      animation: anim,
-      builder: (context, child) => Opacity(
-        opacity:
-            0.92 + 0.08 * (0.5 - 0.5 * math.cos(anim.value * 2 * math.pi)),
-        child: child,
-      ),
-      child: logo,
-    );
-  }
+  bool shouldRepaint(PowerMarkPainter oldDelegate) =>
+      oldDelegate.arcColor != arcColor || oldDelegate.faceColor != faceColor;
 }
 
 /// 信号弧＋哲人侧脸实心版（终稿，按 Logo v1 重画，2026-11-26 0.1.2）：
@@ -179,8 +130,9 @@ class _PowerButtonLogo extends StatelessWidget {
 /// - 开时信号弧由内向外逐圈亮起（[progress] 是 0–1 的呼吸周期，
 ///   每道弧错开 1/3 周期）；关时只剩淡轮廓。
 ///
-/// 0.1.30 起不再是开关默认图标（开关改用真实 Logo 图，
-/// 见 [_PowerButtonLogo]），类本身保留：golden 回归测试仍直接画它。
+/// 0.1.30 起不再是开关默认图标（开关改用真实 Logo 图）；
+/// 0.1.62 起开关改用线稿版 [PowerMarkPainter]（样图 `.orb` 的 SVG 原样），
+/// 类本身保留：golden 回归测试仍直接画它，不要删、不要改形态。
 class SignalPhilosopherPainter extends CustomPainter {
   SignalPhilosopherPainter(
     this.color, {
@@ -352,18 +304,26 @@ class SignalPhilosopherPainter extends CustomPainter {
       oldDelegate.progress != progress;
 }
 
-/// 渐变呼吸电源开关（全端共用）：圆形、开/关两种状态一眼分清。
+/// 液态玻璃大开关（全端共用）：圆形玻璃盘＋线稿标记，开关状态一眼分清。
 ///
-/// - 开：深蓝渐变＋呼吸动效（光晕一圈一圈扩散、按钮轻微缩放循环）
-///   ＋真实 Logo 图标（光晕也走金色/深蓝，不要紫色），
-///   Logo 整体随呼吸轻微起伏；
-/// - 关：灰色＋无动效＋无光晕＋Logo 去色变暗，只剩淡轮廓；
-/// - 开与关的切换本身 250ms 平滑过渡（渐变/光晕淡入淡出，
-///   不是瞬间跳变）。
+/// 0.1.62（样图 `.orb` 同款）：
+/// - 盘面是液态玻璃（[LiquidGlass.bar] 圆形），不再是深蓝渐变／灰色实底；
+/// - 中心是线稿标记（[PowerMarkPainter]）：待机时弧线与侧脸按底色
+///   （浅色深蓝弧＋深金脸、深色冰白弧＋香槟金脸），已连接时两色都变金色
+///   （浅色用深金、深色用香槟金，保证玻璃面上的可读性），
+///   两层 250ms 交叉淡入淡出；
+/// - 盘周围常驻两圈呼吸光圈（待机、连接中、已连接都在）：内圈
+///   inset -15px、1.5px 边框，外圈 inset -26px、1px 边框；待机 2.8s
+///   正弦（scale .93↔1.07、opacity .35↔.95，外圈反向），已连接转金色
+///   2.4s，连接中 1s 脉冲（两圈同步 scale 1→1.045）；待机/连接中
+///   深色用白圈、浅色用深蓝圈（白圈在浅色底上看不见），已连接用金圈；
+/// - 按下整盘缩到 .94（.6s 主弹簧，见 [AppMotion.pressSpring]）。
 ///
 /// 用 Flutter 跨端动画 API 实现，不写端专属样式。
-/// 注意：呼吸控制器只在“开”时转，关时停住——测试里 `pumpAndSettle`
-/// 在关态下不会被无限动画卡住；系统减弱动态时也不转。
+/// 注意：呼吸控制器常驻循环（待机也在转）——测试里不要对含本按钮的
+/// 画面用 `pumpAndSettle`（无限动画永远等不到 settle），改用
+/// `pump(Duration)` 定步进；系统减弱动态时停住并归零，光圈静止在
+/// 中间态（scale 1、opacity .65）。
 class BreathingPowerButton extends StatefulWidget {
   const BreathingPowerButton({
     super.key,
@@ -394,11 +354,14 @@ class BreathingPowerButton extends StatefulWidget {
 
 class _BreathingPowerButtonState extends State<BreathingPowerButton>
     with SingleTickerProviderStateMixin {
-  /// 一圈呼吸约 2.4 秒；只在“开”时循环，关时停住。
+  /// 呼吸周期按状态走：待机 2.8s、已连接 2.4s、连接中 1s；常驻循环。
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2400),
+    duration: const Duration(milliseconds: 2800),
   );
+
+  /// 按下态（按压缩放 .94 用）。
+  bool _pressed = false;
 
   // initState 里不能读 MediaQuery（减弱动态），呼吸同步只走
   // didChangeDependencies（首次构建时也会调）与 didUpdateWidget。
@@ -411,19 +374,33 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
   @override
   void didUpdateWidget(BreathingPowerButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isOn != oldWidget.isOn) _syncAnimation();
+    if (widget.isOn != oldWidget.isOn ||
+        widget.enabled != oldWidget.enabled) {
+      _syncAnimation();
+    }
   }
 
-  /// 呼吸只在“开”且系统没减弱动态时转；否则停住并归零，
-  /// 信号弧按静态全亮画（不留半亮的弧）。
+  /// 呼吸常驻循环（减弱动态时停住并归零）；周期按状态切
+  /// （待机 2.8s／已连接 2.4s／连接中 1s），切周期时重起。
   void _syncAnimation() {
-    final reduceMotion = AppMotion.animationsDisabled(context);
-    if (widget.isOn && !reduceMotion) {
-      if (!_controller.isAnimating) _controller.repeat();
-    } else {
+    if (AppMotion.animationsDisabled(context)) {
       _controller.stop();
       _controller.reset();
+      return;
     }
+    final connecting = !widget.isOn && !widget.enabled;
+    final target = connecting
+        ? const Duration(milliseconds: 1000)
+        : widget.isOn
+            ? const Duration(milliseconds: 2400)
+            : const Duration(milliseconds: 2800);
+    final needsRestart =
+        _controller.duration != target || !_controller.isAnimating;
+    if (_controller.duration != target) {
+      _controller.stop();
+      _controller.duration = target;
+    }
+    if (needsRestart) _controller.repeat();
   }
 
   @override
@@ -434,123 +411,128 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    // 开是淡金高光信号弧（更柔）、关是暗色图标。
-    final brightIconColor = appThemeTokensOf(context).goldHighlight;
-    final darkIconColor = theme.colorScheme.onSurfaceVariant;
+    final tokens = appThemeTokensOf(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = AppMotion.animationsDisabled(context);
-    return SizedBox(
-      width: widget.size * 1.7,
-      height: widget.size * 1.7,
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, child) {
-          // 按钮轻微缩放：只在“开”时呼吸（1.0 → 1.04 → 1.0），关时静止。
-          final scale = widget.isOn && !reduceMotion
-              ? 1.0 +
-                    0.04 *
-                        (0.5 - 0.5 * math.cos(_controller.value * 2 * math.pi))
-              : 1.0;
-          return Stack(
-            alignment: Alignment.center,
-            children: [
-              // 三圈光晕：开时依次扩散（每圈错开 1/3 周期），由浓转淡；
-              // 关时 250ms 淡出、无光晕。光晕走柔金色（淡金高光，
-              // 低透明度扩散，不要亮金）。
-              AnimatedOpacity(
-                opacity: widget.isOn ? 1.0 : 0.0,
-                duration: AppMotion.state,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    for (var i = 0; i < 3; i++)
-                      _HaloRing(
-                        progress: (_controller.value + i / 3) % 1.0,
-                        size: widget.size,
-                        color: appThemeTokensOf(context).goldHighlight,
+    final connecting = !widget.isOn && !widget.enabled;
+    // 图标两色（样图 orb 配色；已连接时两色都变金色，浅色用深金、
+    // 深色用香槟金，保证玻璃面上的可读性）。
+    final standbyArc = dark ? const Color(0xFFF2F7FF) : tokens.deepBlue;
+    final standbyFace = dark ? tokens.gold : const Color(0xFF9C7C14);
+    final onColor = dark ? tokens.gold : const Color(0xFF9C7C14);
+    // 呼吸圈底色：待机/连接中深色用白、浅色用深蓝（白圈在浅色底上
+    // 看不见）；已连接转金色。
+    final ringBase = widget.isOn
+        ? onColor
+        : dark
+            ? Colors.white
+            : tokens.deepBlue;
+    final ringInnerAlpha = widget.isOn ? 0.90 : 0.75;
+    final ringOuterAlpha = widget.isOn ? 0.90 : 0.38;
+    // 线稿标记只占盘面 52%（样图 92/178）；定稿图标（[icon] 传入时）
+    // 仍占满盘。
+    final markSize = widget.icon != null ? widget.size : widget.size * 0.52;
+    return GestureDetector(
+      onTapDown: widget.enabled
+          ? (_) => setState(() => _pressed = true)
+          : null,
+      onTapUp: widget.enabled
+          ? (_) => setState(() => _pressed = false)
+          : null,
+      onTapCancel: () => setState(() => _pressed = false),
+      child: SizedBox(
+        width: widget.size * 1.7,
+        height: widget.size * 1.7,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, child) {
+            // 呼吸值：待机/已连接正弦（内圈 scale .93↔1.07、
+            // opacity .35↔.95，外圈反向）；连接中 1s 脉冲
+            //（两圈同步 scale 1→1.045）。
+            final t = _controller.value;
+            double innerScale, innerOpacity, outerScale, outerOpacity;
+            if (connecting) {
+              final s = 0.5 - 0.5 * math.cos(t * 2 * math.pi);
+              innerScale = outerScale = 1 + 0.045 * s;
+              innerOpacity = outerOpacity = 0.35 + 0.60 * s;
+            } else {
+              final s = math.sin(t * 2 * math.pi);
+              innerScale = 1 + 0.07 * s;
+              outerScale = 1 - 0.07 * s;
+              innerOpacity = 0.65 + 0.30 * s;
+              outerOpacity = 0.65 - 0.30 * s;
+            }
+            return Stack(
+              alignment: Alignment.center,
+              children: [
+                _BreathingRing(
+                  size: widget.size,
+                  inset: 15,
+                  borderWidth: 1.5,
+                  color: ringBase.withValues(alpha: ringInnerAlpha),
+                  scale: innerScale,
+                  opacity: innerOpacity,
+                ),
+                _BreathingRing(
+                  size: widget.size,
+                  inset: 26,
+                  borderWidth: 1,
+                  color: ringBase.withValues(alpha: ringOuterAlpha),
+                  scale: outerScale,
+                  opacity: outerOpacity,
+                ),
+                // 按压缩放只缩盘面，不缩光圈（样图 `.orb :active`）。
+                AnimatedScale(
+                  scale: _pressed && widget.enabled ? 0.94 : 1.0,
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : AppMotion.pressSpring,
+                  curve: AppMotion.spring,
+                  child: child,
+                ),
+              ],
+            );
+          },
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.enabled ? widget.onPressed : null,
+              customBorder: const CircleBorder(),
+              child: LiquidGlass.bar(
+                borderRadius: 999,
+                child: SizedBox(
+                  width: widget.size,
+                  height: widget.size,
+                  // 中心图标：待机色与金色两层 250ms 交叉淡入淡出
+                  //（样图：待机按底色、已连接两色都变金色）。
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      AnimatedOpacity(
+                        opacity: widget.isOn ? 1.0 : 0.0,
+                        duration: AppMotion.state,
+                        child: PowerButtonIcon(
+                          icon: widget.icon,
+                          color: onColor,
+                          faceColor: onColor,
+                          size: markSize,
+                        ),
                       ),
-                  ],
-                ),
-              ),
-              Transform.scale(scale: scale, child: child),
-            ],
-          );
-        },
-        child: Material(
-          color: Colors.transparent,
-          shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: widget.enabled ? widget.onPressed : null,
-            customBorder: const CircleBorder(),
-            child: AnimatedContainer(
-              duration: AppMotion.state,
-              width: widget.size,
-              height: widget.size,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                // 开：深蓝渐变（墨蓝 → 次深蓝）；关：灰色。渐变本身
-                // 250ms 平滑过渡。开时再描一道金色细环（细线点缀，
-                // 不要大面积金色）。
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: widget.isOn
-                      ? appThemeTokensOf(context).powerGradient
-                      : appThemeTokensOf(context).powerOffGradient,
-                ),
-                border: Border.all(
-                  color: widget.isOn
-                      ? appThemeTokensOf(context).gold.withValues(alpha: 0.7)
-                      : Colors.white.withValues(alpha: 0.15),
-                  width: 1,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color:
-                        (widget.isOn
-                                ? appThemeTokensOf(context).powerGradient.last
-                                : appThemeTokensOf(context)
-                                    .powerOffGradient
-                                    .last)
-                            .withValues(alpha: widget.isOn ? 0.45 : 0.2),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
+                      AnimatedOpacity(
+                        opacity: widget.isOn ? 0.0 : 1.0,
+                        duration: AppMotion.state,
+                        child: PowerButtonIcon(
+                          icon: widget.icon,
+                          color: standbyArc,
+                          faceColor: standbyFace,
+                          size: markSize,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              // 中心图标：开是全彩 Logo、关是去色变暗的 Logo，两层
-              // 250ms 交叉淡入淡出。开的那层接呼吸控制器，Logo 整体
-              // 透明度轻微起伏；减弱动态时不接控制器，Logo 静态全亮。
-              // 图标尺寸＝按钮直径（0.1.31）：PowerButtonIcon 默认
-              // 只有 48，不传 size 时 120 的盘面里脸只有约 26%，
-              // 用户报的“脸太小”修不到；传满后脸高占盘面约 60%
-              //（图内 1.2 倍，见 _PowerButtonLogo.logoScale）。
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  AnimatedOpacity(
-                    opacity: widget.isOn ? 1.0 : 0.0,
-                    duration: AppMotion.state,
-                    child: PowerButtonIcon(
-                      icon: widget.icon,
-                      color: brightIconColor,
-                      size: widget.size,
-                      isOn: true,
-                      animation: reduceMotion ? null : _controller,
-                    ),
-                  ),
-                  AnimatedOpacity(
-                    opacity: widget.isOn ? 0.0 : 1.0,
-                    duration: AppMotion.state,
-                    child: PowerButtonIcon(
-                      icon: widget.icon,
-                      color: darkIconColor,
-                      size: widget.size,
-                      isOn: false,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -560,32 +542,45 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
   }
 }
 
-/// 一圈扩散光晕：从按钮边缘向外扩到 1.6 倍，同时透明度由 0.30 淡到 0
-///（柔金色低透明度扩散，不要亮金）。
-class _HaloRing extends StatelessWidget {
-  const _HaloRing({
-    required this.progress,
+/// 一圈呼吸光圈（0.1.62，样图 `.orb` 周围两圈）：常驻，待机/连接中/
+/// 已连接都在；内圈 inset -15px、1.5px 边框，外圈 inset -26px、1px 边框。
+/// scale 与 opacity 由按钮的呼吸控制器算好传进来（见
+/// [_BreathingPowerButtonState]）。
+class _BreathingRing extends StatelessWidget {
+  const _BreathingRing({
     required this.size,
+    required this.inset,
+    required this.borderWidth,
     required this.color,
+    required this.scale,
+    required this.opacity,
   });
 
-  /// 扩散进度 0.0–1.0。
-  final double progress;
   final double size;
+
+  /// 光圈相对盘面的外扩量（内圈 15、外圈 26）。
+  final double inset;
+
+  final double borderWidth;
+
   final Color color;
+
+  final double scale;
+
+  final double opacity;
 
   @override
   Widget build(BuildContext context) {
-    return Transform.scale(
-      scale: 1.0 + 0.6 * progress,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: color.withValues(alpha: 0.30 * (1 - progress)),
-            width: 2,
+    return Opacity(
+      opacity: opacity,
+      child: Transform.scale(
+        scale: scale,
+        child: Container(
+          width: size + inset * 2,
+          height: size + inset * 2,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: color, width: borderWidth),
           ),
         ),
       ),

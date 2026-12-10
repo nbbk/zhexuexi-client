@@ -22,6 +22,7 @@ import 'package:zhexuexi_client/core/userinfo.dart';
 import 'package:zhexuexi_client/features/home/home_page.dart';
 import 'package:zhexuexi_client/services/announcement_service.dart';
 import 'package:zhexuexi_client/widgets/announcement_marquee.dart';
+import 'package:zhexuexi_client/widgets/liquid_glass.dart';
 import 'package:zhexuexi_client/services/lan_address.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/services/remote_config_notifier.dart';
@@ -399,6 +400,19 @@ void main() {
     if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
   });
 
+  /// 手动刷几帧（见 tapSwitch：开态下不用 pumpAndSettle）。
+  ///
+  /// 0.1.62：大开关呼吸动画常驻循环（待机也在转），本页所有
+  /// pumpAndSettle 都改走它；定义放 pumpHome 前面（Dart 局部函数
+  /// 不能先引用后声明）。8×100ms：弹窗反向过渡 500ms 常在点按后
+  /// 晚一帧才开始，500ms 整容易差一帧关不掉（节点弹窗选节点那例），
+  /// 800ms 才够；分段白片 550ms、底栏白片 600ms 也在 800ms 内走完。
+  Future<void> pumpFrames(WidgetTester tester) async {
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
   Future<void> pumpHome(
     WidgetTester tester, {
     List<Node> nodes = const [],
@@ -468,14 +482,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
-  }
-
-  /// 手动刷几帧（见 tapSwitch：开态下不用 pumpAndSettle）。
-  Future<void> pumpFrames(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpFrames(tester);
   }
 
   /// 点大开关（按按钮本身点，不按图标：中心图标是可替换组件，
@@ -484,7 +491,7 @@ void main() {
   /// 注意：开关处理里有真异步文件 IO（applyNodes 写配置），在
   /// testWidgets 的 fake 时间下等不到它完成；tap 与等待必须包在
   /// runAsync（真实异步区）里，再手动刷几帧。
-  /// 不用 pumpAndSettle：大开关“开”时呼吸动画无限循环，
+  /// 不用 pumpAndSettle：大开关呼吸动画 0.1.62 起常驻循环（待机也在转），
   /// pumpAndSettle 永远等不到没有帧调度的时刻，会超时。
   Future<void> tapSwitch(WidgetTester tester) async {
     await tester.runAsync(() async {
@@ -504,10 +511,13 @@ void main() {
     expect(find.text('全部节点'), findsOneWidget);
     expect(find.textContaining('未拉到流量数据'), findsOneWidget);
     // 默认规则模式选中。
-    final segmented = tester.widget<SegmentedButton<String>>(
-      find.byType(SegmentedButton<String>),
+    // 0.1.62：首页模式分段已换成液态玻璃分段（LiquidGlassSegmented），
+    // 不再是 SegmentedButton。
+    final segmented = tester.widget<LiquidGlassSegmented<String>>(
+      find.byType(LiquidGlassSegmented<String>),
     );
-    expect(segmented.selected, {'rule'});
+    // 0.1.62：LiquidGlassSegmented.selected 是单值（不再是 SegmentedButton 的 Set）。
+    expect(segmented.selected, 'rule');
   });
 
   testWidgets('有 userinfo 头：三格按字节格式化显示、到期带剩余天数', (tester) async {
@@ -573,7 +583,7 @@ void main() {
       await tester.tap(find.byType(BreathingPowerButton));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(plugin.stopCalls, 1);
     expect(find.text('静候连接'), findsOneWidget);
   });
@@ -706,10 +716,13 @@ void main() {
       find.textContaining('route 缺少 default_domain_resolver'),
       findsOneWidget,
     );
-    final segmented = tester.widget<SegmentedButton<String>>(
-      find.byType(SegmentedButton<String>),
+    // 0.1.62：首页模式分段已换成液态玻璃分段（LiquidGlassSegmented），
+    // 不再是 SegmentedButton。
+    final segmented = tester.widget<LiquidGlassSegmented<String>>(
+      find.byType(LiquidGlassSegmented<String>),
     );
-    expect(segmented.selected, {'rule'});
+    // 0.1.62：LiquidGlassSegmented.selected 是单值（不再是 SegmentedButton 的 Set）。
+    expect(segmented.selected, 'rule');
   });
 
   // 切片 8：限流状态行与强制更新下载地址。
@@ -727,7 +740,7 @@ void main() {
     await pumpHome(tester, remoteConfig: _forceUpdateConfig());
     expect(find.text('当前版本过低，请升级后使用'), findsOneWidget);
     await tester.tap(find.text('查看详情'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('需要升级客户端'), findsOneWidget);
     expect(find.text('下载地址（长按复制）：'), findsOneWidget);
     expect(find.text('https://example.com/download'), findsOneWidget);
@@ -806,7 +819,7 @@ void main() {
     );
     await pumpHome(tester, remoteConfig: noUrl);
     await tester.tap(find.text('查看详情'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('需要升级客户端'), findsOneWidget);
     expect(find.text('下载地址（长按复制）：'), findsNothing);
   });
@@ -975,7 +988,7 @@ void main() {
     expect(find.text('当前节点：甲-直连'), findsOneWidget);
     // 点当前节点卡片：弹窗列出节点、带测速入口。
     await tester.tap(find.text('当前节点：甲-直连'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('选择节点'), findsOneWidget);
     expect(find.text('测速全部'), findsOneWidget);
     expect(find.text('测当前节点'), findsOneWidget);
@@ -984,12 +997,12 @@ void main() {
     expect(find.text('甲-直连'), findsNothing);
     expect(find.text('乙-中转'), findsNothing);
     await tester.tap(find.text('未命名订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('甲-直连'), findsOneWidget);
     expect(find.text('乙-中转'), findsOneWidget);
     // 点乙：切过去、弹窗关闭、首页当前节点变成乙。
     await tester.tap(find.text('乙-中转'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('选择节点'), findsNothing);
     expect(find.text('当前节点：乙-中转'), findsOneWidget);
   });
@@ -1001,11 +1014,11 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-直连'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('未命名订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('测当前节点'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(stub.testSingleCalls, 1);
     // 只测了选中的甲：弹窗里甲显示 88ms（绿色），乙还是未测速。
     expect(find.text('88ms'), findsOneWidget);
@@ -1024,11 +1037,11 @@ void main() {
           ..selectReason = '切换失败，核心没有响应';
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-直连'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('未命名订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('乙-中转'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('选择节点'), findsOneWidget);
     expect(find.text('切换失败，核心没有响应'), findsOneWidget);
     expect(find.text('当前节点：甲-直连'), findsOneWidget);
@@ -1037,7 +1050,7 @@ void main() {
   testWidgets('节点弹窗：无节点时点当前节点卡片不弹弹窗、提示去绑定', (tester) async {
     await pumpHome(tester);
     await tester.tap(find.text('当前节点：未选择'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('选择节点'), findsNothing);
     expect(find.text('请先绑定订阅，再选择节点'), findsOneWidget);
     expect(goToMeCalls, 1);
@@ -1055,20 +1068,20 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲1-直连'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     // 两个组头各有一个“测速”按钮，第一个是甲组的：点它只测该组，
     // 且不触发展开（甲组节点仍不可见）。
     await tester.tap(find.text('测速').first);
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(stub.testGroupCalls, 1);
     expect(stub.lastGroupKey, 'sub-a');
     expect(find.text('甲1-直连'), findsNothing);
     // 展开甲组：两行都出了 77ms；展开乙组：乙还是未测速。
     await tester.tap(find.text('订阅甲'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('77ms'), findsNWidgets(2));
     await tester.tap(find.text('订阅乙'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('未测速'), findsOneWidget);
   });
 
@@ -1079,7 +1092,7 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub, viewSize: const Size(360, 800));
     await tester.tap(find.text('当前节点：甲-直连'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     final yAll = tester.getCenter(find.text('测速全部')).dy;
     final yCurrent = tester.getCenter(find.text('测当前节点')).dy;
     final yCancel = tester.getCenter(find.text('取消')).dy;
@@ -1184,7 +1197,7 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-A'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     // 默认全部折叠：三个组头都在，节点一个都不显示。
     expect(find.text('主订阅'), findsOneWidget);
     expect(find.text('机场B'), findsOneWidget);
@@ -1195,19 +1208,19 @@ void main() {
     expect(find.text('丁-手'), findsNothing);
     // 点“主订阅”展开：只看到该组的甲、乙，丙、丁还藏着。
     await tester.tap(find.text('主订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('甲-A'), findsOneWidget);
     expect(find.text('乙-A'), findsOneWidget);
     expect(find.text('丙-B'), findsNothing);
     expect(find.text('丁-手'), findsNothing);
     // 再点收起：甲、乙又藏起来。
     await tester.tap(find.text('主订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('甲-A'), findsNothing);
     expect(find.text('乙-A'), findsNothing);
     // 另一组独立展开：点“机场B”只看到丙。
     await tester.tap(find.text('机场B'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('丙-B'), findsOneWidget);
     expect(find.text('甲-A'), findsNothing);
   });
@@ -1222,7 +1235,7 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('sub-x'), findsOneWidget);
     expect(find.text('未命名订阅'), findsOneWidget);
   });
@@ -1234,7 +1247,7 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：丁-手'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('手动添加'), findsOneWidget);
   });
 
@@ -1248,15 +1261,15 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-A'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     // 折叠时也能测全部：不用先展开。
     await tester.tap(find.text('测速全部'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(stub.testAllCalls, 1);
     expect(stub.testSingleCalls, 0);
     await tester.tap(find.text('主订阅'));
     await tester.tap(find.text('机场B'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('55ms'), findsNWidgets(2));
   });
 
@@ -1267,7 +1280,7 @@ void main() {
     )..testAllGate = Completer<bool>();
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-直连'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('测速全部'));
     await tester.pump();
     // 测速中：“测速全部”变成“取消测速”且可用，点了只取消、不多测一次。
@@ -1281,10 +1294,10 @@ void main() {
     expect(stub.cancelCalls, 1);
     expect(stub.testAllCalls, 1);
     stub.testAllGate!.complete(true);
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('测速全部'), findsOneWidget);
     await tester.tap(find.text('未命名订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('55ms'), findsNWidgets(2));
   });
 
@@ -1295,16 +1308,16 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-直连'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('未命名订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     // 点甲那行的“未测速”（延迟处）：只测甲，不测乙、不关弹窗。
     final latency = find.descendant(
       of: find.widgetWithText(ListTile, '甲-直连'),
       matching: find.text('未测速'),
     );
     await tester.tap(latency);
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(stub.testSingleCalls, 1);
     expect(stub.testAllCalls, 0);
     expect(find.text('选择节点'), findsOneWidget);
@@ -1322,17 +1335,17 @@ void main() {
     );
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-A'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('主订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('乙-A'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('当前节点：乙-A'), findsOneWidget);
     // 重进弹窗再展开：甲仍在乙上面，没被挪到下面、也没重排。
     await tester.tap(find.text('当前节点：乙-A'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     await tester.tap(find.text('主订阅'));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     final topA = tester.getTopLeft(find.text('甲-A')).dy;
     final topB = tester.getTopLeft(find.text('乙-A')).dy;
     expect(topA, lessThan(topB));
@@ -1349,7 +1362,7 @@ void main() {
     expect(find.byType(AnnouncementMarquee), findsOneWidget);
     expect(find.text('维护通知'), findsOneWidget);
     await tester.tap(find.byType(AnnouncementMarquee));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     // 列表页：标题栏“公告”，列表里有这条的标题＋正文＋时间。
     expect(find.text('公告'), findsOneWidget);
     expect(find.text('维护通知'), findsOneWidget);
@@ -1394,7 +1407,7 @@ void main() {
       plugin.emit(const ProxyStopped(errMessage: '内核崩了'));
       await Future<void>.delayed(const Duration(milliseconds: 100));
     });
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(find.text('连接失败'), findsOneWidget);
     expect(find.text('轻触重试'), findsOneWidget);
   });

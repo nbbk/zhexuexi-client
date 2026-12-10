@@ -246,6 +246,11 @@ void main() {
       // 点菜单外的地方关掉，再开手动加那条的菜单。
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
+      // 0.1.62：管理页顶部留出玻璃栏高＋16，第二条的“编辑”在 600 高视口下
+      // 被顶到列表可视区外（列表裁剪后点不到），先滚到可见再点；真机列表
+      // 本来就能滚到它。
+      await tester.ensureVisible(find.text('编辑').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('编辑').last);
       await tester.pumpAndSettle();
       expect(find.text('编辑订阅'), findsOneWidget);
@@ -259,6 +264,11 @@ void main() {
     ) async {
       _mockClipboardCapture();
       await _pumpPageWithEntries(tester);
+      // 0.1.62：管理页顶部留出玻璃栏高＋16，第二条的“编辑”在 600 高视口下
+      // 被顶到列表可视区外（列表裁剪后点不到），先滚到可见再点；真机列表
+      // 本来就能滚到它。
+      await tester.ensureVisible(find.text('编辑').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('编辑').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('复制链接'));
@@ -270,6 +280,11 @@ void main() {
     testWidgets('菜单“编辑订阅”：改链接＋改名保存后重拉该条', (tester) async {
       final page = await _pumpPageWithEntries(tester);
       final customId = (await page.store.listCustom()).first.id;
+      // 0.1.62：管理页顶部留出玻璃栏高＋16，第二条的“编辑”在 600 高视口下
+      // 被顶到列表可视区外（列表裁剪后点不到），先滚到可见再点；真机列表
+      // 本来就能滚到它。
+      await tester.ensureVisible(find.text('编辑').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('编辑').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('编辑订阅'));
@@ -295,6 +310,11 @@ void main() {
       tester,
     ) async {
       final page = await _pumpPageWithEntries(tester);
+      // 0.1.62：管理页顶部留出玻璃栏高＋16，第二条的“编辑”在 600 高视口下
+      // 被顶到列表可视区外（列表裁剪后点不到），先滚到可见再点；真机列表
+      // 本来就能滚到它。
+      await tester.ensureVisible(find.text('编辑').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('编辑').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('编辑订阅'));

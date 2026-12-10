@@ -7,6 +7,7 @@ import '../features/nodes/nodes_page.dart';
 import '../features/settings/settings_page.dart';
 import 'app_icon.dart';
 import 'glass_card.dart';
+import 'liquid_glass.dart';
 
 /// 多端导航壳：四个 tab（首页 / 节点 / 我的 / 设置），只导航容器分端，
 /// 页面内容同一套组件。
@@ -18,6 +19,12 @@ import 'glass_card.dart';
 /// 背景（0.1.27）：四个 tab 的背景只在壳里画一次（[GlassBackground]
 /// 包住 [IndexedStack]），四个页各自不再包背景——背景不可能再不一致；
 /// 渐变本身的颜色不动，以现在的节点/设置页为准。
+///
+/// 0.1.62 液态玻璃：顶栏是常驻玻璃条（[LiquidGlassAppBar]，
+/// Scaffold 开 `extendBodyBehindAppBar`，内容从玻璃下经过）；
+/// 窄屏底栏是悬浮玻璃胶囊（[LiquidGlassBottomNav]，选中态白片
+/// .6s 主弹簧滑动），Scaffold 开 `extendBody`；宽屏左侧栏的
+/// [NavigationRail] 背景换成玻璃条面（[LiquidGlass.bar]）。
 ///
 /// 用宽度断点、不用平台分支：桌面窗口拉窄了也能用底部栏，
 /// 测试里改视口宽度就能覆盖两档。
@@ -63,34 +70,41 @@ class _AppShellState extends State<AppShell> {
     );
     if (wide) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.appName)),
+        extendBodyBehindAppBar: true,
+        appBar: LiquidGlassAppBar(title: Text(widget.appName)),
         body: Row(
           children: [
-            NavigationRail(
-              selectedIndex: _tabIndex,
-              onDestinationSelected: _setTab,
-              labelType: NavigationRailLabelType.all,
-              leading: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: AppTokens.spacingSm,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMedium),
-                  child: Image.asset(
-                    'assets/logo/logo.png',
-                    width: 40,
-                    height: 40,
+            LiquidGlass.bar(
+              borderRadius: 0,
+              child: NavigationRail(
+                selectedIndex: _tabIndex,
+                onDestinationSelected: _setTab,
+                labelType: NavigationRailLabelType.all,
+                backgroundColor: Colors.transparent,
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppTokens.spacingSm,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      AppTokens.radiusMedium,
+                    ),
+                    child: Image.asset(
+                      'assets/logo/logo.png',
+                      width: 40,
+                      height: 40,
+                    ),
                   ),
                 ),
+                destinations: [
+                  for (final tab in _tabs)
+                    NavigationRailDestination(
+                      icon: AppIcon(icon: tab.icon),
+                      selectedIcon: AppIcon(icon: tab.icon),
+                      label: Text(tab.label),
+                    ),
+                ],
               ),
-              destinations: [
-                for (final tab in _tabs)
-                  NavigationRailDestination(
-                    icon: AppIcon(icon: tab.icon),
-                    selectedIcon: AppIcon(icon: tab.icon),
-                    label: Text(tab.label),
-                  ),
-              ],
             ),
             const VerticalDivider(width: 1),
             Expanded(
@@ -111,19 +125,14 @@ class _AppShellState extends State<AppShell> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(widget.appName)),
+      extendBodyBehindAppBar: true,
+      extendBody: true,
+      appBar: LiquidGlassAppBar(title: Text(widget.appName)),
       body: body,
-      bottomNavigationBar: BottomNavigationBar(
+      bottomNavigationBar: LiquidGlassBottomNav(
         currentIndex: _tabIndex,
         onTap: _setTab,
-        type: BottomNavigationBarType.fixed,
-        items: [
-          for (final tab in _tabs)
-            BottomNavigationBarItem(
-              icon: AppIcon(icon: tab.icon),
-              label: tab.label,
-            ),
-        ],
+        tabs: _tabs,
       ),
     );
   }

@@ -34,6 +34,7 @@ import 'package:zhexuexi_client/services/subscription_service.dart';
 import 'package:zhexuexi_client/widgets/app_icon.dart';
 import 'package:zhexuexi_client/widgets/app_shell.dart';
 import 'package:zhexuexi_client/widgets/glass_card.dart';
+import 'package:zhexuexi_client/widgets/liquid_glass.dart';
 
 class _FakePlugin extends FlutterSingBox {
   final _stateController = StreamController<ProxyState>.broadcast();
@@ -213,14 +214,21 @@ List<Color> _backgroundGradient(WidgetTester tester) {
 }
 
 /// 任意 GlassCard 的内层填色是不是夜晚白 12%。
+/// 夜晚卡片有没有玻璃面：0.1.62 起卡片走液态玻璃渐变（不再是纯色填充），
+/// 夜晚档首档白 .20（见 LiquidGlass._barGradient）。
 bool _hasNightCardFill(WidgetTester tester) {
   for (final container in tester.widgetList<Container>(
     find.byType(Container),
   )) {
     final decoration = container.decoration;
     if (decoration is BoxDecoration &&
-        decoration.color == Colors.white.withValues(alpha: 0.12)) {
-      return true;
+        decoration.gradient is LinearGradient) {
+      final gradient = decoration.gradient as LinearGradient;
+      if (gradient.colors.isNotEmpty &&
+          gradient.colors.first ==
+              Colors.white.withValues(alpha: 0.20)) {
+        return true;
+      }
     }
   }
   return false;
@@ -277,7 +285,9 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    // 0.1.62：大开关呼吸常驻循环，pumpAndSettle 永远等不到 settle，
+    // 这里用 pump(Duration) 定步进。
+    await tester.pump(const Duration(milliseconds: 500));
   }
 
   List<Override> coreOverrides() => [
@@ -411,11 +421,11 @@ void main() {
       if (icon != AppIcons.home) {
         await tester.tap(
           find.descendant(
-            of: find.byType(BottomNavigationBar),
+            of: find.byType(LiquidGlassBottomNav),
             matching: find.byIcon(icon),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
       }
       // 全程只一层背景（四个页各自的不再画）。
       expect(find.byType(GlassBackground), findsOneWidget);
@@ -443,7 +453,7 @@ void main() {
         matching: find.byIcon(AppIcons.settings),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(GlassBackground), findsOneWidget);
     expect(
       _backgroundGradient(tester),

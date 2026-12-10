@@ -1,9 +1,8 @@
-import 'dart:ui';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_theme.dart';
 import '../core/app_tokens.dart';
+import 'liquid_glass.dart';
 
 /// 苹果毛玻璃效果卡片（全端共用）：半透明＋背景模糊＋细边框＋柔和阴影。
 ///
@@ -21,6 +20,13 @@ import '../core/app_tokens.dart';
 /// 0.1.19 玻璃拟物主题：填充改带蓝调磨砂白 60%（token），边框
 /// 2px 半透明白（token [AppThemeTokens.cardBorderWidth]），
 /// 卡片顶部加一处高光渐变（像玻璃反光）；其他主题不动。
+/// 0.1.62 液态玻璃：整面改走 [LiquidGlass.bar]（样图实测值）——
+/// 白面渐变 `.62 / .22 / .12`（深色 `.20 / .07 / .04`）＋
+/// blur 22＋saturate 1.85、1px 白边、顶部高光、外阴影
+/// `0 10px 34px`；圆角仍走主题覆盖值（玻璃主题 22、其他 16）。
+/// 旧的 token 填充（[AppThemeTokens.surfaceGlass]／
+/// [AppThemeTokens.cardBorderWidth]）不再由卡片使用，只留作
+/// 主题注册表的兼容字段，不要删（别处与旧测试还引用）。
 class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
@@ -50,78 +56,23 @@ class GlassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = appThemeTokensOf(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(
-      borderRadius ?? tokens.cardRadius ?? AppTokens.radiusLarge,
+    // 高度与外边距的几何关系（0.1.62 修过一次）：height 定的是卡片
+    // 本身的高度，margin 必须在它外面——SizedBox 在内、LiquidGlass
+    // 的 margin 也在内时，margin 会吃掉卡片高度（72 的卡＋8 的底边距
+    // 量出来只有 64，home_page_test 的卡片尺寸测试就是这么红的）。
+    // 所以 margin 不传给 LiquidGlass，改在 SizedBox 外再包一层 Padding。
+    final card = LiquidGlass.bar(
+      borderRadius: borderRadius ?? tokens.cardRadius,
+      padding: padding,
+      child: child,
     );
-    return Container(
-      height: height,
-      margin: margin,
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.40 : 0.10),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              // 白天是象牙白半透明、夜晚是白 12% 半透明（品牌色走，
-              // 毛玻璃效果保留：半透明＋背景模糊＋细边框＋柔和阴影）。
-              // 玻璃拟物主题（0.1.18）用磨砂白 surfaceGlass 作填充，
-              // 0.1.19 起是带蓝调的 60%。
-              color: dark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : tokens.surfaceGlass ??
-                      tokens.background.withValues(alpha: 0.65),
-              // 玻璃拟物主题（0.1.19）：顶部一处高光（像玻璃反光），
-              // 白 22% 从顶到底 30% 处褪到透明；其他主题不加。
-              // gradient 画在 color 之上，半透明，两者叠加。
-              gradient: (!dark && tokens.surfaceGlass != null)
-                  ? LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0.0, 0.3],
-                      colors: [
-                        Colors.white.withValues(alpha: 0.22),
-                        Colors.white.withValues(alpha: 0.0),
-                      ],
-                    )
-                  : null,
-              borderRadius: radius,
-              // 玻璃拟物主题（0.1.19）：2px 半透明白描边（像白画框），
-              // 其他主题仍是 1px。
-              border: Border.all(
-                color: dark
-                    ? Colors.white.withValues(alpha: 0.20)
-                    : tokens.surfaceGlass != null
-                        ? Colors.white.withValues(alpha: 0.60)
-                        : Colors.white.withValues(alpha: 0.70),
-                width: dark ? 1 : (tokens.cardBorderWidth ?? 1),
-              ),
-            ),
-            // 透明 Material：卡片里的 ListTile 要有 Material 祖先才
-            // 能画背景与水波纹（0.1.2：我的页 7 张 Card 换成 GlassCard
-            // 后没了这层，debug 下 ListTile 直接断言报错；原生 Card
-            // 自带 Material，GlassCard 必须自己补）。
-            child: Material(
-              type: MaterialType.transparency,
-              borderRadius: radius,
-              clipBehavior: Clip.antiAlias,
-              child: child,
-            ),
-          ),
-        ),
-      ),
-    );
+    Widget result = card;
+    if (height != null) result = SizedBox(height: height, child: result);
+    final outerMargin = margin;
+    if (outerMargin != null) {
+      result = Padding(padding: outerMargin, child: result);
+    }
+    return result;
   }
 }
 

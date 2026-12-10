@@ -10,6 +10,7 @@ import '../../brand/remote_config.dart';
 import '../../core/app_motion.dart';
 import '../../services/app_version.dart';
 import '../../widgets/app_icon.dart';
+import '../../widgets/liquid_glass.dart';
 import '../../core/app_tokens.dart';
 
 import '../../core/app_theme.dart';
@@ -258,7 +259,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }) async {
     final controller = TextEditingController(text: initialValue);
     final formKey = GlobalKey<FormState>();
-    await showDialog<void>(
+    // 0.1.62：走液态玻璃弹窗（showAppDialog），不用裸 showDialog。
+    await showAppDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(title),
@@ -307,7 +309,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final lanIp = ref.read(lanIpProvider).valueOrNull;
     // 地址没拿到时步骤里用“本机局域网地址”占位，仍能照着走。
     final host = lanIp ?? '本机局域网地址';
-    await showDialog<void>(
+    // 0.1.62：走液态玻璃弹窗（showAppDialog），不用裸 showDialog。
+    await showAppDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('局域网代理怎么用'),
@@ -948,27 +951,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // （AppShell）的 GlassBackground 统一画，不再露 Scaffold 纯色底。
     // 0.1.27：背景收到导航壳统一画一次，这里不再自己包
     // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
+    // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；底部窄屏
+    // 留出悬浮玻璃底栏的位置（见 [liquidGlassPageBottomPadding]）。
     return ListView(
-    padding: const EdgeInsets.all(AppTokens.spacingMd),
+    padding: EdgeInsets.fromLTRB(
+      AppTokens.spacingMd,
+      liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+      AppTokens.spacingMd,
+      0,
+    ).add(liquidGlassPageBottomPadding(context)),
     children: [
       const Text('常用设置', style: TextStyle(fontSize: 16)),
       const SizedBox(height: AppTokens.spacingXs),
       // 分流模式：与首页同一套 provider，改一处两处都变。
-      // 选中态：白天深蓝底白字、夜晚香槟金底墨蓝字（品牌主色）。
-      SegmentedButton<String>(
-        style: SegmentedButton.styleFrom(
-          selectedBackgroundColor: appThemeTokensOf(context)
-              .segmentedSelectedBackground,
-          selectedForegroundColor: appThemeTokensOf(context)
-              .segmentedSelectedForeground,
-        ),
+      // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
+      // 行为与旧 SegmentedButton 一致（_onModeChanged 仍收
+      // Set<String>，这里包一层）。
+      LiquidGlassSegmented<String>(
         segments: const [
-          ButtonSegment(value: 'rule', label: Text('规则模式')),
-          ButtonSegment(value: 'global', label: Text('全局模式')),
-          ButtonSegment(value: 'direct', label: Text('直连模式')),
+          (value: 'rule', label: '规则模式'),
+          (value: 'global', label: '全局模式'),
+          (value: 'direct', label: '直连模式'),
         ],
-        selected: {modeState.mode.storageValue},
-        onSelectionChanged: _onModeChanged,
+        selected: modeState.mode.storageValue,
+        onChanged: (value) => _onModeChanged({value}),
       ),
       SwitchListTile(
         title: const Text('订阅自动更新'),
@@ -1340,21 +1346,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               const SizedBox(height: AppTokens.spacingSm),
-              SegmentedButton<CustomRuleAction>(
+              // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
+              // 行为与旧 SegmentedButton 一致（选空时忽略）。
+              LiquidGlassSegmented<CustomRuleAction>(
                 segments: const [
-                  ButtonSegment(
-                    value: CustomRuleAction.proxy,
-                    label: Text('走代理'),
-                  ),
-                  ButtonSegment(
-                    value: CustomRuleAction.direct,
-                    label: Text('直连'),
-                  ),
+                  (value: CustomRuleAction.proxy, label: '走代理'),
+                  (value: CustomRuleAction.direct, label: '直连'),
                 ],
-                selected: {action},
-                onSelectionChanged: (selected) {
-                  if (selected.isEmpty) return;
-                  setDialogState(() => action = selected.first);
+                selected: action,
+                onChanged: (selected) {
+                  setDialogState(() => action = selected);
                 },
               ),
             ],

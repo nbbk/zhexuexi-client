@@ -3,6 +3,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/app_tokens.dart';
 import '../../widgets/app_icon.dart';
+import '../../widgets/liquid_glass.dart';
 
 /// 扫码页（第 6、7 项）：扫订阅链接或节点链接的二维码。
 ///
@@ -63,8 +64,11 @@ class _ScanPageState extends State<ScanPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 0.1.62：顶栏是常驻玻璃条，浮在取景画面上（相机画面不留顶边距，
+    // 玻璃下就是实时取景）。
     return Scaffold(
-      appBar: AppBar(
+      extendBodyBehindAppBar: true,
+      appBar: LiquidGlassAppBar(
         title: const Text('扫码添加'),
         actions: [
           IconButton(

@@ -18,6 +18,7 @@ import '../../services/nodes_notifier.dart';
 import '../../services/single_node_store.dart';
 import '../../services/speed_result_store.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/liquid_glass.dart';
 import '../../widgets/node_info_dialog.dart';
 import 'node_detail_page.dart';
 import 'scan_page.dart';
@@ -136,10 +137,17 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     final colorScheme = Theme.of(context).colorScheme;
     // 0.1.27：背景收到导航壳（AppShell）统一画一次，这里不再自己包
     // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
+    // 0.1.62：顶栏是常驻玻璃条（Scaffold 开 extendBodyBehindAppBar），
+    // 搜索框顶部留出栏高＋16，内容往上滚时从玻璃下经过。
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          padding: EdgeInsets.fromLTRB(
+            AppTokens.spacingMd,
+            liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+            AppTokens.spacingMd,
+            AppTokens.spacingMd,
+          ),
           child: TextField(
             controller: _searchController,
             decoration: const InputDecoration(
@@ -883,6 +891,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             ],
           ),
         ),
+        // 0.1.62：底部留出悬浮玻璃底栏的位置（窄屏 96、宽屏 16），
+        // 否则这行底栏会被胶囊盖住。
+        SizedBox(height: liquidGlassPageBottomPadding(context).bottom),
       ],
     );
   }
@@ -1436,6 +1447,9 @@ class _NodeRow extends ConsumerWidget {
 /// 节点行长按／右键菜单（0.1.61）：标题栏是完整节点名（列表里一行
 /// 硬截断看不全的，在这里看全；名字很长时换行显示，不省略），
 /// 下面四项：编辑／测速／删除／复制链接。
+/// 0.1.62：改走液态玻璃菜单（[showLiquidGlassMenu]，顶层 Overlay＋
+/// 实面 blur 48，位置取按下的点）；`showMenu` 的菜单面是实色
+/// Material，做不了背景模糊。菜单项与回调原样不变。
 ///
 /// 只唤起菜单、不选中节点：调用方是行外层 GestureDetector 的
 /// onLongPressStart/onSecondaryTapDown——按住不放／右键按下那一刻
@@ -1447,47 +1461,40 @@ Future<void> _showNodeMenu(
   Node node,
   Offset position,
 ) async {
-  final result = await showMenu<String>(
+  final result = await showLiquidGlassMenu<String>(
     context: context,
-    position: RelativeRect.fromLTRB(
-      position.dx,
-      position.dy,
-      position.dx + 1,
-      position.dy + 1,
-    ),
-    items: [
-      // 标题栏：完整节点名，不可点（enabled: false），名字很长时
-      // 换行显示、不省略。
-      PopupMenuItem<String>(
-        enabled: false,
-        child: Text(
-          node.name,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-      ),
-      const PopupMenuDivider(),
-      const PopupMenuItem<String>(
-        key: ValueKey('node-menu-edit'),
+    position: position,
+    entries: [
+      // 标题栏：完整节点名，不可点，名字很长时换行显示、不省略。
+      (title: node.name, isDivider: false, value: null, label: null, key: null),
+      (title: null, isDivider: true, value: null, label: null, key: null),
+      (
+        title: null,
+        isDivider: false,
         value: 'edit',
-        child: Text('编辑'),
+        label: '编辑',
+        key: const ValueKey('node-menu-edit'),
       ),
-      const PopupMenuItem<String>(
-        key: ValueKey('node-menu-speed'),
+      (
+        title: null,
+        isDivider: false,
         value: 'speed',
-        child: Text('测速'),
+        label: '测速',
+        key: const ValueKey('node-menu-speed'),
       ),
-      const PopupMenuItem<String>(
-        key: ValueKey('node-menu-delete'),
+      (
+        title: null,
+        isDivider: false,
         value: 'delete',
-        child: Text('删除'),
+        label: '删除',
+        key: const ValueKey('node-menu-delete'),
       ),
-      const PopupMenuItem<String>(
-        key: ValueKey('node-menu-copy'),
+      (
+        title: null,
+        isDivider: false,
         value: 'copy',
-        child: Text('复制链接'),
+        label: '复制链接',
+        key: const ValueKey('node-menu-copy'),
       ),
     ],
   );

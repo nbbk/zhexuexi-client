@@ -33,6 +33,7 @@ import '../../features/announcements/announcement_list_page.dart';
 import '../../widgets/announcement_marquee.dart';
 import '../../widgets/egress_detail_dialog.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/liquid_glass.dart';
 import '../../widgets/power_button.dart';
 
 /// 首页：一个大开关 + 当前节点 + 实时速率 + 流量三格 + 模式切换 + 公告栏。
@@ -584,8 +585,16 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     // 0.1.27：背景收到导航壳（AppShell）统一画一次，这里不再自己包
     // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
+    // 0.1.62：顶栏是常驻玻璃条（Scaffold 开 extendBodyBehindAppBar），
+    // 列表顶部留出栏高＋16，内容往上滚时从玻璃下经过；底部窄屏
+    // 留出悬浮玻璃底栏的位置（见 [liquidGlassPageBottomPadding]）。
     return ListView(
-      padding: const EdgeInsets.all(AppTokens.spacingMd),
+      padding: EdgeInsets.fromLTRB(
+        AppTokens.spacingMd,
+        liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+        AppTokens.spacingMd,
+        0,
+      ).add(liquidGlassPageBottomPadding(context)),
       children: [
         // 远程配置状态条（切片 7）：拉不到配置时给一句提示，不静默；
         // 强制更新时拦住大开关（点开关弹升级说明）。
@@ -893,21 +902,19 @@ class _HomePageState extends ConsumerState<HomePage> {
         ],
         const SizedBox(height: AppTokens.spacingMd),
         // 模式切换（三档，切换后重载配置，失败回滚旧模式）。
-        // 选中态：白天深蓝底白字、夜晚香槟金底墨蓝字（品牌主色）。
-        SegmentedButton<String>(
-          style: SegmentedButton.styleFrom(
-            selectedBackgroundColor: appThemeTokensOf(context)
-                .segmentedSelectedBackground,
-            selectedForegroundColor: appThemeTokensOf(context)
-                .segmentedSelectedForeground,
-          ),
+        // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动），
+        // 选中文字用主题深蓝（白片上可读）；行为与旧 SegmentedButton
+        // 一致（_onModeChanged 仍收 Set<String>，这里包一层）。
+        LiquidGlassSegmented<String>(
           segments: const [
-            ButtonSegment(value: 'rule', label: Text('规则模式')),
-            ButtonSegment(value: 'global', label: Text('全局模式')),
-            ButtonSegment(value: 'direct', label: Text('直连模式')),
+            (value: 'rule', label: '规则模式'),
+            (value: 'global', label: '全局模式'),
+            (value: 'direct', label: '直连模式'),
           ],
-          selected: {modeState.mode.storageValue},
-          onSelectionChanged: modeState.switching ? null : _onModeChanged,
+          selected: modeState.mode.storageValue,
+          onChanged: modeState.switching
+              ? null
+              : (value) => _onModeChanged({value}),
         ),
       ],
     );

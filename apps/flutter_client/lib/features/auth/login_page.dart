@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../widgets/app_icon.dart';
 import '../../core/app_tokens.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/liquid_glass.dart';
 
 import '../../services/auth_notifier.dart';
 import '../../services/remote_config_notifier.dart';
@@ -130,11 +131,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         _domainRevealedManually || !hasRemoteDomain || _userEditedDomain;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('账号登录')),
+      extendBodyBehindAppBar: true,
+      appBar: const LiquidGlassAppBar(title: Text('账号登录')),
       // 夜晚模式（0.1.2）：同款 GlassBackground，顺带修同类黑底问题。
       body: GlassBackground(
         child: ListView(
-        padding: const EdgeInsets.all(AppTokens.spacingMd),
+        // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；
+        // 推入页没有底栏，底部只留 16。
+        padding: EdgeInsets.fromLTRB(
+          AppTokens.spacingMd,
+          liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+          AppTokens.spacingMd,
+          AppTokens.spacingMd,
+        ),
         children: [
           const Text(
             '用面板账号登录，登录后自动绑定该账号的订阅；'

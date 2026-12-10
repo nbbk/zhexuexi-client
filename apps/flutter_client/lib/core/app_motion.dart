@@ -2,6 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/liquid_glass.dart';
+
 /// 全端共用的动效规范：时长统一 200–300ms，别有的快有的慢。
 ///
 /// - 页面切换：淡入＋从右滑入（[fadeSlideRoute] / [appPageRoute]），300ms；
@@ -12,10 +14,31 @@ import 'package:material_ui/material_ui.dart';
 /// - 节点进详情（[OpenContainer]）：450ms；
 /// - 卡片展开 / 弹窗：300–400ms（[showAppDialog] 用 350ms）。
 ///
+/// 0.1.62 液态玻璃：主弹簧 [spring]（样图 `--spring`
+/// `cubic-bezier(.34,1.56,.64,1)`、0.5s）——弹窗、分段滑块、底栏白片、
+/// 菜单的进出都走它（[springDuration]／[segmentThumb]／[tabThumb]）；
+/// 按压回弹仍用 [press]（200ms，样图按压 .45–.5s 弹簧，见
+/// [BreathingPowerButton]）。
+///
 /// 跟随系统减弱动态：系统开了“减弱动态”时所有动效归零
 ///（[AppMotion.effective]）；呼吸、转圈等循环动画也停住。
 class AppMotion {
   AppMotion._();
+
+  /// 液态玻璃主弹簧（0.1.62）：样图 `--spring`，带回弹的过冲曲线。
+  static const Cubic spring = Cubic(0.34, 1.56, 0.64, 1.0);
+
+  /// 主弹簧时长：0.5s（样图手感）。
+  static const Duration springDuration = Duration(milliseconds: 500);
+
+  /// 分段滑块白片滑动时长：.55s 主弹簧。
+  static const Duration segmentThumb = Duration(milliseconds: 550);
+
+  /// 底栏白片滑动时长：.6s 主弹簧。
+  static const Duration tabThumb = Duration(milliseconds: 600);
+
+  /// 大开关按压缩放时长：.6s 主弹簧（样图 `.orb :active`）。
+  static const Duration pressSpring = Duration(milliseconds: 600);
 
   /// 页面切换时长。
   static const Duration page = Duration(milliseconds: 300);
@@ -128,29 +151,59 @@ class _FadeSlideCupertinoRoute<T> extends CupertinoPageRoute<T> {
   }
 }
 
-/// 弹窗（统一入口）：淡入＋轻微缩放，350ms。
+/// 弹窗（统一入口）：0.1.62 起是液态玻璃实面＋主弹簧。
 ///
 /// 代替裸 [showDialog]：弹窗不要瞬间跳出来；减弱动态时归零。
 /// [builder] 返回的一般是 [AlertDialog]，居中由它自己定。
+/// 玻璃实面（[LiquidGlass.solid]，白面 .94/.90＋blur 48）包在透明
+/// [AlertDialog] 外：路由本身在顶层 Overlay，模糊采样不受嵌套影响
+///（结构铁律）；[AlertDialog] 自身的实色背景用主题覆盖清掉，
+/// 否则实色会把玻璃面盖住。
 Future<T?> showAppDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) {
-  final duration = AppMotion.effective(context, AppMotion.expand);
+  final duration = AppMotion.effective(context, AppMotion.springDuration);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black54,
     transitionDuration: duration,
-    pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+    pageBuilder: (context, animation, secondaryAnimation) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: LiquidGlass.solid(
+              borderRadius: 28,
+              child: Theme(
+                data: Theme.of(context).copyWith(
+                  dialogTheme: const DialogThemeData(
+                    backgroundColor: Colors.transparent,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 0,
+                    insetPadding: EdgeInsets.zero,
+                  ),
+                ),
+                child: builder(context),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
     transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOut);
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: AppMotion.spring,
+      );
       return FadeTransition(
         opacity: curved,
         child: ScaleTransition(
-          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
           child: child,
         ),
       );

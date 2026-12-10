@@ -16,7 +16,9 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const ProviderScope(child: ZhexuexiApp()));
-    await tester.pumpAndSettle();
+    // 0.1.62：首页大开关呼吸动画常驻循环，pumpAndSettle 永远等不到
+    // 没有帧调度的时刻，改手动刷几帧。
+    await tester.pump(const Duration(milliseconds: 500));
 
     // 品牌名来自包内 brand.json（阶段 0 兜底）。
     expect(find.text('哲学系'), findsWidgets);
@@ -38,10 +40,10 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const ProviderScope(child: ZhexuexiApp()));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
 
     await tester.tap(find.text('节点'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('搜索节点'), findsOneWidget);
     expect(find.text('一键测速'), findsOneWidget);
   });

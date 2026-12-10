@@ -7,6 +7,7 @@ import '../../core/singbox_core.dart';
 import '../../services/installed_apps_service.dart';
 import '../../services/per_app_proxy_notifier.dart';
 import '../../widgets/app_icon.dart';
+import '../../widgets/liquid_glass.dart';
 
 /// 分应用代理选择页（Android 专属，0.1.41：白名单/黑名单两种模式）。
 ///
@@ -106,24 +107,26 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
     final coreRunning =
         ref.read(coreServiceProvider).status == CoreStatus.started;
     return Scaffold(
-      appBar: AppBar(title: const Text('分应用代理')),
+      extendBodyBehindAppBar: true,
+      appBar: const LiquidGlassAppBar(title: Text('分应用代理')),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(
+            padding: EdgeInsets.fromLTRB(
               AppTokens.spacingMd,
-              AppTokens.spacingMd,
+              liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
               AppTokens.spacingMd,
               0,
             ),
-            child: SegmentedButton<int>(
+            // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
+            // 行为与旧 SegmentedButton 一致。
+            child: LiquidGlassSegmented<int>(
               segments: const [
-                ButtonSegment<int>(value: 1, label: Text('白名单')),
-                ButtonSegment<int>(value: 2, label: Text('黑名单')),
+                (value: 1, label: '白名单'),
+                (value: 2, label: '黑名单'),
               ],
-              selected: {proxy.mode},
-              onSelectionChanged: (selection) =>
-                  _onModeChanged(selection.first),
+              selected: proxy.mode,
+              onChanged: _onModeChanged,
             ),
           ),
           Padding(

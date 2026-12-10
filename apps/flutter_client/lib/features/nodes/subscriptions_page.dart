@@ -13,6 +13,7 @@ import '../../services/nodes_notifier.dart';
 import '../../services/subscription_store.dart';
 import '../../services/subscriptions_notifier.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/liquid_glass.dart';
 import 'scan_page.dart';
 
 /// 订阅管理页：订阅列表（名字、地址 host、启用开关、节点数、
@@ -128,7 +129,8 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
       for (final s in nodesState.subscriptionSummaries) s.id: s,
     };
     return Scaffold(
-      appBar: AppBar(
+      extendBodyBehindAppBar: true,
+      appBar: LiquidGlassAppBar(
         title: const Text('管理订阅'),
         actions: [
           IconButton(
@@ -143,7 +145,14 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
       ),
       body: GlassBackground(
         child: Padding(
-          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          // 0.1.62：顶栏是常驻玻璃条，内容顶部留出栏高＋16；
+          // 推入页没有底栏，底部只留 16。
+          padding: EdgeInsets.fromLTRB(
+            AppTokens.spacingMd,
+            liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+            AppTokens.spacingMd,
+            AppTokens.spacingMd,
+          ),
           child: Column(
             children: [
               _buildAddCard(),
@@ -476,25 +485,48 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
   /// 手动加的：编辑订阅（链接＋名字）／复制链接／删除订阅；
   /// 主订阅：改名／复制链接（链接由登录绑定管理，不给改；不给删除，
   /// 解绑走退出登录／换绑）。
+  /// 0.1.62：改走液态玻璃菜单（[showLiquidGlassMenu]，顶层 Overlay＋
+  /// 实面 blur 48，位置取按下的点）；`PopupMenuButton` 的菜单面是
+  /// 实色 Material，做不了背景模糊。菜单项与回调原样不变。
   Widget _buildEditMenuButton(SubscriptionEntry entry) {
     final primary = Theme.of(context).colorScheme.primary;
-    return PopupMenuButton<String>(
-      onSelected: (value) => _onMenuSelected(entry, value),
-      itemBuilder: (context) => [
-        if (entry.isPrimary)
-          const PopupMenuItem<String>(value: 'rename', child: Text('改名'))
-        else
-          const PopupMenuItem<String>(
-            value: 'edit',
-            child: Text('编辑订阅'),
-          ),
-        const PopupMenuItem<String>(value: 'copy', child: Text('复制链接')),
-        if (!entry.isPrimary)
-          const PopupMenuItem<String>(
-            value: 'delete',
-            child: Text('删除订阅'),
-          ),
-      ],
+    Offset? tapPosition;
+    return GestureDetector(
+      onTapDown: (details) => tapPosition = details.globalPosition,
+      onTap: () async {
+        final value = await showLiquidGlassMenu<String>(
+          context: context,
+          position: tapPosition ?? Offset.zero,
+          entries: [
+            if (entry.isPrimary)
+              (title: null, isDivider: false, value: 'rename', label: '改名', key: null)
+            else
+              (
+                title: null,
+                isDivider: false,
+                value: 'edit',
+                label: '编辑订阅',
+                key: null,
+              ),
+            (
+              title: null,
+              isDivider: false,
+              value: 'copy',
+              label: '复制链接',
+              key: null,
+            ),
+            if (!entry.isPrimary)
+              (
+                title: null,
+                isDivider: false,
+                value: 'delete',
+                label: '删除订阅',
+                key: null,
+              ),
+          ],
+        );
+        if (value != null) _onMenuSelected(entry, value);
+      },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(

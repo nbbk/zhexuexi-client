@@ -5,6 +5,7 @@ import '../../core/app_tokens.dart';
 import '../../core/userinfo.dart';
 import '../../services/announcement_service.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/liquid_glass.dart';
 
 /// 公告列表页（2026-11-26 0.1.2 第 3 条）：首页跑马灯 / “我的”页
 /// 公告卡点进来，不做单条详情页（全文直接在列表里看）。
@@ -20,7 +21,8 @@ class AnnouncementListPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final announcements = ref.watch(announcementsProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('公告')),
+      extendBodyBehindAppBar: true,
+      appBar: const LiquidGlassAppBar(title: Text('公告')),
       body: GlassBackground(
         child: announcements.when(
           data: (list) {
@@ -29,7 +31,14 @@ class AnnouncementListPage extends ConsumerWidget {
               return RefreshIndicator(
                 onRefresh: () => ref.refresh(announcementsProvider.future),
                 child: ListView(
-                  padding: const EdgeInsets.all(AppTokens.spacingMd),
+                  // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；
+                  // 推入页没有底栏，底部只留 16。
+                  padding: EdgeInsets.fromLTRB(
+                    AppTokens.spacingMd,
+                    liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+                    AppTokens.spacingMd,
+                    AppTokens.spacingMd,
+                  ),
                   children: const [
                     SizedBox(height: 120),
                     Center(child: Text('暂无公告')),
@@ -40,7 +49,12 @@ class AnnouncementListPage extends ConsumerWidget {
             return RefreshIndicator(
               onRefresh: () => ref.refresh(announcementsProvider.future),
               child: ListView.separated(
-                padding: const EdgeInsets.all(AppTokens.spacingMd),
+                padding: EdgeInsets.fromLTRB(
+                  AppTokens.spacingMd,
+                  liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+                  AppTokens.spacingMd,
+                  AppTokens.spacingMd,
+                ),
                 itemCount: sorted.length,
                 separatorBuilder: (_, _) =>
                     const SizedBox(height: AppTokens.spacingSm),

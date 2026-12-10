@@ -14,6 +14,7 @@ import 'package:zhexuexi_client/core/app_theme.dart';
 import 'package:zhexuexi_client/core/app_tokens.dart';
 import 'package:zhexuexi_client/services/theme_notifier.dart';
 import 'package:zhexuexi_client/widgets/glass_card.dart';
+import 'package:zhexuexi_client/widgets/liquid_glass.dart';
 import 'package:zhexuexi_client/widgets/power_button.dart';
 
 /// WCAG 相对亮度（0–1）。
@@ -513,7 +514,7 @@ void main() {
       );
     });
 
-    testWidgets('玻璃主题下 GlassCard 是蓝调磨砂白 60%＋圆角 22＋2px 描边＋顶部高光，默认主题仍是底色 65%＋圆角 16＋1px 描边',
+    testWidgets('0.1.62 液态玻璃：两主题都是白面三档渐变＋1px 白边（玻璃圆角 22／默认 16），旧的 token 填充与 2px 描边已撤',
         (tester) async {
       Future<List<Container>> pumpCard(AppThemeDefinition theme) async {
         await tester.pumpWidget(
@@ -550,28 +551,38 @@ void main() {
           .whereType<BoxDecoration>()
           .map((d) => d.gradient)
           .toList();
+      // 液态玻璃白面：三档 .62 / .22 / .12（样图实测值）。
+      bool hasLiquidGradient(List<Gradient?> gs) =>
+          gs.whereType<LinearGradient>().any(
+                (g) =>
+                    g.colors.length == 3 &&
+                    g.colors[0] == Colors.white.withValues(alpha: 0.62),
+              );
 
       final glassContainers = await pumpCard(AppThemes.glassDay);
       expect(radii(glassContainers), contains(22));
-      expect(fills(glassContainers), contains(const Color(0x99E6EEF8)));
-      expect(borderWidths(glassContainers), contains(2));
-      expect(gradients(glassContainers), contains(isA<LinearGradient>()));
+      expect(borderWidths(glassContainers), contains(1));
+      expect(borderWidths(glassContainers), isNot(contains(2)));
+      expect(fills(glassContainers), isNot(contains(const Color(0x99E6EEF8))));
+      expect(hasLiquidGradient(gradients(glassContainers)), isTrue);
 
       final dayContainers = await pumpCard(AppThemes.day);
       expect(radii(dayContainers), contains(16));
       expect(radii(dayContainers), isNot(contains(22)));
-      expect(
-        fills(dayContainers),
-        contains(const Color(0xFFF3ECDB).withValues(alpha: 0.65)),
-      );
       expect(borderWidths(dayContainers), contains(1));
       expect(borderWidths(dayContainers), isNot(contains(2)));
-      expect(gradients(dayContainers), everyElement(isNull));
+      expect(
+        fills(dayContainers),
+        isNot(contains(const Color(0xFFF3ECDB).withValues(alpha: 0.65))),
+      );
+      expect(hasLiquidGradient(gradients(dayContainers)), isTrue);
     });
   });
 
   group('呼吸电源开关', () {
-    testWidgets('关态：点一下回调、不写死电源图标、显示 Logo 图', (tester) async {
+    // 0.1.62：呼吸常驻循环，pumpAndSettle 永远等不到 settle，
+    // 本组一律用 pump(Duration) 定步进。
+    testWidgets('关态：点一下回调、不写死电源图标、显示线稿标记', (tester) async {
       var taps = 0;
       await tester.pumpWidget(
         MaterialApp(
@@ -585,41 +596,31 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       // 没有传统电源图标。
       expect(find.byIcon(Icons.power), findsNothing);
       expect(find.byIcon(Icons.power_settings_new), findsNothing);
-      // 中心是真实 Logo 图（0.1.30 起，不再是手绘信号弧 CustomPaint）。
-      // 按钮内部亮/暗两层图标叠加，所以 PowerButtonIcon 有 2 个。
+      // 中心是线稿标记（0.1.62 起，不再是 PNG Logo 图）。
+      // 按钮内部待机色／金色两层图标叠加，所以 PowerButtonIcon 有 2 个。
       final iconFinder = find.byType(PowerButtonIcon);
       expect(iconFinder, findsNWidgets(2));
       expect(
         find.descendant(
           of: iconFinder,
           matching: find.byWidgetPredicate(
-            (w) =>
-                w is Image &&
-                w.image is AssetImage &&
-                (w.image as AssetImage).assetName ==
-                    'assets/logo/logo_no_arcs.png',
+            (w) => w is CustomPaint && w.painter is PowerMarkPainter,
           ),
         ),
         findsNWidgets(2),
       );
-      // 0.1.31：三道弧单独成层（每层图标 3 张，两层共 6 张）。
       expect(
         find.descendant(
           of: iconFinder,
           matching: find.byWidgetPredicate(
-            (w) =>
-                w is Image &&
-                w.image is AssetImage &&
-                (w.image as AssetImage).assetName.startsWith(
-                  'assets/logo/logo_arc_',
-                ),
+            (w) => w is Image && w.image is AssetImage,
           ),
         ),
-        findsNWidgets(6),
+        findsNothing,
       );
       expect(
         find.descendant(
@@ -630,8 +631,22 @@ void main() {
         ),
         findsNothing,
       );
+      // 关态（待机色层可见）：弧线深蓝、侧脸深金。
+      final standbyPainter = tester.widget<CustomPaint>(
+        find.descendant(
+          of: iconFinder,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is CustomPaint &&
+                w.painter is PowerMarkPainter &&
+                (w.painter as PowerMarkPainter).arcColor ==
+                    const Color(0xFF082E63),
+          ),
+        ),
+      ).painter as PowerMarkPainter;
+      expect(standbyPainter.faceColor, const Color(0xFF9C7C14));
       await tester.tap(find.byType(BreathingPowerButton));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(taps, 1);
     });
 
@@ -649,13 +664,14 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byType(BreathingPowerButton));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(taps, 0);
     });
 
-    testWidgets('开态：深蓝渐变（不用 pumpAndSettle，呼吸动画在转）', (tester) async {
+    testWidgets('开态：玻璃盘＋金色线稿标记＋两圈呼吸光圈（不用 pumpAndSettle，呼吸动画在转）',
+        (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppThemes.day.themeData,
@@ -669,20 +685,28 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 100));
-      final container = tester.widget<AnimatedContainer>(
-        find.byType(AnimatedContainer),
-      );
-      final decoration = container.decoration! as BoxDecoration;
-      final gradient = decoration.gradient! as LinearGradient;
-      expect(gradient.colors, [
-        const Color(0xFF082E63),
-        const Color(0xFF0B3D84),
-      ]);
-      // 开态有金色细环（边框）。
-      expect(decoration.border, isNotNull);
+      // 盘面是液态玻璃（不再是深蓝渐变 AnimatedContainer）。
+      expect(find.byType(LiquidGlass), findsOneWidget);
+      expect(find.byType(AnimatedContainer), findsNothing);
+      // 开态图标两色都变金色（浅色用深金）。
+      final onPainter = tester.widget<CustomPaint>(
+        find.descendant(
+          of: find.byType(BreathingPowerButton),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is CustomPaint &&
+                w.painter is PowerMarkPainter &&
+                (w.painter as PowerMarkPainter).arcColor ==
+                    const Color(0xFF9C7C14),
+          ),
+        ),
+      ).painter as PowerMarkPainter;
+      expect(onPainter.faceColor, const Color(0xFF9C7C14));
+      // 两圈呼吸光圈常驻（内圈 1.5px、外圈 1px 描边）。
+      expect(find.byType(Opacity), findsWidgets);
     });
 
-    testWidgets('PowerButtonIcon：传图标就用图标，不传用 Logo 图', (tester) async {
+    testWidgets('PowerButtonIcon：传图标就用图标，不传画线稿标记', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -700,7 +724,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.bolt_outlined), findsOneWidget);
-      // 不传图标的那一个显示真实 Logo 图（不是手绘 CustomPaint）。
+      // 不传图标的那一个显示线稿标记（不是 PNG 图、不是实心版手绘）。
       final logoIcon = find.byWidgetPredicate(
         (w) => w is PowerButtonIcon && w.icon == null,
       );
@@ -709,29 +733,19 @@ void main() {
         find.descendant(
           of: logoIcon,
           matching: find.byWidgetPredicate(
-            (w) =>
-                w is Image &&
-                w.image is AssetImage &&
-                (w.image as AssetImage).assetName ==
-                    'assets/logo/logo_no_arcs.png',
+            (w) => w is CustomPaint && w.painter is PowerMarkPainter,
           ),
         ),
         findsOneWidget,
       );
-      // 0.1.31：三道弧单独成层（3 张）。
       expect(
         find.descendant(
           of: logoIcon,
           matching: find.byWidgetPredicate(
-            (w) =>
-                w is Image &&
-                w.image is AssetImage &&
-                (w.image as AssetImage).assetName.startsWith(
-                  'assets/logo/logo_arc_',
-                ),
+            (w) => w is Image && w.image is AssetImage,
           ),
         ),
-        findsNWidgets(3),
+        findsNothing,
       );
       expect(
         find.descendant(

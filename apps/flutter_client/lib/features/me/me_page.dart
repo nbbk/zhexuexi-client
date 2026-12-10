@@ -14,6 +14,7 @@ import '../../services/auth_notifier.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/subscription_auto_refresh.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/liquid_glass.dart';
 import '../auth/login_page.dart';
 
 /// “我的”页（切片 5）：账号区 + 订阅卡片 + 订阅更新 + 公告列表 +
@@ -223,8 +224,15 @@ class _MePageState extends ConsumerState<MePage> {
 
     // 0.1.27：背景收到导航壳（AppShell）统一画一次，这里不再自己包
     // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
+    // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；底部窄屏
+    // 留出悬浮玻璃底栏的位置（见 [liquidGlassPageBottomPadding]）。
     return ListView(
-    padding: const EdgeInsets.all(AppTokens.spacingMd),
+    padding: EdgeInsets.fromLTRB(
+      AppTokens.spacingMd,
+      liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
+      AppTokens.spacingMd,
+      0,
+    ).add(liquidGlassPageBottomPadding(context)),
     children: [
       // 账号区：已登录显示账号名；未登录显示绑定状态。
       GlassCard(
