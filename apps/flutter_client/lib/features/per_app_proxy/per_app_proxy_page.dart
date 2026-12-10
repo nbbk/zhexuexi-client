@@ -31,6 +31,10 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
   String _query = '';
   bool _dirty = false;
   bool _restarting = false;
+  // 栏底（分段/说明/开关/搜索）的自然高度，运行时测量
+  //（黑名单为空的提示行有时出现有时不出现，高度可变，写不死）。
+  final _headerKey = GlobalKey();
+  double _headerHeight = 220.0;
 
   @override
   void initState() {
@@ -40,9 +44,8 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
 
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _markDirty() {
@@ -101,134 +104,190 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
         .toList();
   }
 
+  /// 下一帧量栏底的自然高度，变了才 setState（栏底高度跟着走）。
+  /// 栏底里是 OverflowBox（高度不收紧），量到的是自然高度；
+  /// 高度只在黑名单提示行出现/消失时变，平时不触发重建。
+  void _scheduleHeaderMeasure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final height = _headerKey.currentContext?.size?.height;
+      if (height == null || (height - _headerHeight).abs() < 0.5) return;
+      setState(() => _headerHeight = height);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final proxy = ref.watch(perAppProxyProvider);
     final coreRunning =
         ref.read(coreServiceProvider).status == CoreStatus.started;
+    // 0.1.63：CustomScrollView＋pinned 玻璃 SliverAppBar（分段/说明/开关/
+    // 搜索在栏底，随栏一起 pinned、固定在上；应用列表是 sliver，从栏下
+    // 滚过、被栏底玻璃糊掉——就是折射效果；0.1.62 的
+    // extendBodyBehindAppBar＋顶部内边距已撤）。栏底高度运行时量
+    //（黑名单提示行有时出现有时不出现，见 [_scheduleHeaderMeasure]）。
+    // dirty 保存条固定在底下。静止时布局与 0.1.61 一致。
+    _scheduleHeaderMeasure();
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: const LiquidGlassAppBar(title: Text('分应用代理')),
       body: Column(
         children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              AppTokens.spacingMd,
-              liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
-              AppTokens.spacingMd,
-              0,
-            ),
-            // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
-            // 行为与旧 SegmentedButton 一致。
-            child: LiquidGlassSegmented<int>(
-              segments: const [
-                (value: 1, label: '白名单'),
-                (value: 2, label: '黑名单'),
-              ],
-              selected: proxy.mode,
-              onChanged: _onModeChanged,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingMd,
-              vertical: AppTokens.spacingSm,
-            ),
-            child: Text(
-              proxy.mode == 2
-                  ? '黑名单：选中应用不走代理，其余应用走代理'
-                  : '白名单：仅选中应用走代理，其他应用直连',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-          SwitchListTile(
-            title: Text(
-              proxy.mode == 2 ? '选中应用不走代理' : '仅选中应用走代理',
-            ),
-            subtitle: Text(
-              proxy.mode == 2
-                  ? '开启后选中的应用直连，其他应用走代理；关闭则全部走代理'
-                  : '开启后只有选中的应用走代理，其他应用直连；关闭则全部走代理',
-            ),
-            value: proxy.enabled,
-            onChanged: _onEnabledChanged,
-          ),
-          if (proxy.enabled && proxy.mode == 2 && proxy.selected.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.spacingMd,
-              ),
-              child: Text(
-                '黑名单为空时全部应用走代理，相当于没开：先选至少一个应用',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                ),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingMd,
-            ),
-            child: TextField(
-              decoration: const InputDecoration(
-                prefixIcon: AppIcon(icon: AppIcons.search),
-                hintText: '搜索应用名或包名',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (value) => setState(() => _query = value),
-            ),
-          ),
-          const SizedBox(height: AppTokens.spacingSm),
           Expanded(
-            child: FutureBuilder<List<InstalledApp>>(
-              future: _appsFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('应用列表加载失败'),
-                        const SizedBox(height: AppTokens.spacingSm),
-                        FilledButton(
-                          onPressed: () => setState(() {
-                            _appsFuture = ref
-                                .read(installedAppsServiceProvider)
-                                .loadApps(refresh: true);
-                          }),
-                          child: const Text('重试'),
+            child: CustomScrollView(
+              slivers: [
+                LiquidGlassSliverAppBar(
+                  title: const Text('分应用代理'),
+                  bottom: PreferredSize(
+                    preferredSize: Size.fromHeight(_headerHeight),
+                    child: SizedBox(
+                      height: _headerHeight,
+                      child: OverflowBox(
+                        maxHeight: double.infinity,
+                        alignment: Alignment.topCenter,
+                        child: SizedBox(
+                          key: _headerKey,
+                          child: Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  AppTokens.spacingMd,
+                                  AppTokens.spacingMd,
+                                  AppTokens.spacingMd,
+                                  0,
+                                ),
+                                // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
+                                // 行为与旧 SegmentedButton 一致。
+                                child: LiquidGlassSegmented<int>(
+                                  segments: const [
+                                    (value: 1, label: '白名单'),
+                                    (value: 2, label: '黑名单'),
+                                  ],
+                                  selected: proxy.mode,
+                                  onChanged: _onModeChanged,
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppTokens.spacingMd,
+                                  vertical: AppTokens.spacingSm,
+                                ),
+                                child: Text(
+                                  proxy.mode == 2
+                                      ? '黑名单：选中应用不走代理，其余应用走代理'
+                                      : '白名单：仅选中应用走代理，其他应用直连',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                              SwitchListTile(
+                                title: Text(
+                                  proxy.mode == 2 ? '选中应用不走代理' : '仅选中应用走代理',
+                                ),
+                                subtitle: Text(
+                                  proxy.mode == 2
+                                      ? '开启后选中的应用直连，其他应用走代理；关闭则全部走代理'
+                                      : '开启后只有选中的应用走代理，其他应用直连；关闭则全部走代理',
+                                ),
+                                value: proxy.enabled,
+                                onChanged: _onEnabledChanged,
+                              ),
+                              if (proxy.enabled &&
+                                  proxy.mode == 2 &&
+                                  proxy.selected.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppTokens.spacingMd,
+                                  ),
+                                  child: Text(
+                                    '黑名单为空时全部应用走代理，相当于没开：先选至少一个应用',
+                                    style: TextStyle(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error,
+                                    ),
+                                  ),
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppTokens.spacingMd,
+                                ),
+                                child: TextField(
+                                  decoration: const InputDecoration(
+                                    prefixIcon: AppIcon(icon: AppIcons.search),
+                                    hintText: '搜索应用名或包名',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  onChanged: (value) =>
+                                      setState(() => _query = value),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
+                      ),
                     ),
-                  );
-                }
-                final apps = _filtered(snapshot.data ?? const []);
-                if (apps.isEmpty) {
-                  return const Center(child: Text('没有找到匹配的应用'));
-                }
-                return ListView.builder(
-                  itemCount: apps.length,
-                  itemBuilder: (context, index) {
-                    final app = apps[index];
-                    final checked = proxy.selected.contains(app.packageName);
-                    return CheckboxListTile(
-                      value: checked,
-                      onChanged: (_) {
-                        ref
-                            .read(perAppProxyProvider.notifier)
-                            .togglePackage(app.packageName);
-                        _markDirty();
+                  ),
+                ),
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: AppTokens.spacingSm),
+                ),
+                FutureBuilder<List<InstalledApp>>(
+                  future: _appsFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const SliverFillRemaining(
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return SliverFillRemaining(
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('应用列表加载失败'),
+                              const SizedBox(height: AppTokens.spacingSm),
+                              FilledButton(
+                                onPressed: () => setState(() {
+                                  _appsFuture = ref
+                                      .read(installedAppsServiceProvider)
+                                      .loadApps(refresh: true);
+                                }),
+                                child: const Text('重试'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    final apps = _filtered(snapshot.data ?? const []);
+                    if (apps.isEmpty) {
+                      return const SliverFillRemaining(
+                        child: Center(child: Text('没有找到匹配的应用')),
+                      );
+                    }
+                    return SliverList.builder(
+                      itemCount: apps.length,
+                      itemBuilder: (context, index) {
+                        final app = apps[index];
+                        final checked = proxy.selected.contains(
+                          app.packageName,
+                        );
+                        return CheckboxListTile(
+                          value: checked,
+                          onChanged: (_) {
+                            ref
+                                .read(perAppProxyProvider.notifier)
+                                .togglePackage(app.packageName);
+                            _markDirty();
+                          },
+                          secondary: _appIcon(app),
+                          title: Text(app.label),
+                          subtitle: Text(app.packageName),
+                        );
                       },
-                      secondary: _appIcon(app),
-                      title: Text(app.label),
-                      subtitle: Text(app.packageName),
                     );
                   },
-                );
-              },
+                ),
+              ],
             ),
           ),
           if (_dirty)
@@ -242,9 +301,7 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      coreRunning ? '改动在重启核心后生效' : '下次启动核心时生效',
-                    ),
+                    child: Text(coreRunning ? '改动在重启核心后生效' : '下次启动核心时生效'),
                   ),
                   if (coreRunning)
                     FilledButton(

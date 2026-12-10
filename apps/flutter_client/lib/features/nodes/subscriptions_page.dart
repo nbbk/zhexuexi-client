@@ -42,11 +42,15 @@ class SubscriptionsPage extends ConsumerStatefulWidget {
 class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
   final _addController = TextEditingController();
   final _addFocusNode = FocusNode();
-  final _listKey = GlobalKey<AnimatedListState>();
+  final _listKey = GlobalKey<SliverAnimatedListState>();
+  // 添加卡的自然高度（运行时测量，见 [_scheduleAddCardMeasure]）：
+  // 多行输入框 1–3 行＋报错文案，高度可变，写不死。
+  final _addCardKey = GlobalKey();
+  double _addCardHeight = 180.0;
   String? _addError;
   final _refreshingIds = <String>{};
 
-  /// 本地列表副本（AnimatedList 的增删动画靠它与 provider 列表做 diff）。
+  /// 本地列表副本（SliverAnimatedList 的增删动画靠它与 provider 列表做 diff）。
   List<SubscriptionEntry> _entries = const [];
 
   @override
@@ -62,7 +66,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     super.dispose();
   }
 
-  /// provider 列表变了：与本地副本 diff，增删走 AnimatedList 动画，
+  /// provider 列表变了：与本地副本 diff，增删走 SliverAnimatedList 动画，
   /// 改名/启用只更新本地副本（不走增删动画、不闪）。
   void _syncList(
     List<SubscriptionEntry> oldList,
@@ -70,7 +74,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
   ) {
     final listState = _listKey.currentState;
     if (listState == null) {
-      // AnimatedList 还没建出来（首次加载）：直接同步，不做动画。
+      // SliverAnimatedList 还没建出来（首次加载）：直接同步，不做动画。
       setState(() => _entries = List.of(newList));
       return;
     }
@@ -118,9 +122,21 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     return null;
   }
 
+  /// 下一帧量添加卡的自然高度，变了才 setState（栏底高度跟着走）。
+  /// 卡在栏底里是 OverflowBox（高度不收紧），量到的是自然高度；
+  /// 高度只在输入换行/报错出现消失时变，平时不触发重建。
+  void _scheduleAddCardMeasure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final height = _addCardKey.currentContext?.size?.height;
+      if (height == null || (height - _addCardHeight).abs() < 0.5) return;
+      setState(() => _addCardHeight = height);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    // 监听列表变化做 AnimatedList diff（回调在 build 外触发）。
+    // 监听列表变化做 SliverAnimatedList diff（回调在 build 外触发）。
     ref.listen<List<SubscriptionEntry>>(subscriptionsProvider, (prev, next) {
       _syncList(prev ?? const [], next);
     });
@@ -128,38 +144,63 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     final summaries = {
       for (final s in nodesState.subscriptionSummaries) s.id: s,
     };
+    // 0.1.63：CustomScrollView＋pinned 玻璃 SliverAppBar（添加卡在栏底，
+    // 随栏一起 pinned、固定在上；列表是 sliver，从栏下滚过、被栏底玻璃
+    // 糊掉——就是折射效果；0.1.62 的 extendBodyBehindAppBar＋顶部内边距
+    // 已撤）。添加卡高度可变（多行输入框＋报错文案），栏底高度运行时量
+    //（见 [_scheduleAddCardMeasure]），不写死。底部说明固定在底下。
+    // 静止时布局与 0.1.61 一致（卡顶在栏下 16、列表从卡下 8 开始）。
+    _scheduleAddCardMeasure();
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: LiquidGlassAppBar(
-        title: const Text('管理订阅'),
-        actions: [
-          IconButton(
-            icon: const AppIcon(icon: AppIcons.refresh),
-            tooltip: '全部刷新',
-            onPressed: () async {
-              await ref.read(subscriptionsProvider.notifier).refreshAll();
-              if (mounted) _showSnack('已刷新全部订阅');
-            },
-          ),
-        ],
-      ),
       body: GlassBackground(
-        child: Padding(
-          // 0.1.62：顶栏是常驻玻璃条，内容顶部留出栏高＋16；
-          // 推入页没有底栏，底部只留 16。
-          padding: EdgeInsets.fromLTRB(
-            AppTokens.spacingMd,
-            liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
-            AppTokens.spacingMd,
-            AppTokens.spacingMd,
-          ),
-          child: Column(
-            children: [
-              _buildAddCard(),
-              const SizedBox(height: AppTokens.spacingXs),
-              Expanded(
-                child: _entries.isEmpty
-                    ? Center(
+        child: Column(
+          children: [
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
+                  LiquidGlassSliverAppBar(
+                    title: const Text('管理订阅'),
+                    actions: [
+                      IconButton(
+                        icon: const AppIcon(icon: AppIcons.refresh),
+                        tooltip: '全部刷新',
+                        onPressed: () async {
+                          await ref
+                              .read(subscriptionsProvider.notifier)
+                              .refreshAll();
+                          if (mounted) _showSnack('已刷新全部订阅');
+                        },
+                      ),
+                    ],
+                    bottom: PreferredSize(
+                      preferredSize: Size.fromHeight(_addCardHeight),
+                      child: SizedBox(
+                        height: _addCardHeight,
+                        child: OverflowBox(
+                          maxHeight: double.infinity,
+                          alignment: Alignment.topCenter,
+                          child: SizedBox(
+                            key: _addCardKey,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                AppTokens.spacingMd,
+                                AppTokens.spacingMd,
+                                AppTokens.spacingMd,
+                                0,
+                              ),
+                              child: _buildAddCard(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: AppTokens.spacingXs),
+                  ),
+                  if (_entries.isEmpty)
+                    SliverFillRemaining(
+                      child: Center(
                         child: Text(
                           '还没有订阅，在上面粘贴订阅链接或扫码添加，\n或在节点页绑定主订阅。',
                           textAlign: TextAlign.center,
@@ -167,22 +208,32 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                             color: appThemeTokensOf(context).secondaryText,
                           ),
                         ),
-                      )
-                    : AnimatedList(
-                        key: _listKey,
-                        initialItemCount: _entries.length,
-                        itemBuilder: (context, index, animation) {
-                          final entry = _entries[index];
-                          return _buildAnimatedItem(
-                            entry,
-                            summaries[entry.id],
-                            animation,
-                          );
-                        },
                       ),
+                    )
+                  else
+                    SliverAnimatedList(
+                      key: _listKey,
+                      initialItemCount: _entries.length,
+                      itemBuilder: (context, index, animation) {
+                        final entry = _entries[index];
+                        return _buildAnimatedItem(
+                          entry,
+                          summaries[entry.id],
+                          animation,
+                        );
+                      },
+                    ),
+                ],
               ),
-              const SizedBox(height: AppTokens.spacingXs),
-              Text(
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppTokens.spacingMd,
+                AppTokens.spacingXs,
+                AppTokens.spacingMd,
+                AppTokens.spacingMd,
+              ),
+              child: Text(
                 '订阅链接只存本机，令牌进系统密钥库，不会明文保存。',
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -190,8 +241,8 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                   color: appThemeTokensOf(context).secondaryText,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -216,9 +267,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     } else {
       setState(() => _addError = null);
       _addController.clear();
-      _showSnack(
-        result.rebuildFailed ? '已添加订阅，但重建配置失败，拨一次开关再试' : '已添加订阅',
-      );
+      _showSnack(result.rebuildFailed ? '已添加订阅，但重建配置失败，拨一次开关再试' : '已添加订阅');
     }
   }
 
@@ -276,10 +325,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                 ),
               ),
               const SizedBox(width: AppTokens.spacingSm),
-              OutlinedButton(
-                onPressed: _pasteAdd,
-                child: const Text('粘贴'),
-              ),
+              OutlinedButton(onPressed: _pasteAdd, child: const Text('粘贴')),
             ],
           ),
           if (_addError != null) ...[
@@ -297,7 +343,10 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               Expanded(
                 child: FilledButton.icon(
                   onPressed: _submitAdd,
-                  icon: const AppIcon(icon: AppIcons.plus, size: AppIconSize.sm),
+                  icon: const AppIcon(
+                    icon: AppIcons.plus,
+                    size: AppIconSize.sm,
+                  ),
                   label: const Text('添加订阅'),
                 ),
               ),
@@ -365,9 +414,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                   decoration: BoxDecoration(
                     color: appThemeTokensOf(context).gold
                         .withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(
-                      AppTokens.radiusSmall,
-                    ),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
                   ),
                   child: Text(
                     '主订阅',
@@ -376,10 +423,9 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                       // 夜晚主色在深色底上只有 1.45:1 看不清，夜晚改走
                       // 点缀色（各皮肤夜晚都在 7.5:1 以上）；白天主色
                       // 在浅金底上可读，保持原样。
-                      color:
-                          Theme.of(context).brightness == Brightness.dark
-                              ? appThemeTokensOf(context).gold
-                              : appThemeTokensOf(context).deepBlue,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? appThemeTokensOf(context).gold
+                          : appThemeTokensOf(context).deepBlue,
                     ),
                   ),
                 ),
@@ -499,7 +545,13 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
           position: tapPosition ?? Offset.zero,
           entries: [
             if (entry.isPrimary)
-              (title: null, isDivider: false, value: 'rename', label: '改名', key: null)
+              (
+                title: null,
+                isDivider: false,
+                value: 'rename',
+                label: '改名',
+                key: null,
+              )
             else
               (
                 title: null,
@@ -578,10 +630,8 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         .toList();
     final result = await showAppDialog<({String url, String name})>(
       context: context,
-      builder: (dialogContext) => _EditSubscriptionDialog(
-        entry: entry,
-        otherUrls: otherUrls,
-      ),
+      builder: (dialogContext) =>
+          _EditSubscriptionDialog(entry: entry, otherUrls: otherUrls),
     );
     if (result == null) return;
     if (result.url == entry.url && result.name == entry.name) return;
@@ -721,15 +771,11 @@ class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
                   if (text.isEmpty) return;
                   await Clipboard.setData(ClipboardData(text: text));
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已复制')),
-                    );
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(const SnackBar(content: Text('已复制')));
                   }
                 },
-                icon: const AppIcon(
-                  icon: AppIcons.copy,
-                  size: AppIconSize.sm,
-                ),
+                icon: const AppIcon(icon: AppIcons.copy, size: AppIconSize.sm),
               ),
             ),
             keyboardType: TextInputType.url,

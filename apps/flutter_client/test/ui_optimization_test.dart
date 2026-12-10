@@ -13,7 +13,6 @@ import 'package:zhexuexi_client/features/nodes/nodes_page.dart';
 import 'package:zhexuexi_client/main.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/widgets/app_icon.dart';
-import 'package:zhexuexi_client/widgets/liquid_glass.dart';
 import 'package:zhexuexi_client/widgets/power_button.dart';
 
 class _StubNodesNotifier extends NodesNotifier {
@@ -121,15 +120,16 @@ void main() {
 
   group('多端导航', () {
     // 0.1.62：大开关呼吸常驻循环，pumpAndSettle 永远等不到 settle，
-    // 这里一律用 pump(Duration) 定步进；底栏是悬浮玻璃胶囊
-    // （LiquidGlassBottomNav），不再是 BottomNavigationBar。
-    testWidgets('窄屏 390：悬浮玻璃底栏、无左侧栏', (tester) async {
+    // 这里一律用 pump(Duration) 定步进；0.1.63：窄屏底栏恢复标准
+    // BottomNavigationBar（只做玻璃蒙皮），悬浮玻璃胶囊
+    // LiquidGlassBottomNav 已撤。
+    testWidgets('窄屏 390：标准底部导航栏、无左侧栏', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(const ProviderScope(child: ZhexuexiApp()));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byType(LiquidGlassBottomNav), findsOneWidget);
+      expect(find.byType(BottomNavigationBar), findsOneWidget);
       expect(find.byType(NavigationRail), findsNothing);
     });
 
@@ -140,7 +140,7 @@ void main() {
       await tester.pumpWidget(const ProviderScope(child: ZhexuexiApp()));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(NavigationRail), findsOneWidget);
-      expect(find.byType(LiquidGlassBottomNav), findsNothing);
+      expect(find.byType(BottomNavigationBar), findsNothing);
     });
 
     testWidgets('窄屏点底部栏切 tab、宽屏点左侧栏切 tab', (tester) async {
@@ -299,7 +299,7 @@ void main() {
           child: MaterialApp(
             home: MediaQuery(
               data: const MediaQueryData(disableAnimations: true),
-              child: const Scaffold(body: NodesPage()),
+              child: const Scaffold(body: NodesPage(appName: '哲学系')),
             ),
           ),
         ),
@@ -347,7 +347,19 @@ void main() {
       expect(a.shouldRepaint(off), isTrue);
     });
 
-    testWidgets('PowerButtonIcon：默认画线稿标记（三道弧＋圆点＋侧脸），不画电源符号', (tester) async {
+    testWidgets('PowerButtonIcon：默认显示 PNG Logo（底图＋三道弧），不画电源符号', (tester) async {
+      // 按 asset 名找 Logo 图层。
+      Finder logoImage(String asset) => find.byWidgetPredicate(
+        (w) =>
+            w is Image &&
+            w.image is AssetImage &&
+            (w.image as AssetImage).assetName == asset,
+      );
+      const arcs = [
+        'assets/logo/logo_arc_0.png',
+        'assets/logo/logo_arc_1.png',
+        'assets/logo/logo_arc_2.png',
+      ];
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -359,19 +371,13 @@ void main() {
           ),
         ),
       );
-      // 0.1.62 起默认是样图 `.orb` 的线稿标记（PowerMarkPainter），
-      // 不再是 PNG Logo 图（logo_no_arcs/logo_arc_* 已撤），
+      // 0.1.63 起默认是真实 Logo 图（底图 logo_no_arcs＋三道弧
+      // logo_arc_0/1/2 叠加），0.1.62 的细线稿 PowerMarkPainter 已撤，
       // 也不再是实心版 SignalPhilosopherPainter。
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is CustomPaint && w.painter is PowerMarkPainter,
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.byWidgetPredicate((w) => w is Image && w.image is AssetImage),
-        findsNothing,
-      );
+      expect(logoImage('assets/logo/logo_no_arcs.png'), findsOneWidget);
+      for (final asset in arcs) {
+        expect(logoImage(asset), findsOneWidget);
+      }
       expect(
         find.byWidgetPredicate(
           (w) => w is CustomPaint && w.painter is SignalPhilosopherPainter,
@@ -379,13 +385,16 @@ void main() {
         findsNothing,
       );
       // 两色按传入值走：弧线深蓝、侧脸深金。
-      final painter = tester.widget<CustomPaint>(
-        find.byWidgetPredicate(
-          (w) => w is CustomPaint && w.painter is PowerMarkPainter,
-        ),
-      ).painter as PowerMarkPainter;
-      expect(painter.arcColor, const Color(0xFF0B3D84));
-      expect(painter.faceColor, const Color(0xFF9C7C14));
+      expect(
+        tester.widget<Image>(logoImage('assets/logo/logo_no_arcs.png')).color,
+        const Color(0xFF9C7C14),
+      );
+      for (final asset in arcs) {
+        expect(
+          tester.widget<Image>(logoImage(asset)).color,
+          const Color(0xFF0B3D84),
+        );
+      }
       // faceColor 不传时跟 color。
       await tester.pumpWidget(
         const MaterialApp(
@@ -394,13 +403,41 @@ void main() {
           ),
         ),
       );
-      final painter2 = tester.widget<CustomPaint>(
-        find.byWidgetPredicate(
-          (w) => w is CustomPaint && w.painter is PowerMarkPainter,
+      expect(
+        tester.widget<Image>(logoImage('assets/logo/logo_no_arcs.png')).color,
+        const Color(0xFFF2F7FF),
+      );
+      for (final asset in arcs) {
+        expect(
+          tester.widget<Image>(logoImage(asset)).color,
+          const Color(0xFFF2F7FF),
+        );
+      }
+      // 关态：每道弧包 Opacity(0.25) 压暗，底图不压。
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: PowerButtonIcon(
+              color: Color(0xFF0B3D84),
+              faceColor: Color(0xFF9C7C14),
+              size: 48,
+              isOn: false,
+            ),
+          ),
         ),
-      ).painter as PowerMarkPainter;
-      expect(painter2.arcColor, const Color(0xFFF2F7FF));
-      expect(painter2.faceColor, const Color(0xFFF2F7FF));
+      );
+      expect(logoImage('assets/logo/logo_no_arcs.png'), findsOneWidget);
+      for (final asset in arcs) {
+        expect(
+          find.ancestor(
+            of: logoImage(asset),
+            matching: find.byWidgetPredicate(
+              (w) => w is Opacity && w.opacity == 0.25,
+            ),
+          ),
+          findsOneWidget,
+        );
+      }
     });
 
     testWidgets('PowerButtonIcon：传 icon 时显示该图标（定稿图标替换口）', (tester) async {
@@ -417,9 +454,7 @@ void main() {
       );
       expect(find.byIcon(Icons.home), findsOneWidget);
       expect(
-        find.byWidgetPredicate(
-          (w) => w is CustomPaint && w.painter is PowerMarkPainter,
-        ),
+        find.byWidgetPredicate((w) => w is Image && w.image is AssetImage),
         findsNothing,
       );
     });

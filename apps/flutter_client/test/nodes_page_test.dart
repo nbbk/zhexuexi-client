@@ -193,7 +193,7 @@ Future<_StubNodesNotifier> _pumpPage(
       overrides: [nodesProvider.overrideWith(() => stub)],
       child: MaterialApp(
         theme: theme,
-        home: const Scaffold(body: NodesPage()),
+        home: const Scaffold(body: NodesPage(appName: '哲学系')),
       ),
     ),
   );

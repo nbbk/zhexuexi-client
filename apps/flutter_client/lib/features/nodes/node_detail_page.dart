@@ -293,36 +293,34 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
     final isSelected = live?.selected ?? false;
     final testing = (live?.testing ?? false) || (live?.testingAll ?? false);
     final tokens = appThemeTokensOf(context);
+    // 0.1.63：顶栏是 pinned 玻璃 SliverAppBar（内容在视口里从栏下
+    // 滑过、被模糊；初始布局与 0.1.61 一致，首卡在栏下 16）。
+    // 0.1.62 的 extendBodyBehindAppBar＋顶部内边距已撤。
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: LiquidGlassAppBar(
-        title: Text(_editing ? '编辑节点' : display.name),
-        actions: [
-          if (_editing)
-            IconButton(
-              icon: const AppIcon(icon: AppIcons.x),
-              tooltip: '取消编辑',
-              onPressed: _exitEdit,
-            )
-          else
-            IconButton(
-              icon: const AppIcon(icon: AppIcons.pencil),
-              tooltip: '编辑',
-              onPressed: () => _enterEdit(display),
-            ),
-        ],
-      ),
       body: GlassBackground(
-        child: ListView(
-          // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；
-          // 推入页没有底栏，底部只留 16。
-          padding: EdgeInsets.fromLTRB(
-            AppTokens.spacingMd,
-            liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
-            AppTokens.spacingMd,
-            AppTokens.spacingMd,
-          ),
-          children: [
+        child: CustomScrollView(
+          slivers: [
+            LiquidGlassSliverAppBar(
+              title: Text(_editing ? '编辑节点' : display.name),
+              actions: [
+                if (_editing)
+                  IconButton(
+                    icon: const AppIcon(icon: AppIcons.x),
+                    tooltip: '取消编辑',
+                    onPressed: _exitEdit,
+                  )
+                else
+                  IconButton(
+                    icon: const AppIcon(icon: AppIcons.pencil),
+                    tooltip: '编辑',
+                    onPressed: () => _enterEdit(display),
+                  ),
+              ],
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.all(AppTokens.spacingMd),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
             if (_editing)
               _buildEditForm()
             else ...[
@@ -458,9 +456,12 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                 label: Text(testing ? '测速中…' : '测速'),
               ),
             ],
-          ],
+          ]),
+          ),
         ),
+      ],
       ),
+    ),
     );
   }
 

@@ -300,7 +300,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(home: Scaffold(body: MePage())),
+          child: const MaterialApp(home: Scaffold(body: MePage(appName: '哲学系'))),
         ),
       );
       await tester.pumpAndSettle();

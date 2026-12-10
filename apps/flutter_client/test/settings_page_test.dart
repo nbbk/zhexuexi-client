@@ -189,7 +189,9 @@ void main() {
           ),
           ...extraOverrides,
         ],
-        child: const MaterialApp(home: Scaffold(body: SettingsPage())),
+        child: const MaterialApp(
+          home: Scaffold(body: SettingsPage(appName: '哲学系')),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -230,7 +232,7 @@ void main() {
     expect(find.text('订阅自动更新'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.62'), findsOneWidget);
+    expect(find.text('0.1.63'), findsOneWidget);
     // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
     expect(find.text('TUN 模式'), findsNothing);
     expect(find.text('导出诊断包'), findsNothing);
@@ -362,12 +364,13 @@ void main() {
     expect(mixed.containsKey('users'), isFalse);
   });
 
-  testWidgets('局域网代理帮助：点感叹号弹窗显示教程，含当前地址与四台设备', (
-    tester,
-  ) async {
-    await pumpSettings(tester, extraOverrides: [
-      lanIpProvider.overrideWith((ref) async => '192.168.1.5'),
-    ]);
+  testWidgets('局域网代理帮助：点感叹号弹窗显示教程，含当前地址与四台设备', (tester) async {
+    await pumpSettings(
+      tester,
+      extraOverrides: [
+        lanIpProvider.overrideWith((ref) async => '192.168.1.5'),
+      ],
+    );
     await expandAdvanced(tester);
     await tester.tap(find.byTooltip('局域网代理使用教程'));
     await tester.pumpAndSettle();
@@ -433,7 +436,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.62'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.63'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -466,7 +469,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.62'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.63'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -504,7 +507,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.62'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.63'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 
@@ -671,6 +674,39 @@ void main() {
     expect(find.text('曜石黑金 · 夜晚'), findsNothing);
   });
 
+  testWidgets('主题切换（0.1.63）：七套新主题都在弹窗里，点湖光实时切换并持久化', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await pumpSettings(tester);
+    await tapAsync(tester, find.text('主题'));
+    // 七套新主题都在弹窗里（名字与注册表一致）。
+    for (final name in [
+      '湖光·渐变',
+      '落日·渐变',
+      '深夜·渐变',
+      '纯色·云白',
+      '纯色·雾蓝',
+      '纯色·深蓝',
+      '纯色·石墨',
+    ]) {
+      expect(find.text(name), findsOneWidget);
+    }
+    Finder themeRowCheck(String name) => find.descendant(
+      of: find.widgetWithText(ListTile, name),
+      matching: find.byIcon(Icons.check),
+    );
+    // 点湖光立即切换、弹窗不关，偏好跟着写。
+    await tapAsync(tester, find.text('湖光·渐变'));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('app_theme_id'), 'lake');
+    expect(themeRowCheck('湖光·渐变'), findsOneWidget);
+    expect(themeRowCheck('夜晚'), findsNothing);
+    // 再点石墨也一样。
+    await tapAsync(tester, find.text('纯色·石墨'));
+    expect(prefs.getString('app_theme_id'), 'graphite');
+    expect(themeRowCheck('纯色·石墨'), findsOneWidget);
+    expect(themeRowCheck('湖光·渐变'), findsNothing);
+  });
+
   testWidgets('主题区：默认不弹，点行弹弹窗、点外面关掉', (tester) async {
     await pumpSettings(tester);
     expect(find.text('曜石黑金 · 夜晚'), findsNothing);
@@ -740,8 +776,7 @@ void main() {
     expect(find.textContaining('检查走手机直连'), findsNothing);
   });
 
-  testWidgets('检查应用更新：点后检查中行尾转圈、行不可点；查完弹结果、转圈消失',
-      (tester) async {
+  testWidgets('检查应用更新：点后检查中行尾转圈、行不可点；查完弹结果、转圈消失', (tester) async {
     // 0.1.29：点后要有检查中提示，让人知道点到了、有动作。
     // 延迟桩把检查挂住，测试在检查中途观察转圈与重复点。
     final delayed = _DelayedUpdateSource();

@@ -185,7 +185,7 @@ Future<({_StubNodesNotifier nodes, _StubAuthNotifier auth})> _pumpPage(
             .overrideWithValue(_FakeSubscriptionService(bound: bound)),
         authProvider.overrideWith(() => authStub),
       ],
-      child: const MaterialApp(home: Scaffold(body: MePage())),
+      child: const MaterialApp(home: Scaffold(body: MePage(appName: '哲学系'))),
     ),
   );
   await tester.pumpAndSettle();

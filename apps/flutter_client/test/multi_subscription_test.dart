@@ -808,7 +808,7 @@ void main() {
           overrides: [
             nodesProvider.overrideWith(() => _StubNodesNotifier(tagged)),
           ],
-          child: const MaterialApp(home: Scaffold(body: NodesPage())),
+          child: const MaterialApp(home: Scaffold(body: NodesPage(appName: '哲学系'))),
         ),
       );
       await tester.pumpAndSettle();
@@ -826,7 +826,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [nodesProvider.overrideWith(() => stub)],
-          child: const MaterialApp(home: Scaffold(body: NodesPage())),
+          child: const MaterialApp(home: Scaffold(body: NodesPage(appName: '哲学系'))),
         ),
       );
       await tester.pumpAndSettle();
@@ -853,7 +853,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [nodesProvider.overrideWith(() => stub)],
-          child: const MaterialApp(home: Scaffold(body: NodesPage())),
+          child: const MaterialApp(home: Scaffold(body: NodesPage(appName: '哲学系'))),
         ),
       );
       // 转圈是无限动画，pumpAndSettle 永远等不到沉降，用手动 pump。

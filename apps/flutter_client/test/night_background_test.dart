@@ -34,7 +34,6 @@ import 'package:zhexuexi_client/services/subscription_service.dart';
 import 'package:zhexuexi_client/widgets/app_icon.dart';
 import 'package:zhexuexi_client/widgets/app_shell.dart';
 import 'package:zhexuexi_client/widgets/glass_card.dart';
-import 'package:zhexuexi_client/widgets/liquid_glass.dart';
 
 class _FakePlugin extends FlutterSingBox {
   final _stateController = StreamController<ProxyState>.broadcast();
@@ -213,10 +212,11 @@ List<Color> _backgroundGradient(WidgetTester tester) {
   return gradient.colors;
 }
 
-/// 任意 GlassCard 的内层填色是不是夜晚白 12%。
-/// 夜晚卡片有没有玻璃面：0.1.62 起卡片走液态玻璃渐变（不再是纯色填充），
-/// 夜晚档首档白 .20（见 LiquidGlass._barGradient）。
-bool _hasNightCardFill(WidgetTester tester) {
+/// 任意 GlassCard 有没有液态玻璃面。
+/// 0.1.63 起七套主题共用白面三档 .62/.22/.12、边框白 .65
+/// （见 LiquidGlass.sharedBarStops 与 _barBorderColor），不再分亮度；
+/// 白天与夜晚的卡片面完全相同，亮度只影响底下的背景。
+bool _hasGlassCardFill(WidgetTester tester) {
   for (final container in tester.widgetList<Container>(
     find.byType(Container),
   )) {
@@ -224,9 +224,14 @@ bool _hasNightCardFill(WidgetTester tester) {
     if (decoration is BoxDecoration &&
         decoration.gradient is LinearGradient) {
       final gradient = decoration.gradient as LinearGradient;
-      if (gradient.colors.isNotEmpty &&
-          gradient.colors.first ==
-              Colors.white.withValues(alpha: 0.20)) {
+      final colors = gradient.colors;
+      final border = decoration.border;
+      if (colors.length == 3 &&
+          colors[0] == Colors.white.withValues(alpha: 0.62) &&
+          colors[1] == Colors.white.withValues(alpha: 0.22) &&
+          colors[2] == Colors.white.withValues(alpha: 0.12) &&
+          border is Border &&
+          border.top.color == Colors.white.withValues(alpha: 0.65)) {
         return true;
       }
     }
@@ -307,7 +312,7 @@ void main() {
   ) async {
     await pumpNight(
       tester,
-      HomePage(onGoToMe: () {}),
+      HomePage(onGoToMe: () {}, appName: '哲学系'),
       overrides: coreOverrides(),
     );
     expect(find.byType(GlassBackground), findsNothing);
@@ -318,7 +323,7 @@ void main() {
   ) async {
     await pumpNight(
       tester,
-      const MePage(),
+      const MePage(appName: '哲学系'),
       viewSize: const Size(800, 3000),
       overrides: [
         nodesProvider.overrideWith(
@@ -337,13 +342,13 @@ void main() {
     expect(find.byType(GlassBackground), findsNothing);
     expect(find.byType(GlassCard), findsNWidgets(7));
     expect(find.byType(Card), findsNothing);
-    expect(_hasNightCardFill(tester), isTrue);
+    expect(_hasGlassCardFill(tester), isTrue);
   });
 
   testWidgets('夜晚：设置页不再自己包 GlassBackground（背景在 AppShell 里统一画）', (tester) async {
     await pumpNight(
       tester,
-      const SettingsPage(),
+      const SettingsPage(appName: '哲学系'),
       viewSize: const Size(800, 3000),
       overrides: coreOverrides(),
     );
@@ -365,10 +370,10 @@ void main() {
     );
   });
 
-  testWidgets('白天：我的页回归象牙白，不再是夜晚三色；背景在 AppShell 里，不再自己包', (tester) async {
+  testWidgets('白天：我的页卡片面与夜晚共用共享面（不再分亮度）；背景在 AppShell 里，不再自己包', (tester) async {
     await pumpNight(
       tester,
-      const MePage(),
+      const MePage(appName: '哲学系'),
       viewSize: const Size(800, 3000),
       theme: AppThemes.day,
       overrides: [
@@ -386,7 +391,8 @@ void main() {
       ],
     );
     expect(find.byType(GlassBackground), findsNothing);
-    expect(_hasNightCardFill(tester), isFalse);
+    // 0.1.63：卡片面七套主题共用 .62/.22/.12＋边框 .65，白天也有玻璃面。
+    expect(_hasGlassCardFill(tester), isTrue);
   });
 
   // AppShell 完整覆盖：核心（coreOverrides）＋我的页要的桩
@@ -421,7 +427,7 @@ void main() {
       if (icon != AppIcons.home) {
         await tester.tap(
           find.descendant(
-            of: find.byType(LiquidGlassBottomNav),
+            of: find.byType(BottomNavigationBar),
             matching: find.byIcon(icon),
           ),
         );

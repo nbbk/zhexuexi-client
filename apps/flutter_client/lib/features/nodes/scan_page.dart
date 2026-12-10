@@ -64,10 +64,10 @@ class _ScanPageState extends State<ScanPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 0.1.62：顶栏是常驻玻璃条，浮在取景画面上（相机画面不留顶边距，
-    // 玻璃下就是实时取景）。
+    // 0.1.63：恢复 0.1.61 的布局（顶栏是标准玻璃 AppBar，不 extendBody，
+    // 取景画面从栏下开始）。0.1.62 让玻璃浮在取景画面上是好看，
+    // 但与“撤掉 extendBodyBehindAppBar”一致、且 0.1.61 就是栏下取景。
     return Scaffold(
-      extendBodyBehindAppBar: true,
       appBar: LiquidGlassAppBar(
         title: const Text('扫码添加'),
         actions: [

@@ -9,13 +9,15 @@ import 'liquid_glass.dart';
 
 /// 大开关的中心图标（可替换组件，图标由参数传入）。
 ///
-/// 不要传统电源符号（⏻）：默认放样图 `.orb` 的线稿标记
-/// （[PowerMarkPainter]：三道信号弧＋圆点＋两笔哲人侧脸，SVG 路径原样），
-/// 0.1.62 起不再用真实 Logo 图（`_PowerButtonLogo` 与
-/// `logo_no_arcs/logo_arc_*` 图层已撤）；定稿图标以后由 [icon]
+/// 不要传统电源符号（⏻）：默认放真实 Logo（[_PowerButtonLogo]，
+/// 去弧底图＋三道弧分层，哲人脸＋月桂＋三道信号弧都在，
+/// 弧跟呼吸走、逐圈亮起），不再用手绘近似版；定稿图标以后由 [icon]
 /// 传入替换即可，按钮实现不用改。
-/// 颜色由调用方按亮度与状态传：[color] 是弧线色、[faceColor] 是
-/// 侧脸与圆点色；已连接时两色都变金色（调用方传金色）。
+/// 开/关只换 Logo 的呈现：开是全彩高亮（弧与脸都描脸色）、关是待机色
+/// （弧描弧色、脸描脸色，弧再压暗），两层 250ms 交叉淡入淡出。
+/// 颜色由调用方按主题配置传：[color] 是弧线色、[faceColor] 是侧脸色
+/// （样图两档，见按钮里按 token 的解析）；已连接时两色都变脸色
+/// （调用方传脸色，样图 `.orb.on` 同款）。
 class PowerButtonIcon extends StatelessWidget {
   const PowerButtonIcon({
     super.key,
@@ -23,100 +25,166 @@ class PowerButtonIcon extends StatelessWidget {
     required this.color,
     this.faceColor,
     this.size = 48,
+    this.isOn = true,
+    this.animation,
   });
 
-  /// 定稿图标（以后传）；null 时显示线稿标记。
+  /// 定稿图标（以后传）；null 时显示真实 Logo。
   final IconData? icon;
 
-  /// 传 [icon] 时的图标颜色；线稿标记时是弧线色。
+  /// 传 [icon] 时的图标颜色；Logo 本身是全彩图时是弧线色。
   final Color color;
 
-  /// 线稿标记时的侧脸与圆点色；不传时跟 [color]。
+  /// Logo 时的哲人脸色；不传时跟 [color]。
   final Color? faceColor;
 
   final double size;
+
+  /// 是否已连接：开时 Logo 全彩、弧跟呼吸走；关时弧压暗。
+  final bool isOn;
+
+  /// 呼吸动画（按钮的呼吸控制器）：开时 Logo 整体透明度轻微起伏，
+  /// 三道弧各跟呼吸走、错开 1/3 周期逐圈亮起（见 [arcAlpha]）；
+  /// 不传时弧全亮、静态。
+  final Animation<double>? animation;
+
+  /// 某道弧在呼吸进度 [progress]（0–1）下的透明度。
+  ///
+  /// 与旧手绘 [SignalPhilosopherPainter] 同式：每道错开 1/3 周期，
+  /// 逐圈亮起。最暗的那道按 0→1→2 轮换（progress 0、1/3、2/3 时
+  /// 依次是第 0、1、2 道最暗）。
+  static double arcAlpha(double progress, int index) {
+    final pulse = 0.5 - 0.5 * math.cos(2 * math.pi * (progress - index / 3));
+    return 0.45 + 0.55 * pulse;
+  }
 
   @override
   Widget build(BuildContext context) {
     if (icon != null) {
       return Icon(icon, size: size, color: color);
     }
-    return CustomPaint(
-      size: Size.square(size),
-      painter: PowerMarkPainter(
-        arcColor: color,
-        faceColor: faceColor ?? color,
-      ),
+    return _PowerButtonLogo(
+      size: size,
+      isOn: isOn,
+      animation: animation,
+      arcColor: color,
+      faceColor: faceColor ?? color,
     );
   }
 }
 
-/// 大开关中心线稿标记（0.1.62）：样图 `.orb` 里的 SVG 原样转绘
-/// （viewBox 92×92），形态一笔不改，只按底色换两色。
-/// - 三道信号弧（stroke-width 3，透明度 .45 / .7 / 1，由外向内）；
-/// - 圆点（cx50 cy76 r3.5）；
-/// - 哲人侧脸两笔（stroke-width 2.5）。
-/// 弧用 [arcColor]、侧脸与圆点用 [faceColor]；已连接时两色都变金色
-///（由调用方传金色）。不要拿它当 Logo v1 的实心版——那是
-/// [SignalPhilosopherPainter]，只留作 golden 回归。
-class PowerMarkPainter extends CustomPainter {
-  PowerMarkPainter({required this.arcColor, required this.faceColor});
+/// 开关中心图标：真实 Logo（0.1.30 起，不再用手绘近似版；0.1.62 的
+/// 细线稿 [PowerMarkPainter] 已撤——看着像通用 WiFi 标志、不是 Logo，
+/// 用户 0.1.62 真机差评；0.1.63 恢复本做法）。
+///
+/// 底图是去弧版 Logo（logo_no_arcs.png，脸＋月桂，弧已抠掉）；三道弧
+/// 是原图像素切出来的三层透明图（logo_arc_0/1/2.png，内→外），与底图
+/// 同尺寸同位置叠加，全亮叠加后与原图逐像素一致（派生脚本见
+/// 031-invest/derive-logo-arcs-031.py）。必须拆开成层：静态图上的弧
+/// 本身没法变暗，叠一层只会更亮，只有拆开才能做明暗、恢复以前的
+/// 逐圈亮起。
+///
+/// 颜色跟随主题配置：底图按 [faceColor]、三道弧按 [arcColor] 着色
+/// （Image `color` 用 srcIn 混合，只换色、不改透明度，造型不变；
+/// 样图两档：浅色纯色深蓝弧＋深金脸，其余冰白弧＋香槟金脸）。
+///
+/// - 放大：图在 clip 内放大 [logoScale] 倍（脸高占图 50%，1.2 倍后占
+///   按钮约 60%）；实测全部金色像素离图心 ≤0.31，1.2 倍后离钮心
+///   ≤0.37 < 0.5，三道弧不被圆 clip 切掉；
+/// - 开：全彩高亮，弧透明度跟呼吸走（[PowerButtonIcon.arcAlpha]）、
+///   每道错开 1/3 周期；减弱动态时弧全亮；
+/// - 关：弧另按 [offArcAlpha] 再压一档（与旧手绘关态同值）；底图不
+///   再去色＋变暗（0.1.61 的去色在玻璃盘上会把 Logo 洗成灰、看不出
+///   是自家标识；待机色本身已是主题的 muted 档）。
+class _PowerButtonLogo extends StatelessWidget {
+  const _PowerButtonLogo({
+    required this.size,
+    required this.isOn,
+    this.animation,
+    required this.arcColor,
+    required this.faceColor,
+  });
 
+  static const String baseAsset = 'assets/logo/logo_no_arcs.png';
+
+  static const List<String> arcAssets = [
+    'assets/logo/logo_arc_0.png',
+    'assets/logo/logo_arc_1.png',
+    'assets/logo/logo_arc_2.png',
+  ];
+
+  static const double logoScale = 1.2;
+
+  static const double offArcAlpha = 0.25;
+
+  final double size;
+
+  final bool isOn;
+
+  final Animation<double>? animation;
+
+  /// 三道信号弧色（主题配置）。
   final Color arcColor;
 
+  /// 哲人脸＋月桂底图色（主题配置）。
   final Color faceColor;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.width / 92;
-    canvas.save();
-    canvas.scale(scale, scale);
-    final arcPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
-    // 三道弧：M18 62 a36 36 0 0 1 54-22（外，.45）／
-    // M26 68 a27 27 0 0 1 38-14（中，.7）／M35 73 a18 18 0 0 1 20-8（内，1）。
-    const arcs = [
-      (Offset(18, 62), Offset(72, 40), 36.0, 0.45),
-      (Offset(26, 68), Offset(64, 54), 27.0, 0.70),
-      (Offset(35, 73), Offset(55, 65), 18.0, 1.0),
-    ];
-    for (final (start, end, radius, alpha) in arcs) {
-      final path = Path()
-        ..moveTo(start.dx, start.dy)
-        ..arcToPoint(end, radius: Radius.circular(radius), clockwise: true);
-      canvas.drawPath(
-        path,
-        arcPaint..color = arcColor.withValues(alpha: alpha),
-      );
+  Widget _layerImage(String asset, Color color) => Image.asset(
+    asset,
+    width: size,
+    height: size,
+    fit: BoxFit.cover,
+    color: color,
+  );
+
+  /// 三道弧层：开且有呼吸控制器时各跟呼吸走；开且无控制器时全亮；
+  /// 关时统一压到 [offArcAlpha]。
+  List<Widget> _arcLayers() {
+    if (!isOn) {
+      return [
+        for (final asset in arcAssets)
+          Opacity(opacity: offArcAlpha, child: _layerImage(asset, arcColor)),
+      ];
     }
-    // 圆点。
-    canvas.drawCircle(
-      const Offset(50, 76),
-      3.5,
-      Paint()..color = faceColor,
-    );
-    // 侧脸两笔：M62 30 c6 8 6 18 0 26 ／ M62 30 c-5 3 -8 8 -8 13。
-    final face = Path()
-      ..moveTo(62, 30)
-      ..cubicTo(68, 38, 68, 48, 62, 56)
-      ..moveTo(62, 30)
-      ..cubicTo(57, 33, 54, 38, 54, 43);
-    canvas.drawPath(
-      face,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5
-        ..strokeCap = StrokeCap.round
-        ..color = faceColor,
-    );
-    canvas.restore();
+    final anim = animation;
+    if (anim == null) {
+      return [for (final asset in arcAssets) _layerImage(asset, arcColor)];
+    }
+    return [
+      for (var i = 0; i < arcAssets.length; i++)
+        AnimatedBuilder(
+          animation: anim,
+          builder: (context, child) => Opacity(
+            opacity: PowerButtonIcon.arcAlpha(anim.value, i),
+            child: child,
+          ),
+          child: _layerImage(arcAssets[i], arcColor),
+        ),
+    ];
   }
 
   @override
-  bool shouldRepaint(PowerMarkPainter oldDelegate) =>
-      oldDelegate.arcColor != arcColor || oldDelegate.faceColor != faceColor;
+  Widget build(BuildContext context) {
+    final logo = ClipOval(
+      child: Transform.scale(
+        scale: logoScale,
+        child: Stack(
+          children: [_layerImage(baseAsset, faceColor), ..._arcLayers()],
+        ),
+      ),
+    );
+    if (!isOn) return logo;
+    final anim = animation;
+    if (anim == null) return logo;
+    return AnimatedBuilder(
+      animation: anim,
+      builder: (context, child) => Opacity(
+        opacity: 0.92 + 0.08 * (0.5 - 0.5 * math.cos(anim.value * 2 * math.pi)),
+        child: child,
+      ),
+      child: logo,
+    );
+  }
 }
 
 /// 信号弧＋哲人侧脸实心版（终稿，按 Logo v1 重画，2026-11-26 0.1.2）：
@@ -131,7 +199,7 @@ class PowerMarkPainter extends CustomPainter {
 ///   每道弧错开 1/3 周期）；关时只剩淡轮廓。
 ///
 /// 0.1.30 起不再是开关默认图标（开关改用真实 Logo 图）；
-/// 0.1.62 起开关改用线稿版 [PowerMarkPainter]（样图 `.orb` 的 SVG 原样），
+/// 0.1.62 的线稿版已撤，0.1.63 开关仍用真实 Logo 图（见 [_PowerButtonLogo]），
 /// 类本身保留：golden 回归测试仍直接画它，不要删、不要改形态。
 class SignalPhilosopherPainter extends CustomPainter {
   SignalPhilosopherPainter(
@@ -195,10 +263,7 @@ class SignalPhilosopherPainter extends CustomPainter {
         ),
       )
       ..addOval(
-        Rect.fromCircle(
-          center: Offset(w * 0.49, h * 0.36),
-          radius: w * 0.027,
-        ),
+        Rect.fromCircle(center: Offset(w * 0.49, h * 0.36), radius: w * 0.027),
       );
     face.fillType = PathFillType.evenOdd;
     canvas.drawPath(face, fillPaint);
@@ -304,14 +369,14 @@ class SignalPhilosopherPainter extends CustomPainter {
       oldDelegate.progress != progress;
 }
 
-/// 液态玻璃大开关（全端共用）：圆形玻璃盘＋线稿标记，开关状态一眼分清。
-///
-/// 0.1.62（样图 `.orb` 同款）：
-/// - 盘面是液态玻璃（[LiquidGlass.bar] 圆形），不再是深蓝渐变／灰色实底；
-/// - 中心是线稿标记（[PowerMarkPainter]）：待机时弧线与侧脸按底色
-///   （浅色深蓝弧＋深金脸、深色冰白弧＋香槟金脸），已连接时两色都变金色
-///   （浅色用深金、深色用香槟金，保证玻璃面上的可读性），
-///   两层 250ms 交叉淡入淡出；
+/// 液态玻璃大开关（全端共用）：圆形玻璃盘＋真实 Logo，开关状态一眼分清。
+/// 0.1.63：中心恢复真实 Logo（[_PowerButtonLogo]，金色哲人侧脸＋人脸前
+///   三道动态信号弧，造型保留、颜色跟随主题配置）——0.1.62 的细线稿
+///   已撤（看着像通用 WiFi 标志、不是 Logo，用户 0.1.62 真机差评）。
+/// 待机时弧线与侧脸按底色（浅色深蓝弧＋深金脸、深色冰白弧＋香槟金脸），
+/// 已连接时两色都变脸色（浅色用深金、深色用香槟金，保证玻璃面上的
+/// 可读性），两层 250ms 交叉淡入淡出；开时弧跟呼吸走、逐圈亮起，
+/// 关时弧压暗。
 /// - 盘周围常驻两圈呼吸光圈（待机、连接中、已连接都在）：内圈
 ///   inset -15px、1.5px 边框，外圈 inset -26px、1px 边框；待机 2.8s
 ///   正弦（scale .93↔1.07、opacity .35↔.95，外圈反向），已连接转金色
@@ -374,8 +439,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
   @override
   void didUpdateWidget(BreathingPowerButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isOn != oldWidget.isOn ||
-        widget.enabled != oldWidget.enabled) {
+    if (widget.isOn != oldWidget.isOn || widget.enabled != oldWidget.enabled) {
       _syncAnimation();
     }
   }
@@ -392,8 +456,8 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
     final target = connecting
         ? const Duration(milliseconds: 1000)
         : widget.isOn
-            ? const Duration(milliseconds: 2400)
-            : const Duration(milliseconds: 2800);
+        ? const Duration(milliseconds: 2400)
+        : const Duration(milliseconds: 2800);
     final needsRestart =
         _controller.duration != target || !_controller.isAnimating;
     if (_controller.duration != target) {
@@ -415,30 +479,29 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
     final dark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = AppMotion.animationsDisabled(context);
     final connecting = !widget.isOn && !widget.enabled;
-    // 图标两色（样图 orb 配色；已连接时两色都变金色，浅色用深金、
-    // 深色用香槟金，保证玻璃面上的可读性）。
-    final standbyArc = dark ? const Color(0xFFF2F7FF) : tokens.deepBlue;
-    final standbyFace = dark ? tokens.gold : const Color(0xFF9C7C14);
-    final onColor = dark ? tokens.gold : const Color(0xFF9C7C14);
+    // 图标两色（样图 orb 配色；待机弧用弧色、脸用脸色，已连接时
+    // 弧与脸都用脸色，浅色用深金、深色用香槟金，保证玻璃面上的可读性）。
+    // 主题给了 Logo 色就用主题的（七套新主题显式给样图两档），
+    // 旧主题为空时按亮度回落（与样图两档一致）。
+    final arcColor =
+        tokens.logoArc ?? (dark ? const Color(0xFFF2F7FF) : tokens.deepBlue);
+    final faceColor =
+        tokens.logoFace ?? (dark ? tokens.gold : const Color(0xFF9C7C14));
+    final standbyArc = arcColor;
+    final standbyFace = faceColor;
+    final onColor = faceColor;
     // 呼吸圈底色：待机/连接中深色用白、浅色用深蓝（白圈在浅色底上
     // 看不见）；已连接转金色。
     final ringBase = widget.isOn
         ? onColor
         : dark
-            ? Colors.white
-            : tokens.deepBlue;
+        ? Colors.white
+        : tokens.deepBlue;
     final ringInnerAlpha = widget.isOn ? 0.90 : 0.75;
     final ringOuterAlpha = widget.isOn ? 0.90 : 0.38;
-    // 线稿标记只占盘面 52%（样图 92/178）；定稿图标（[icon] 传入时）
-    // 仍占满盘。
-    final markSize = widget.icon != null ? widget.size : widget.size * 0.52;
     return GestureDetector(
-      onTapDown: widget.enabled
-          ? (_) => setState(() => _pressed = true)
-          : null,
-      onTapUp: widget.enabled
-          ? (_) => setState(() => _pressed = false)
-          : null,
+      onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: widget.enabled ? (_) => setState(() => _pressed = false) : null,
       onTapCancel: () => setState(() => _pressed = false),
       child: SizedBox(
         width: widget.size * 1.7,
@@ -505,8 +568,11 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
                 child: SizedBox(
                   width: widget.size,
                   height: widget.size,
-                  // 中心图标：待机色与金色两层 250ms 交叉淡入淡出
-                  //（样图：待机按底色、已连接两色都变金色）。
+                  // 中心图标：待机色与脸色两层 250ms 交叉淡入淡出
+                  //（样图：待机弧按底色、已连接弧与脸都变脸色）。
+                  // Logo 占满盘（0.1.61 做法：size = 盘面直径，图内
+                  // 再放大 1.2 倍，脸高占盘面约 60%）；开的那层接呼吸
+                  // 控制器（弧逐圈亮起），减弱动态时不接、弧全亮。
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
@@ -517,7 +583,9 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
                           icon: widget.icon,
                           color: onColor,
                           faceColor: onColor,
-                          size: markSize,
+                          size: widget.size,
+                          isOn: true,
+                          animation: reduceMotion ? null : _controller,
                         ),
                       ),
                       AnimatedOpacity(
@@ -527,7 +595,8 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
                           icon: widget.icon,
                           color: standbyArc,
                           faceColor: standbyFace,
-                          size: markSize,
+                          size: widget.size,
+                          isOn: false,
                         ),
                       ),
                     ],

@@ -691,7 +691,7 @@ void main() {
         ProviderScope(
           overrides: [nodesProvider.overrideWith(() => stub)],
           child: const MaterialApp(
-            home: Scaffold(body: NodesPage()),
+            home: Scaffold(body: NodesPage(appName: '哲学系')),
           ),
         ),
       );

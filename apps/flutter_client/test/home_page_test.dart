@@ -474,6 +474,7 @@ void main() {
         child: MaterialApp(
           home: Scaffold(
             body: HomePage(
+              appName: '哲学系',
               onGoToMe: () {
                 goToMeCalls++;
               },

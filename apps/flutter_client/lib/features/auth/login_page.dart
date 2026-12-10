@@ -130,21 +130,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final showDomainField =
         _domainRevealedManually || !hasRemoteDomain || _userEditedDomain;
 
+    // 0.1.63：顶栏是 pinned 玻璃 SliverAppBar（内容在视口里从栏下
+    // 滑过、被模糊；初始布局与 0.1.61 一致，首卡在栏下 16）。
+    // 0.1.62 的 extendBodyBehindAppBar＋顶部内边距已撤。
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: const LiquidGlassAppBar(title: Text('账号登录')),
       // 夜晚模式（0.1.2）：同款 GlassBackground，顺带修同类黑底问题。
       body: GlassBackground(
-        child: ListView(
-        // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；
-        // 推入页没有底栏，底部只留 16。
-        padding: EdgeInsets.fromLTRB(
-          AppTokens.spacingMd,
-          liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
-          AppTokens.spacingMd,
-          AppTokens.spacingMd,
-        ),
-        children: [
+        child: CustomScrollView(
+          slivers: [
+            const LiquidGlassSliverAppBar(title: Text('账号登录')),
+            SliverPadding(
+              padding: const EdgeInsets.all(AppTokens.spacingMd),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
           const Text(
             '用面板账号登录，登录后自动绑定该账号的订阅；'
             '换设备登上去就回来，不用重新导链接。',
@@ -253,7 +251,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 child: const Text('使用其他面板'),
               ),
             ),
-        ],
+                ]),
+              ),
+            ),
+          ],
         ),
       ),
     );

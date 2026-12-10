@@ -31,6 +31,10 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     this.dialogSurface,
     this.cardRadius,
     this.cardBorderWidth,
+    this.logoArc,
+    this.logoFace,
+    this.glassBarStops,
+    this.glassSolidStops,
   });
 
   /// 主深蓝：墨蓝（Logo 底色）。白天作文字与主按钮、夜晚作背景。
@@ -86,6 +90,25 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
   /// 为空时用 1，其他主题不受影响。
   final double? cardBorderWidth;
 
+  /// 大开关 Logo 的信号弧色（0.1.63：样图两档——浅色纯色用深蓝
+  /// #0B3D84，其余用冰白 #F2F7FF；七套新主题显式给值）。
+  /// 为空时按亮度回落：深色冰白、浅色主题深蓝（见按钮里的解析）。
+  final Color? logoArc;
+
+  /// 大开关 Logo 的哲人脸色（0.1.63：样图两档——浅色纯色用深金
+  /// #9C7C14，其余用香槟金 #EEC362；七套新主题显式给值）。
+  /// 为空时按亮度回落：深色主题金色、浅色深金。
+  final Color? logoFace;
+
+  /// 通用玻璃面白面三档（0.1.63：样图共享值 [.62, .22, .12]，
+  /// 七套主题不分档；七套新主题显式给值）。
+  /// 为空时用样图共享值。
+  final List<double>? glassBarStops;
+
+  /// 弹窗玻璃面白面两档（0.1.63：样图共享值 [.94, .90]，
+  /// 七套新主题显式给值）。为空时用样图共享值。
+  final List<double>? glassSolidStops;
+
   @override
   AppThemeTokens copyWith({
     Color? deepBlue,
@@ -103,6 +126,10 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     Color? dialogSurface,
     double? cardRadius,
     double? cardBorderWidth,
+    Color? logoArc,
+    Color? logoFace,
+    List<double>? glassBarStops,
+    List<double>? glassSolidStops,
   }) {
     return AppThemeTokens(
       deepBlue: deepBlue ?? this.deepBlue,
@@ -122,6 +149,10 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       dialogSurface: dialogSurface ?? this.dialogSurface,
       cardRadius: cardRadius ?? this.cardRadius,
       cardBorderWidth: cardBorderWidth ?? this.cardBorderWidth,
+      logoArc: logoArc ?? this.logoArc,
+      logoFace: logoFace ?? this.logoFace,
+      glassBarStops: glassBarStops ?? this.glassBarStops,
+      glassSolidStops: glassSolidStops ?? this.glassSolidStops,
     );
   }
 
@@ -173,7 +204,28 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
               ? (other.cardBorderWidth ?? cardBorderWidth)
               : cardBorderWidth! +
                   (other.cardBorderWidth! - cardBorderWidth!) * t,
+      logoArc: (logoArc == null || other.logoArc == null)
+          ? (other.logoArc ?? logoArc)
+          : lerpColor(logoArc!, other.logoArc!),
+      logoFace: (logoFace == null || other.logoFace == null)
+          ? (other.logoFace ?? logoFace)
+          : lerpColor(logoFace!, other.logoFace!),
+      glassBarStops: _lerpStops(glassBarStops, other.glassBarStops, t),
+      glassSolidStops:
+          _lerpStops(glassSolidStops, other.glassSolidStops, t),
     );
+  }
+
+  /// 两组玻璃白面档位做插值：都给了且长度一致时逐项插值，
+  /// 否则取对方的（没有时取自己的）。
+  static List<double>? _lerpStops(
+    List<double>? a,
+    List<double>? b,
+    double t,
+  ) {
+    if (a == null || b == null) return b ?? a;
+    if (a.length != b.length) return b;
+    return [for (var i = 0; i < a.length; i++) a[i] + (b[i] - a[i]) * t];
   }
 }
 
@@ -250,7 +302,8 @@ class AppThemeDefinition {
   }
 }
 
-/// 主题注册表：十二套皮肤（十一套 × 白天/夜晚两档＋玻璃拟物浅色），默认墨蓝白天。
+/// 主题注册表：三十套（十一套 × 白天/夜晚两档＋玻璃拟物浅色＋
+/// 液态玻璃七套），默认墨蓝白天。
 /// 后面加更多风格主题时，只在这里加一个主题定义，不用改页面代码。
 ///
 /// 0.1.29：各白天档背景统一调柔和、调暗一点（原来大面积接近纯白、
@@ -836,6 +889,206 @@ class AppThemes {
     ),
   );
 
+  /// 液态玻璃七套（0.1.63）：样图「液态玻璃 UI 样图」原值。
+  /// 底色取样图手机屏简化渐变（湖光/落日/深夜三色标，纯色四套单色）；
+  /// 玻璃面七套共用样图值（通用面 [.62,.22,.12]、弹窗面 [.94,.90]，
+  /// 见 [AppThemeTokens.glassBarStops]/[glassSolidStops]）；
+  /// Logo 颜色按样图两档（浅色纯色深蓝弧＋深金脸，其余冰白弧＋香槟金脸）。
+  /// 卡片圆角 22（样图卡片 20–24，同玻璃拟物主题）。
+  /// 默认主题不动（仍是 `night`），七套是新增、不删现有主题。
+
+  /// 湖光·渐变：浅蓝渐变底（手机屏 `#8fd0ff → #4a9fe0 → #2b6cb0`），
+  /// 亮度浅色；Logo 按样图走“其余五套”档（冰白弧＋香槟金脸）。
+  static const AppThemeDefinition lake = AppThemeDefinition(
+    id: 'lake',
+    name: '湖光·渐变',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF082E63),
+      deepBlueLight: Color(0xFF0B3D84),
+      gold: Color(0xFFEEC362),
+      goldHighlight: Color(0xFFF4D89A),
+      background: Color(0xFF8FD0FF),
+      backgroundGradient: [
+        Color(0xFF8FD0FF),
+        Color(0xFF4A9FE0),
+        Color(0xFF2B6CB0),
+      ],
+      secondaryText: Color(0xFF5C6B7A),
+      powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF082E63),
+      segmentedSelectedForeground: Colors.white,
+      cardRadius: 22,
+      logoArc: Color(0xFFF2F7FF),
+      logoFace: Color(0xFFEEC362),
+      glassBarStops: [0.62, 0.22, 0.12],
+      glassSolidStops: [0.94, 0.90],
+    ),
+  );
+
+  /// 落日·渐变：紫→玫红→橙渐变底（手机屏 `#3a2a5e → #c65a7a → #e8873a`），
+  /// 亮度深色（样图图标档按深色走）；Logo 冰白弧＋香槟金脸。
+  static const AppThemeDefinition sunset = AppThemeDefinition(
+    id: 'sunset',
+    name: '落日·渐变',
+    brightness: Brightness.dark,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF2B2350),
+      deepBlueLight: Color(0xFF7A3B7A),
+      gold: Color(0xFFEEC362),
+      goldHighlight: Color(0xFFF4D89A),
+      background: Color(0xFF3A2A5E),
+      backgroundGradient: [
+        Color(0xFF3A2A5E),
+        Color(0xFFC65A7A),
+        Color(0xFFE8873A),
+      ],
+      secondaryText: Color(0xFF8A9BAE),
+      powerGradient: [Color(0xFF2B2350), Color(0xFF7A3B7A)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFFEEC362),
+      segmentedSelectedForeground: Color(0xFF2B2350),
+      cardRadius: 22,
+      logoArc: Color(0xFFF2F7FF),
+      logoFace: Color(0xFFEEC362),
+      glassBarStops: [0.62, 0.22, 0.12],
+      glassSolidStops: [0.94, 0.90],
+    ),
+  );
+
+  /// 深夜·渐变：深蓝渐变底（手机屏 `#050d1e → #082e63 → #0a1f3d`），
+  /// 亮度深色；Logo 冰白弧＋香槟金脸。
+  static const AppThemeDefinition deepNight = AppThemeDefinition(
+    id: 'deep-night',
+    name: '深夜·渐变',
+    brightness: Brightness.dark,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF082E63),
+      deepBlueLight: Color(0xFF0B3D84),
+      gold: Color(0xFFEEC362),
+      goldHighlight: Color(0xFFF4D89A),
+      background: Color(0xFF050D1E),
+      backgroundGradient: [
+        Color(0xFF050D1E),
+        Color(0xFF082E63),
+        Color(0xFF0A1F3D),
+      ],
+      secondaryText: Color(0xFF8A9BAE),
+      powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFFEEC362),
+      segmentedSelectedForeground: Color(0xFF082E63),
+      cardRadius: 22,
+      logoArc: Color(0xFFF2F7FF),
+      logoFace: Color(0xFFEEC362),
+      glassBarStops: [0.62, 0.22, 0.12],
+      glassSolidStops: [0.94, 0.90],
+    ),
+  );
+
+  /// 纯色·云白：近白单色底 `#eef1f4`，亮度浅色；
+  /// Logo 按样图浅色纯色档（深蓝弧＋深金脸），金色走深金保证浅色底可读。
+  static const AppThemeDefinition cloudWhite = AppThemeDefinition(
+    id: 'cloud-white',
+    name: '纯色·云白',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF082E63),
+      deepBlueLight: Color(0xFF0B3D84),
+      gold: Color(0xFF9C7C14),
+      goldHighlight: Color(0xFFEEC362),
+      background: Color(0xFFEEF1F4),
+      backgroundGradient: [Color(0xFFEEF1F4)],
+      secondaryText: Color(0xFF5C6B7A),
+      powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF082E63),
+      segmentedSelectedForeground: Colors.white,
+      cardRadius: 22,
+      logoArc: Color(0xFF0B3D84),
+      logoFace: Color(0xFF9C7C14),
+      glassBarStops: [0.62, 0.22, 0.12],
+      glassSolidStops: [0.94, 0.90],
+    ),
+  );
+
+  /// 纯色·雾蓝：浅蓝单色底 `#aec6db`，亮度浅色；
+  /// Logo 按样图浅色纯色档（深蓝弧＋深金脸）。
+  static const AppThemeDefinition mistBlue = AppThemeDefinition(
+    id: 'mist-blue',
+    name: '纯色·雾蓝',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF082E63),
+      deepBlueLight: Color(0xFF0B3D84),
+      gold: Color(0xFF9C7C14),
+      goldHighlight: Color(0xFFEEC362),
+      background: Color(0xFFAEC6DB),
+      backgroundGradient: [Color(0xFFAEC6DB)],
+      secondaryText: Color(0xFF5C6B7A),
+      powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF082E63),
+      segmentedSelectedForeground: Colors.white,
+      cardRadius: 22,
+      logoArc: Color(0xFF0B3D84),
+      logoFace: Color(0xFF9C7C14),
+      glassBarStops: [0.62, 0.22, 0.12],
+      glassSolidStops: [0.94, 0.90],
+    ),
+  );
+
+  /// 纯色·深蓝：墨蓝单色底 `#082e63`，亮度深色；Logo 冰白弧＋香槟金脸。
+  static const AppThemeDefinition navy = AppThemeDefinition(
+    id: 'navy',
+    name: '纯色·深蓝',
+    brightness: Brightness.dark,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF082E63),
+      deepBlueLight: Color(0xFF0B3D84),
+      gold: Color(0xFFEEC362),
+      goldHighlight: Color(0xFFF4D89A),
+      background: Color(0xFF082E63),
+      backgroundGradient: [Color(0xFF082E63)],
+      secondaryText: Color(0xFF8A9BAE),
+      powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFFEEC362),
+      segmentedSelectedForeground: Color(0xFF082E63),
+      cardRadius: 22,
+      logoArc: Color(0xFFF2F7FF),
+      logoFace: Color(0xFFEEC362),
+      glassBarStops: [0.62, 0.22, 0.12],
+      glassSolidStops: [0.94, 0.90],
+    ),
+  );
+
+  /// 纯色·石墨：深灰单色底 `#232a32`，亮度深色；Logo 冰白弧＋香槟金脸。
+  static const AppThemeDefinition graphite = AppThemeDefinition(
+    id: 'graphite',
+    name: '纯色·石墨',
+    brightness: Brightness.dark,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF232A32),
+      deepBlueLight: Color(0xFF34404D),
+      gold: Color(0xFFEEC362),
+      goldHighlight: Color(0xFFF4D89A),
+      background: Color(0xFF232A32),
+      backgroundGradient: [Color(0xFF232A32)],
+      secondaryText: Color(0xFF8A9BAE),
+      powerGradient: [Color(0xFF232A32), Color(0xFF34404D)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFFEEC362),
+      segmentedSelectedForeground: Color(0xFF232A32),
+      cardRadius: 22,
+      logoArc: Color(0xFFF2F7FF),
+      logoFace: Color(0xFFEEC362),
+      glassBarStops: [0.62, 0.22, 0.12],
+      glassSolidStops: [0.94, 0.90],
+    ),
+  );
+
   /// 全部已注册主题（设置页切换列表从这里出）。
   static const List<AppThemeDefinition> all = [
     day,
@@ -861,6 +1114,13 @@ class AppThemes {
     cometDay,
     cometNight,
     glassDay,
+    lake,
+    sunset,
+    deepNight,
+    cloudWhite,
+    mistBlue,
+    navy,
+    graphite,
   ];
 
   /// 默认主题 id（0.1.21：改回原先的夜晚模式）。

@@ -6,16 +6,28 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app_motion.dart';
 import '../core/app_theme.dart';
 import '../core/app_tokens.dart';
-import 'app_icon.dart';
 
-/// 苹果液态玻璃工具库（0.1.62）：样图「液态玻璃 UI 样图」落码用。
+/// 苹果液态玻璃工具库（0.1.62 起，0.1.63 修）：样图「液态玻璃 UI 样图」落码用。
 ///
-/// 参数全部取自样图实测值（见 `031-invest/062-changes.md`），不要凭印象改：
+/// 参数全部取自样图实测值（见 `031-invest/062-changes.md` 与
+/// `031-invest/063-changes.md`，样图检查 inspection_id
+/// `18f7d645-5df5-4a32-b7b2-ef8ff8b5c788`），不要凭印象改：
 /// - 通用玻璃（卡片/导航/置顶栏）：白面渐变 `.62 / .22 / .12`＋`blur(22px)
-///   saturate(185%)`；深色档白面 `.20 / .07 / .04`。
+///   saturate(185%)`，边框白 `.65`，外阴影 `0 10px 34px rgba(13,38,66,.16)`；
+///   **七套主题共用这一档，不分亮度**（样图源码里 `.glass` 只有这一套，
+///   `.glass-dark` 只定义未使用；0.1.62 深色档用 `.20 / .07 / .04`
+///   是玻璃在深色底上看不见的直接原因，0.1.63 撤掉）。
+///   各主题的档位走 token（[AppThemeTokens.glassBarStops]，七套新主题
+///   显式给样图共享值，旧主题为空时回落共享值）。
 /// - 弹窗玻璃（菜单/弹窗/弹层）：白面 `.94 / .90` 不透下限＋`blur(48px)
-///   saturate(190%) brightness(1.05)`。
+///   saturate(190%) brightness(1.05)`，边框白 `.78`；深色档面用主题
+///   深蓝两档（0.1.20 弹窗不透明的规矩，客户端深色弹窗一直是深蓝实面）。
 /// - 主弹簧 `cubic-bezier(.34,1.56,.64,1)`、0.5s（见 [AppMotion.spring]）。
+/// - 顶栏（0.1.63）：pinned [LiquidGlassSliverAppBar]（玻璃背景放
+///   flexibleSpace，内容在视口里从栏下滑过、被模糊，初始布局与 0.1.61
+///   一致）；标准 [LiquidGlassAppBar] 只留给宽屏与扫码页（不 extendBody）。
+///   0.1.62 的 `extendBodyBehindAppBar`＋顶部内边距已撤（探针证实它把
+///   AppBar 高 double-count，首卡顶被顶到 152、留出 72dp 空地）。
 ///
 /// Flutter 里 CSS `blur(Npx)` 与 `ImageFilter.blur(sigma: N)` 按本仓既有
 /// 约定 1:1 对应（见 `GlassCard` 0.1.14 的 blur 24）；`saturate`／
@@ -33,7 +45,8 @@ import 'app_icon.dart';
 class LiquidGlass extends StatelessWidget {
   const LiquidGlass._({
     super.key,
-    this.child = const SizedBox.shrink(),
+    // 缺省 expand（见 [LiquidGlass.bar]）：无 child 的玻璃面不塌 0 尺寸。
+    this.child = const SizedBox.expand(),
     required this.solid,
     required this.filter,
     required this.colorFilter,
@@ -48,6 +61,14 @@ class LiquidGlass extends StatelessWidget {
   });
 
   /// 通用玻璃面（卡片/导航/置顶栏）：blur 22＋saturate 1.85。
+  ///
+  /// child 缺省时用 [SizedBox.expand]（不是 shrink）：玻璃面是 Stack，
+  /// 渐变面是非定位孩子、按 child 尺寸走——child 为空时渐变面塌成
+  /// 0 尺寸，BackdropFilter 的 Positioned.fill 也随之 0 尺寸，
+  /// 整块玻璃不可见（0.1.63 探针：SliverAppBar flexibleSpace 里
+  /// 不传 child 的 LiquidGlass.bar 在滚动时栏内只剩原色条纹，
+  /// 加 SizedBox.expand 孩子后模糊立刻出来；见 031-invest/063-changes.md）。
+  /// 有 child 时仍按 child 走，不影响卡片/分段等已有用法。
   factory LiquidGlass.bar({
     Key? key,
     Widget? child,
@@ -66,11 +87,14 @@ class LiquidGlass extends StatelessWidget {
       shadowColor: _barShadowColor,
       margin: margin,
       padding: padding,
-      child: child ?? const SizedBox.shrink(),
+      child: child ?? const SizedBox.expand(),
     );
   }
 
   /// 弹窗玻璃面（菜单/弹窗/弹层）：白面 .94/.90 兜底＋blur 48＋saturate 1.90。
+  ///
+  /// child 缺省同 [LiquidGlass.bar]：用 [SizedBox.expand]，不传
+  /// child 的玻璃面不会塌成 0 尺寸（见上）。
   factory LiquidGlass.solid({
     Key? key,
     Widget? child,
@@ -91,15 +115,15 @@ class LiquidGlass extends StatelessWidget {
       shadowOffset: const Offset(0, 20),
       margin: margin,
       padding: padding,
-      child: child ?? const SizedBox.shrink(),
+      child: child ?? const SizedBox.expand(),
     );
   }
 
   final Widget child;
 
   /// true = 弹窗面（白面 .94/.90 兜底），false = 通用面（白面 .62/.22/.12）。
-  /// 只影响深色档的渐变底色：深色弹窗面用主题深蓝两档（白 .94 在深色
-  /// 底上会整块发亮），深色通用面用白 .20/.07/.04。
+  /// 只影响深色档的弹窗面底色：深色弹窗面用主题深蓝两档（白 .94 在深色
+  /// 底上会整块发亮）；通用面七套主题共用白面档（见文件头注释）。
   final bool solid;
 
   /// 模糊滤镜（按亮度在 build 时取，见 [_barFilter]/[_solidFilter]）。
@@ -109,18 +133,19 @@ class LiquidGlass extends StatelessWidget {
   /// 弹窗面 saturate 1.90＋brightness 1.05。
   final ColorFilter Function(Brightness brightness) colorFilter;
 
-  /// 白面渐变（按亮度取）。
-  final LinearGradient Function(Brightness brightness) gradient;
+  /// 白面渐变（按主题档位取：build 里把 token 的档位解析后传进来，
+  /// 见 [_barGradient]/[_solidGradient]）。
+  final LinearGradient Function(List<double> stops) gradient;
 
-  /// 边框色（按亮度取）。
-  final Color Function(Brightness brightness) borderColor;
+  /// 边框色（七套主题共用样图值，不分亮度）。
+  final Color borderColor;
 
   /// 圆角（不传时卡片 22、由调用方按样图给：卡片 20–24、胶囊 999、
   /// 弹窗 28、菜单 20）。
   final double? borderRadius;
 
-  /// 外阴影色（按亮度取，null 时不画阴影）。
-  final Color Function(Brightness brightness)? shadowColor;
+  /// 外阴影色（七套主题共用样图值，null 时不画阴影）。
+  final Color? shadowColor;
 
   final double shadowBlur;
 
@@ -147,56 +172,58 @@ class LiquidGlass extends StatelessWidget {
   static ColorFilter _solidColorFilter(Brightness brightness) =>
       ColorFilter.matrix(_saturationMatrix(1.90, 1.05));
 
-  /// 通用玻璃白面：浅色 `.62 / .22 / .12`、深色 `.20 / .07 / .04`
-  ///（135deg，三档停在 0 / 42% / 100%）。
-  static LinearGradient _barGradient(Brightness brightness) {
-    final stops = brightness == Brightness.dark
-        ? [0.20, 0.07, 0.04]
-        : [0.62, 0.22, 0.12];
+  /// 样图通用玻璃白面共享值（七套主题共用，不分亮度）。
+  static const List<double> sharedBarStops = [0.62, 0.22, 0.12];
+
+  /// 样图弹窗玻璃白面共享值（七套主题共用）。
+  static const List<double> sharedSolidStops = [0.94, 0.90];
+
+  /// 通用玻璃白面（135deg，三档停在 0 / 42% / 100%）：档位由调用方
+  /// 从主题 token 解析后传进来（七套新主题显式给样图共享值，
+  /// 旧主题为空时回落 [sharedBarStops]）。
+  static LinearGradient _barGradient(List<double> stops) {
     return LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       stops: const [0.0, 0.42, 1.0],
-      colors: [
-        for (final a in stops) Colors.white.withValues(alpha: a),
-      ],
+      colors: [for (final a in stops) Colors.white.withValues(alpha: a)],
     );
   }
 
-  /// 弹窗玻璃白面：浅色白 `.94 → #F6FAFE .90`、深色用当前主题深蓝两档
-  /// `.94 → .90`（深色底上白 .94 会整块发亮，必须用深蓝面）。
-  static LinearGradient _solidGradient(Brightness brightness) {
-    // 深色档要读主题 token，不能用静态值：调用方在 build 里传。
-    // 这里只处理浅色档；深色档由 [_solidGradientFor] 另算。
-    return const LinearGradient(
+  /// 弹窗玻璃白面（白 → #F6FAFE，两档停在 0 / 100%）：档位由调用方
+  /// 从主题 token 解析后传进来。深色档面用主题深蓝两档（见 build 里
+  /// 的处理，不走这里）。
+  static LinearGradient _solidGradient(List<double> stops) {
+    return LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
       colors: [
-        Color(0xF0FFFFFF),
-        Color(0xE6F6FAFE),
+        Colors.white.withValues(alpha: stops[0]),
+        const Color(0xFFF6FAFE)
+            .withValues(alpha: stops.length > 1 ? stops[1] : stops[0]),
       ],
     );
   }
 
-  static Color _barBorderColor(Brightness brightness) =>
-      brightness == Brightness.dark
-          ? Colors.white.withValues(alpha: 0.28)
-          : Colors.white.withValues(alpha: 0.65);
+  /// 通用玻璃边框（样图值，不分亮度）：白 .65。
+  static final Color _barBorderColor = Colors.white.withValues(alpha: 0.65);
 
-  static Color _solidBorderColor(Brightness brightness) =>
-      brightness == Brightness.dark
-          ? Colors.white.withValues(alpha: 0.28)
-          : Colors.white.withValues(alpha: 0.78);
+  /// 弹窗玻璃边框（样图值，不分亮度）：白 .78。
+  static final Color _solidBorderColor = Colors.white.withValues(alpha: 0.78);
 
-  static Color _barShadowColor(Brightness brightness) =>
-      brightness == Brightness.dark
-          ? Colors.black.withValues(alpha: 0.35)
-          : const Color(0x290D2642);
+  /// 通用玻璃外阴影（样图值，不分亮度）：
+  /// `0 10px 34px rgba(13,38,66,.16)`。
+  static const Color _barShadowColor = Color(0x290D2642);
 
-  static Color _solidShadowColor(Brightness brightness) =>
-      brightness == Brightness.dark
-          ? Colors.black.withValues(alpha: 0.40)
-          : const Color(0x4D081E3A);
+  /// 弹窗玻璃外阴影（样图值，不分亮度）：
+  /// `0 20px 48px rgba(8,30,58,.30)`。
+  static const Color _solidShadowColor = Color(0x4D081E3A);
+
+  /// 主题给的玻璃档位解析：给了且长度对就用它，否则回落样图共享值。
+  static List<double> _resolveStops(List<double>? stops, List<double> shared) {
+    if (stops == null || stops.length != shared.length) return shared;
+    return stops;
+  }
 
   /// 饱和＋亮度颜色矩阵（4×5 行主序）：先按 Rec.709 亮度算饱和，
   /// 再整体乘亮度。`saturation` 1 为原样，`brightness` 1 为原样。
@@ -238,22 +265,27 @@ class LiquidGlass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
-    final radius = BorderRadius.circular(
-      borderRadius ?? AppTokens.radiusLarge,
-    );
+    final radius = BorderRadius.circular(borderRadius ?? AppTokens.radiusLarge);
     final tokens = appThemeTokensOf(context);
-    // 深色档的弹窗面用当前主题深蓝两档（见 [solid] 注释）。
+    // 玻璃面档位走主题 token（七套新主题显式给样图共享值，
+    // 旧主题为空时回落共享值；长度不对时也回落共享值）。
+    final barStops = _resolveStops(tokens.glassBarStops, sharedBarStops);
+    final solidStops = _resolveStops(tokens.glassSolidStops, sharedSolidStops);
+    // 深色档的弹窗面用当前主题深蓝两档（见 [solid] 注释），
+    // 档位仍走主题的 solid 档。
     final surfaceGradient = solid && brightness == Brightness.dark
         ? LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              tokens.deepBlue.withValues(alpha: 0.94),
-              tokens.deepBlueLight.withValues(alpha: 0.90),
+              tokens.deepBlue.withValues(alpha: solidStops[0]),
+              tokens.deepBlueLight.withValues(
+                alpha: solidStops.length > 1 ? solidStops[1] : solidStops[0],
+              ),
             ],
           )
-        : gradient(brightness);
-    final shadow = shadowColor?.call(brightness);
+        : gradient(solid ? solidStops : barStops);
+    final shadow = shadowColor;
     return Container(
       margin: margin,
       decoration: BoxDecoration(
@@ -288,15 +320,14 @@ class LiquidGlass extends StatelessWidget {
               decoration: BoxDecoration(
                 gradient: surfaceGradient,
                 borderRadius: radius,
-                border: Border.all(
-                  color: borderColor(brightness),
-                  width: 1,
-                ),
+                border: Border.all(color: borderColor, width: 1),
               ),
               child: Stack(
                 children: [
                   // 顶部高光（样图 inset 顶光的等价做法：Flutter 没有 inset
                   // 阴影，用一层顶部渐白盖在面上；不另占布局）。
+                  // 七套主题共用白 .22，不分亮度（深色档 .12 太淡，
+                  // 是玻璃在深色底上看不见的原因之一）。
                   Positioned.fill(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
@@ -305,11 +336,7 @@ class LiquidGlass extends StatelessWidget {
                           end: Alignment.bottomCenter,
                           stops: const [0.0, 0.3],
                           colors: [
-                            Colors.white.withValues(
-                              alpha: brightness == Brightness.dark
-                                  ? 0.12
-                                  : 0.22,
-                            ),
+                            Colors.white.withValues(alpha: 0.22),
                             Colors.white.withValues(alpha: 0.0),
                           ],
                         ),
@@ -334,30 +361,24 @@ class LiquidGlass extends StatelessWidget {
   }
 }
 
-/// 置顶玻璃栏的高度（AppBar 高＋状态栏高）：各页滚动容器顶部内边距用它，
-/// 内容初始在栏下、往上滚时从玻璃下经过。
-double liquidGlassTopBarHeight(BuildContext context) =>
-    kToolbarHeight + MediaQuery.of(context).padding.top;
+/// 窄屏（手机）时 tab 页自己用 [LiquidGlassSliverAppBar] 画顶栏；
+/// 宽屏（桌面/平板）时顶栏由 [AppShell] 的标准 [LiquidGlassAppBar] 提供，
+/// tab 页不再另画顶栏（避免双栏）。
+/// 推入页（节点详情/订阅管理/登录/公告/分应用代理）是全屏页，
+/// 始终自己画 [LiquidGlassSliverAppBar]，不走这个判断。
+bool liquidGlassPageOwnsAppBar(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < AppTokens.navBreakpoint;
 
-/// 各页滚动容器的顶部内边距：玻璃栏高＋16（与页面边距一致）。
-EdgeInsets liquidGlassPageTopPadding(BuildContext context) =>
-    EdgeInsets.only(top: liquidGlassTopBarHeight(context) + 16);
-
-/// 各页滚动容器的底部内边距：窄屏要给悬浮玻璃底栏留出位置（栏高约 62＋
-/// 底边距 16＋呼吸 16≈94，取 96）；宽屏走左侧导航栏，不用留。
-EdgeInsets liquidGlassPageBottomPadding(BuildContext context) =>
-    MediaQuery.sizeOf(context).width < AppTokens.navBreakpoint
-        ? const EdgeInsets.only(bottom: 96)
-        : const EdgeInsets.only(bottom: 16);
-
-/// 常驻玻璃顶栏（0.1.62）：各页 AppBar 都用它，不再用深蓝实色 AppBar。
+/// 常驻玻璃顶栏（0.1.62，0.1.63 起只留给宽屏与扫码页）：标准 AppBar，
+/// 玻璃条盖满整个 AppBar 区域（含状态栏那一段），不再用深蓝实色 AppBar。
 ///
-/// 玻璃条盖满整个 AppBar 区域（含状态栏那一段），Scaffold 须开
-/// `extendBodyBehindAppBar: true`，内容才从玻璃下经过；各页滚动容器
-/// 顶部用 [liquidGlassPageTopPadding] 留出栏高。
+/// 0.1.63：窄屏 tab 页与推入页改走 pinned [LiquidGlassSliverAppBar]
+/// （内容在视口里从栏下滑过、被模糊，初始布局与 0.1.61 一致）；
+/// 这个标准 AppBar 不再配 `extendBodyBehindAppBar`（0.1.62 的做法把
+/// AppBar 高 double-count，首卡顶被顶到 152、留出 72dp 空地，见
+/// `031-invest/063-changes.md`），内容从栏下开始、不从玻璃下经过。
 /// 标题与图标色按亮度走：浅色用主题深蓝、深色用白（玻璃面上可读）。
-class LiquidGlassAppBar extends StatelessWidget
-    implements PreferredSizeWidget {
+class LiquidGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   const LiquidGlassAppBar({
     super.key,
     required this.title,
@@ -387,6 +408,58 @@ class LiquidGlassAppBar extends StatelessWidget
       actions: actions,
       leading: leading,
       centerTitle: centerTitle,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      foregroundColor: foreground,
+      iconTheme: IconThemeData(color: foreground),
+      actionsIconTheme: IconThemeData(color: foreground),
+      flexibleSpace: LiquidGlass.bar(borderRadius: 0),
+    );
+  }
+}
+
+/// 常驻玻璃顶栏（0.1.63，pinned Sliver 版）：窄屏 tab 页与推入页用它。
+///
+/// 玻璃背景放 flexibleSpace（[LiquidGlass.bar]，圆角 0 盖满栏区），
+/// 内容在视口里从栏下滑过、被模糊（就是折射效果）；初始布局与 0.1.61
+/// 一致（首卡在栏下 16，不用再留顶部内边距——栏本身占着视口顶部）。
+/// 标题与图标色按亮度走：浅色用主题深蓝、深色用白（玻璃面上可读）。
+class LiquidGlassSliverAppBar extends StatelessWidget {
+  const LiquidGlassSliverAppBar({
+    super.key,
+    required this.title,
+    this.actions,
+    this.leading,
+    this.centerTitle,
+    this.bottom,
+  });
+
+  final Widget title;
+
+  final List<Widget>? actions;
+
+  final Widget? leading;
+
+  final bool? centerTitle;
+
+  /// 栏下固定的一行（如节点页的搜索框）：随栏一起 pinned，
+  /// 列表从它下面开始滚、从它下面糊过。
+  final PreferredSizeWidget? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = appThemeTokensOf(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final foreground = dark ? Colors.white : tokens.deepBlue;
+    return SliverAppBar(
+      pinned: true,
+      title: title,
+      actions: actions,
+      leading: leading,
+      centerTitle: centerTitle,
+      bottom: bottom,
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
@@ -447,9 +520,7 @@ class LiquidGlassSegmented<T> extends StatelessWidget {
               alignment: count <= 1
                   ? Alignment.center
                   : Alignment(-1 + 2 * index / (count - 1), 0),
-              duration: reduceMotion
-                  ? Duration.zero
-                  : AppMotion.segmentThumb,
+              duration: reduceMotion ? Duration.zero : AppMotion.segmentThumb,
               curve: AppMotion.spring,
               child: FractionallySizedBox(
                 widthFactor: count == 0 ? 0 : 1 / count,
@@ -460,9 +531,7 @@ class LiquidGlassSegmented<T> extends StatelessWidget {
                     color: Colors.white.withValues(alpha: 0.92),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(
-                          0x330A2850,
-                        ).withValues(alpha: 0.20),
+                        color: const Color(0x330A2850).withValues(alpha: 0.20),
                         blurRadius: 12,
                         offset: const Offset(0, 4),
                       ),
@@ -567,9 +636,7 @@ Future<T?> showLiquidGlassMenu<T>({
             child: LiquidGlass.solid(
               borderRadius: 20,
               child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: screen.height - 16,
-                ),
+                constraints: BoxConstraints(maxHeight: screen.height - 16),
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(6),
                   child: Column(
@@ -584,19 +651,12 @@ Future<T?> showLiquidGlassMenu<T>({
                           )
                         else if (entry.title != null)
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(
-                              11,
-                              10,
-                              11,
-                              10,
-                            ),
+                            padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
                             child: Text(
                               entry.title!,
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurface,
+                                color: Theme.of(context).colorScheme.onSurface,
                               ),
                             ),
                           )
@@ -606,9 +666,7 @@ Future<T?> showLiquidGlassMenu<T>({
                             child: InkWell(
                               key: entry.key,
                               borderRadius: BorderRadius.circular(13),
-                              hoverColor: const Color(
-                                0x170B4DA2,
-                              ),
+                              hoverColor: const Color(0x170B4DA2),
                               onTap: () =>
                                   Navigator.of(context).pop(entry.value),
                               child: Padding(
@@ -645,151 +703,14 @@ Future<T?> showLiquidGlassMenu<T>({
         child: ScaleTransition(
           scale: Tween<double>(begin: 0.82, end: 1.0).animate(curved),
           child: SlideTransition(
-            position:
-                Tween<Offset>(
-                  begin: const Offset(0, -0.02),
-                  end: Offset.zero,
-                ).animate(curved),
+            position: Tween<Offset>(
+              begin: const Offset(0, -0.02),
+              end: Offset.zero,
+            ).animate(curved),
             child: child,
           ),
         ),
       );
     },
   );
-}
-
-/// 悬浮玻璃底栏胶囊（0.1.62）：窄屏导航用，替代 [BottomNavigationBar]。
-///
-/// 玻璃条面＋圆角 999，选中态是一块白片 thumb（白 .95→.55 渐变＋柔和
-/// 阴影），以 .6s 主弹簧滑到选中项下；未选/选中文字色按亮度走
-/// （浅色 `#33506b`／深蓝、深色 `#b9c9da`／白，与样图一致）。
-/// Scaffold 须开 `extendBody: true`，各页底部用
-/// [liquidGlassPageBottomPadding] 留出位置。
-class LiquidGlassBottomNav extends StatelessWidget {
-  const LiquidGlassBottomNav({
-    super.key,
-    required this.currentIndex,
-    required this.onTap,
-    required this.tabs,
-  });
-
-  final int currentIndex;
-
-  final ValueChanged<int> onTap;
-
-  /// 四个 tab（图标＋文案），与旧底栏同一份定义。
-  final List<({IconData icon, String label})> tabs;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = appThemeTokensOf(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final selectedColor = dark ? Colors.white : tokens.deepBlue;
-    final unselectedColor = dark
-        ? const Color(0xFFB9C9DA)
-        : const Color(0xFF33506B);
-    final count = tabs.length;
-    final reduceMotion = AppMotion.animationsDisabled(context);
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: LiquidGlass.bar(
-          borderRadius: 999,
-          padding: const EdgeInsets.all(6),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final thumbWidth = constraints.maxWidth / count;
-              return SizedBox(
-                height: 52,
-                child: Stack(
-                  children: [
-                    // 白片 thumb：滑到选中项下（.6s 主弹簧）。
-                    AnimatedAlign(
-                      alignment: count <= 1
-                          ? Alignment.center
-                          : Alignment(
-                              -1 + 2 * currentIndex / (count - 1),
-                              0,
-                            ),
-                      duration: reduceMotion
-                          ? Duration.zero
-                          : AppMotion.tabThumb,
-                      curve: AppMotion.spring,
-                      child: SizedBox(
-                        width: thumbWidth,
-                        height: 52,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(999),
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.white.withValues(alpha: 0.95),
-                                Colors.white.withValues(alpha: 0.55),
-                              ],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(
-                                  0x40082E63,
-                                ).withValues(alpha: 0.25),
-                                blurRadius: 18,
-                                offset: const Offset(0, 6),
-                              ),
-                              const BoxShadow(
-                                color: Colors.white,
-                                blurRadius: 0,
-                                offset: Offset(0, 1),
-                                spreadRadius: 0,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        for (var i = 0; i < count; i++)
-                          Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => onTap(i),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  AppIcon(
-                                    icon: tabs[i].icon,
-                                    size: AppIconSize.sm,
-                                    color: i == currentIndex
-                                        ? selectedColor
-                                        : unselectedColor,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    tabs[i].label,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: i == currentIndex
-                                          ? selectedColor
-                                          : unselectedColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
 }

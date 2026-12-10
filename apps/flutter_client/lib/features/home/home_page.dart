@@ -43,7 +43,7 @@ import '../../widgets/power_button.dart';
 /// 切换立即生效（失败回滚旧模式）。
 /// 流量口径写在界面上：限流按全部节点流量算（切片 10 改口径，旧“仅中转”已取消）。
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({super.key, required this.onGoToMe});
+  const HomePage({super.key, required this.onGoToMe, required this.appName});
 
   /// bundled 配置提示被用户关掉的持久化标志（SharedPreferences 键）。
   ///
@@ -54,6 +54,9 @@ class HomePage extends ConsumerStatefulWidget {
 
   /// 跳到“我的”页（绑定订阅）的回调。
   final VoidCallback onGoToMe;
+
+  /// 品牌名（窄屏 SliverAppBar 的标题；宽屏时顶栏由 AppShell 提供）。
+  final String appName;
 
   @override
   ConsumerState<HomePage> createState() => _HomePageState();
@@ -585,17 +588,20 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     // 0.1.27：背景收到导航壳（AppShell）统一画一次，这里不再自己包
     // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
-    // 0.1.62：顶栏是常驻玻璃条（Scaffold 开 extendBodyBehindAppBar），
-    // 列表顶部留出栏高＋16，内容往上滚时从玻璃下经过；底部窄屏
-    // 留出悬浮玻璃底栏的位置（见 [liquidGlassPageBottomPadding]）。
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        AppTokens.spacingMd,
-        liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
-        AppTokens.spacingMd,
-        0,
-      ).add(liquidGlassPageBottomPadding(context)),
-      children: [
+    // 0.1.63：顶栏是 pinned 玻璃 SliverAppBar（窄屏时页面自己画，
+    // 宽屏时顶栏由 AppShell 的标准 AppBar 提供），内容在视口里从栏下
+    // 滑过、被模糊；初始布局与 0.1.61 一致（首卡在栏下 16）。
+    // 0.1.62 的 extendBodyBehindAppBar＋顶部/底部内边距已撤
+    // （探针证实它把 AppBar 高 double-count，首卡顶被顶到 152）。
+    final narrow = liquidGlassPageOwnsAppBar(context);
+    return CustomScrollView(
+      slivers: [
+        if (narrow)
+          LiquidGlassSliverAppBar(title: Text(widget.appName)),
+        SliverPadding(
+          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
         // 远程配置状态条（切片 7）：拉不到配置时给一句提示，不静默；
         // 强制更新时拦住大开关（点开关弹升级说明）。
         // 强制更新提示（0.1.59）：标题与副标题完整显示、不省略——
@@ -915,6 +921,9 @@ class _HomePageState extends ConsumerState<HomePage> {
           onChanged: modeState.switching
               ? null
               : (value) => _onModeChanged({value}),
+        ),
+            ]),
+          ),
         ),
       ],
     );

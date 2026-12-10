@@ -58,7 +58,10 @@ import 'subscriptions_page.dart';
 /// 列表是 CustomScrollView + SliverFixedExtentList（行高固定 64，
 /// cacheExtent 500），行按内容 key 复用。
 class NodesPage extends ConsumerStatefulWidget {
-  const NodesPage({super.key});
+  const NodesPage({super.key, required this.appName});
+
+  /// 品牌名（窄屏嵌套 Scaffold 的 AppBar 标题；宽屏时顶栏由 AppShell 提供）。
+  final String appName;
 
   @override
   ConsumerState<NodesPage> createState() => _NodesPageState();
@@ -137,215 +140,215 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     final colorScheme = Theme.of(context).colorScheme;
     // 0.1.27：背景收到导航壳（AppShell）统一画一次，这里不再自己包
     // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
-    // 0.1.62：顶栏是常驻玻璃条（Scaffold 开 extendBodyBehindAppBar），
-    // 搜索框顶部留出栏高＋16，内容往上滚时从玻璃下经过。
-    return Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            AppTokens.spacingMd,
-            liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
-            AppTokens.spacingMd,
-            AppTokens.spacingMd,
-          ),
-          child: TextField(
-            controller: _searchController,
-            decoration: const InputDecoration(
-              prefixIcon: AppIcon(icon: AppIcons.search),
-              hintText: '搜索节点',
-              border: OutlineInputBorder(),
+    // 0.1.63：恢复 0.1.61 的 Column 结构（搜索框＋按钮行固定在上、
+    // 列表滚动、底行固定在下）；窄屏时顶栏用嵌套 Scaffold 的标准
+    // 玻璃 AppBar（不 extendBody），宽屏时顶栏由 AppShell 提供。
+    // 0.1.62 的 extendBodyBehindAppBar＋顶部内边距已撤。
+    // 注意：本页不用 SliverAppBar——固定搜索框＋按钮行＋底行三处
+    // 固定元素不适合单滚动视图，硬改会动布局；列表在栏下滚动，
+    // 不做栏下折射（首页/我的/设置与推入页有折射）。
+    final narrow = liquidGlassPageOwnsAppBar(context);
+    // 搜索框与按钮行（宽窄两路共用；窄屏时进 pinned 栏底，见下）。
+    final searchField = Padding(
+      padding: const EdgeInsets.all(AppTokens.spacingMd),
+      child: TextField(
+        controller: _searchController,
+        decoration: const InputDecoration(
+          prefixIcon: AppIcon(icon: AppIcons.search),
+          hintText: '搜索节点',
+          border: OutlineInputBorder(),
+        ),
+        onChanged: (value) => setState(() => _query = value.trim()),
+      ),
+    );
+    final buttonsRow = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppTokens.spacingMd),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              // 一键测速：开关开着走核心的真实端到端拨测（代理延迟）；
+              // 开关关着时 Windows 起测量核心、移动端走直连拨测
+              // （直连延迟，仅供参考），不动主开关；测速中禁用防重复点。
+              // 测速中时这按钮变“取消测速”（0.1.49）：点一下停掉本轮
+              // （在途的单次拨测等它回来，不硬杀），已测出的结果保留，
+              // 没测到的还是“未测速”；进度还显示在按钮文案里。
+              // 长按是“全部重测”（0.1.53）：不读组扫测 history，现拨
+              // 全部节点——慢，但是最新；点一下仍是复用组扫测的快路。
+              onLongPress: !hasNodes || structure.testing
+                  ? null
+                  : () async {
+                      final ok = await ref
+                          .read(nodesProvider.notifier)
+                          .testAllSpeeds(forceRetest: true);
+                      if (!ok && mounted) {
+                        final error = ref.read(nodesProvider).speedTestError;
+                        if (error != null) _showSnack(error);
+                      }
+                    },
+              onPressed: !hasNodes
+                  ? null
+                  : structure.testing
+                  ? () {
+                      ref.read(nodesProvider.notifier).cancelSpeedTest();
+                      _showSnack('已取消测速（在途的测完即停）');
+                    }
+                  : () async {
+                      final ok = await ref
+                          .read(nodesProvider.notifier)
+                          .testAllSpeeds();
+                      if (!ok && mounted) {
+                        final error = ref.read(nodesProvider).speedTestError;
+                        if (error != null) _showSnack(error);
+                      }
+                    },
+              icon: const AppIcon(icon: AppIcons.gauge),
+              label: Text(
+                structure.testing
+                    ? '取消测速 ${structure.tested}/${structure.total}'
+                    : '一键测速',
+              ),
             ),
-            onChanged: (value) => setState(() => _query = value.trim()),
+          ),
+          const SizedBox(width: AppTokens.spacingSm),
+          Expanded(
+            child: OutlinedButton.icon(
+              // 全部自动选择：延迟最低的可用节点；没测过先测一轮再选。
+              // 0.1.49 改名（原来叫“自动选择”）：作用是全局挑最快，
+              // 名字写清范围，免得误点；只在某一组里挑用组头的
+              // “自动选择”。
+              onPressed: !hasNodes || structure.testing
+                  ? null
+                  : () async {
+                      final ok = await ref
+                          .read(nodesProvider.notifier)
+                          .autoSelect();
+                      if (mounted) _afterAutoSelect(ok);
+                    },
+              icon: const AppIcon(icon: AppIcons.sparkles),
+              label: const Text('全部自动选择'),
+            ),
+          ),
+        ],
+      ),
+    );
+    // 提示横幅（宽屏时固定在列表上方；窄屏时是滚动 sliver，
+    // 随内容滚走——它们是条件横幅、高度可变，进不了固定高的栏底；
+    // 静止时位置与宽屏一致）。
+    final hintWidgets = <Widget>[
+      // 测速口径提示：两种口径（0.1.31：开关开着走核心的真实端到端
+      // 拨测＝代理延迟，开关关着时移动端走直连拨测＝直连延迟）；
+      // 没测过时讲清这一点，测完后写明上次几点测的、是什么口径，
+      // 失败的各是什么原因。
+      if (hasNodes)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spacingMd,
+            AppTokens.spacingXs,
+            AppTokens.spacingMd,
+            0,
+          ),
+          child: Text(
+            _speedHint(
+              nodes,
+              structure.testedAt,
+              structure.speedKind,
+              directFallback: structure.directFallback,
+            ),
+            style: TextStyle(
+              fontSize: 12,
+              color: appThemeTokensOf(context).secondaryText,
+            ),
           ),
         ),
-        Padding(
+      // 订阅地址刚被远程配置换过（切片 7）：顶部显示一句，点叉关掉。
+      if (structure.notice != null)
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(
+            AppTokens.spacingMd,
+            AppTokens.spacingXs,
+            AppTokens.spacingMd,
+            0,
+          ),
           padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spacingMd,
+            horizontal: AppTokens.spacingSm,
+            vertical: AppTokens.spacingXs,
+          ),
+          decoration: BoxDecoration(
+            // 提示横幅：香槟金浅底＋金色细线边框，文字走 onSurface。
+            color: tokens.gold.withValues(alpha: 0.10),
+            border: Border.all(color: tokens.gold.withValues(alpha: 0.45)),
+            borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
           ),
           child: Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
-                  // 一键测速：开关开着走核心的真实端到端拨测（代理延迟）；
-                  // 开关关着时 Windows 起测量核心、移动端走直连拨测
-                  // （直连延迟，仅供参考），不动主开关；测速中禁用防重复点。
-                  // 测速中时这按钮变“取消测速”（0.1.49）：点一下停掉本轮
-                  // （在途的单次拨测等它回来，不硬杀），已测出的结果保留，
-                  // 没测到的还是“未测速”；进度还显示在按钮文案里。
-                  // 长按是“全部重测”（0.1.53）：不读组扫测 history，现拨
-                  // 全部节点——慢，但是最新；点一下仍是复用组扫测的快路。
-                  onLongPress: !hasNodes || structure.testing
-                      ? null
-                      : () async {
-                          final ok = await ref
-                              .read(nodesProvider.notifier)
-                              .testAllSpeeds(forceRetest: true);
-                          if (!ok && mounted) {
-                            final error = ref
-                                .read(nodesProvider)
-                                .speedTestError;
-                            if (error != null) _showSnack(error);
-                          }
-                        },
-                  onPressed: !hasNodes
-                      ? null
-                      : structure.testing
-                      ? () {
-                          ref
-                              .read(nodesProvider.notifier)
-                              .cancelSpeedTest();
-                          _showSnack('已取消测速（在途的测完即停）');
-                        }
-                      : () async {
-                          final ok = await ref
-                              .read(nodesProvider.notifier)
-                              .testAllSpeeds();
-                          if (!ok && mounted) {
-                            final error = ref
-                                .read(nodesProvider)
-                                .speedTestError;
-                            if (error != null) _showSnack(error);
-                          }
-                        },
-                  icon: const AppIcon(icon: AppIcons.gauge),
-                  label: Text(
-                    structure.testing
-                        ? '取消测速 ${structure.tested}/${structure.total}'
-                        : '一键测速',
-                  ),
+                child: Text(
+                  structure.notice!,
+                  style: TextStyle(color: colorScheme.onSurface),
                 ),
               ),
-              const SizedBox(width: AppTokens.spacingSm),
-              Expanded(
-                child: OutlinedButton.icon(
-                  // 全部自动选择：延迟最低的可用节点；没测过先测一轮再选。
-                  // 0.1.49 改名（原来叫“自动选择”）：作用是全局挑最快，
-                  // 名字写清范围，免得误点；只在某一组里挑用组头的
-                  // “自动选择”。
-                  onPressed: !hasNodes || structure.testing
-                      ? null
-                      : () async {
-                          final ok = await ref
-                              .read(nodesProvider.notifier)
-                              .autoSelect();
-                          if (mounted) _afterAutoSelect(ok);
-                        },
-                  icon: const AppIcon(icon: AppIcons.sparkles),
-                  label: const Text('全部自动选择'),
-                ),
+              IconButton(
+                icon: const AppIcon(icon: AppIcons.x),
+                tooltip: '关闭提示',
+                onPressed: () =>
+                    ref.read(nodesProvider.notifier).dismissAddressNotice(),
               ),
             ],
           ),
         ),
-        // 测速口径提示：两种口径（0.1.31：开关开着走核心的真实端到端
-        // 拨测＝代理延迟，开关关着时移动端走直连拨测＝直连延迟）；
-        // 没测过时讲清这一点，测完后写明上次几点测的、是什么口径，
-        // 失败的各是什么原因。
-        if (hasNodes)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spacingMd,
-              AppTokens.spacingXs,
-              AppTokens.spacingMd,
-              0,
+      // 测速失败的原因与自动选择的解释常驻显示，
+      // 不只闪一下 SnackBar：用户回来看得到“为什么”。
+      if (structure.speedError != null)
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(
+            AppTokens.spacingMd,
+            AppTokens.spacingXs,
+            AppTokens.spacingMd,
+            0,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spacingSm,
+            vertical: AppTokens.spacingXs,
+          ),
+          decoration: BoxDecoration(
+            // 报错横幅：错误色浅底＋错误色细线边框，文字走错误色
+            //（与首页/我的页/登录页的 colorScheme.error 同一口径）。
+            color: colorScheme.error.withValues(alpha: 0.08),
+            border: Border.all(
+              color: colorScheme.error.withValues(alpha: 0.35),
             ),
-            child: Text(
-              _speedHint(
-                nodes,
-                structure.testedAt,
-                structure.speedKind,
-                directFallback: structure.directFallback,
-              ),
-              style: TextStyle(
-                fontSize: 12,
-                color: appThemeTokensOf(context).secondaryText,
-              ),
+            borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
+          ),
+          child: Text(
+            structure.speedError!,
+            style: TextStyle(color: colorScheme.error),
+          ),
+        ),
+      if (structure.reason != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spacingMd,
+            AppTokens.spacingXs,
+            AppTokens.spacingMd,
+            0,
+          ),
+          child: Text(
+            structure.reason!,
+            style: TextStyle(
+              fontSize: 12,
+              color: appThemeTokensOf(context).secondaryText,
             ),
           ),
-        // 订阅地址刚被远程配置换过（切片 7）：顶部显示一句，点叉关掉。
-        if (structure.notice != null)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.fromLTRB(
-              AppTokens.spacingMd,
-              AppTokens.spacingXs,
-              AppTokens.spacingMd,
-              0,
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingSm,
-              vertical: AppTokens.spacingXs,
-            ),
-            decoration: BoxDecoration(
-              // 提示横幅：香槟金浅底＋金色细线边框，文字走 onSurface。
-              color: tokens.gold.withValues(alpha: 0.10),
-              border: Border.all(
-                color: tokens.gold.withValues(alpha: 0.45),
-              ),
-              borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    structure.notice!,
-                    style: TextStyle(color: colorScheme.onSurface),
-                  ),
-                ),
-                IconButton(
-                  icon: const AppIcon(icon: AppIcons.x),
-                  tooltip: '关闭提示',
-                  onPressed: () =>
-                      ref.read(nodesProvider.notifier).dismissAddressNotice(),
-                ),
-              ],
-            ),
-          ),
-        // 测速失败的原因与自动选择的解释常驻显示，
-        // 不只闪一下 SnackBar：用户回来看得到“为什么”。
-        if (structure.speedError != null)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.fromLTRB(
-              AppTokens.spacingMd,
-              AppTokens.spacingXs,
-              AppTokens.spacingMd,
-              0,
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingSm,
-              vertical: AppTokens.spacingXs,
-            ),
-            decoration: BoxDecoration(
-              // 报错横幅：错误色浅底＋错误色细线边框，文字走错误色
-              //（与首页/我的页/登录页的 colorScheme.error 同一口径）。
-              color: colorScheme.error.withValues(alpha: 0.08),
-              border: Border.all(
-                color: colorScheme.error.withValues(alpha: 0.35),
-              ),
-              borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
-            ),
-            child: Text(
-              structure.speedError!,
-              style: TextStyle(color: colorScheme.error),
-            ),
-          ),
-        if (structure.reason != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spacingMd,
-              AppTokens.spacingXs,
-              AppTokens.spacingMd,
-              0,
-            ),
-            child: Text(
-              structure.reason!,
-              style: TextStyle(
-                fontSize: 12,
-                color: appThemeTokensOf(context).secondaryText,
-              ),
-            ),
-          ),
+        ),
+    ];
+    final content = Column(
+      children: [
+        searchField,
+        buttonsRow,
+        ...hintWidgets,
         const SizedBox(height: AppTokens.spacingXs),
         Expanded(
           child: _buildBody(
@@ -358,6 +361,55 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           ),
         ),
       ],
+    );
+    if (!narrow) return content;
+    // 窄屏：CustomScrollView + pinned 玻璃 SliverAppBar（搜索框＋按钮行
+    // 在栏底，随栏一起 pinned、固定在上）；提示横幅与列表是 sliver，
+    // 从栏下滚过、被栏底玻璃糊掉（就是折射效果；0.1.63 探针证实
+    // SliverAppBar flexibleSpace 的玻璃在内容滚过时确实糊，
+    // 前提是玻璃面有非零尺寸——见 LiquidGlass.bar 的 child 缺省）。
+    // 底行（共 N 个节点＋刷新／添加／管理）只在 loaded 态固定在底下。
+    // 0.1.61 对照：静止时搜索框顶 y＝栏底＋16、组头顶 y＝栏底＋16，
+    // 与原来 Column 版一致（见 nodes_page_test 布局测试）。
+    final loaded = structure.status == NodesStatus.loaded;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Column(
+        children: [
+          Expanded(
+            child: CustomScrollView(
+              // 结构签名作 key：节点集合变化时列表整体重建
+              //（与原来内层 CustomScrollView 同款做法）。
+              key: ValueKey(structure.keys),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(
+                AppTokens.listCacheExtent,
+              ),
+              slivers: [
+                LiquidGlassSliverAppBar(
+                  title: Text(widget.appName),
+                  bottom: PreferredSize(
+                    preferredSize: const Size.fromHeight(
+                      _nodesHeaderBottomHeight,
+                    ),
+                    child: Column(children: [searchField, buttonsRow]),
+                  ),
+                ),
+                for (final hint in hintWidgets) SliverToBoxAdapter(child: hint),
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: AppTokens.spacingXs),
+                ),
+                ..._buildBodySlivers(
+                  structure.status,
+                  structure.error,
+                  nodes,
+                  structure.failed,
+                ),
+              ],
+            ),
+          ),
+          if (loaded) _buildBottomRow(nodes, structure.updated),
+        ],
+      ),
     );
   }
 
@@ -457,7 +509,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     LatencyKind? speedKind, {
     required bool directFallback,
   }) {
-    const modes = '测速走核心的真实端到端拨测（代理延迟）；开关关着时 '
+    const modes =
+        '测速走核心的真实端到端拨测（代理延迟）；开关关着时 '
         'Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），'
         '拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。';
     if (testedAt == null) return modes;
@@ -465,11 +518,11 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     var text = kind == LatencyKind.direct
         ? directFallback
               ? '上次测速 ${_formatTime(testedAt)} · 直连延迟'
-                  '（核心未启动，本次为直连测量，仅供参考；开开关、等核心启动后再测为代理延迟）。'
+                    '（核心未启动，本次为直连测量，仅供参考；开开关、等核心启动后再测为代理延迟）。'
               : '上次测速 ${_formatTime(testedAt)} · 直连延迟'
-                  '（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。'
+                    '（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。'
         : '上次测速 ${_formatTime(testedAt)} · 代理延迟'
-            '（走核心的真实端到端拨测）。';
+              '（走核心的真实端到端拨测）。';
     // 0.1.53：复用的组扫测结果要写明——几个是组扫测的、最老是
     // 多久前测的（口径 http，比现拨的 https 低约一个往返）。
     final reused = nodes
@@ -483,7 +536,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           oldest = at;
         }
       }
-      text += '其中 ${reused.length} 个为核心后台组扫测结果'
+      text +=
+          '其中 ${reused.length} 个为核心后台组扫测结果'
           '（最老 ${_staleAgoText(oldest)}测的，口径是 http，比现拨低约一个往返）。';
     }
     final failed = nodes.where((n) => n.latencyFailed).toList();
@@ -505,9 +559,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 分流——主订阅链接进主订阅绑定，其它订阅链接往多订阅列表里
   /// 加一个（不顶掉旧的），节点链接加为单节点。
   /// 默认读未绑定态的框；失败态传它自己的框。
-  Future<void> _submitPastedLink([
-    TextEditingController? controller,
-  ]) async {
+  Future<void> _submitPastedLink([TextEditingController? controller]) async {
     final field = controller ?? _linkController;
     final link = field.text.trim();
     if (link.isEmpty) return;
@@ -598,13 +650,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                     const SizedBox(width: AppTokens.spacingSm),
                     OutlinedButton(
                       onPressed: () async {
-                        final pasted = await pasteClipboardInto(
-                          controller,
-                        );
+                        final pasted = await pasteClipboardInto(controller);
                         if (!pasted) {
-                          setDialogState(
-                            () => error = '剪贴板是空的，先复制链接再粘贴',
-                          );
+                          setDialogState(() => error = '剪贴板是空的，先复制链接再粘贴');
                         }
                       },
                       child: const Text('粘贴'),
@@ -628,10 +676,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                   Navigator.pop(dialogContext);
                   await _openScan();
                 },
-                icon: const AppIcon(
-                  icon: AppIcons.scan,
-                  size: AppIconSize.sm,
-                ),
+                icon: const AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
                 label: const Text('扫码'),
               ),
               TextButton(
@@ -687,6 +732,118 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     };
   }
 
+  /// 窄屏 pinned 栏底（搜索框＋按钮行）的固定高度（dp）：
+  /// 搜索 Padding(16)＋TextField(56)＋16＋按钮行(48)＝136。
+  /// 实测值（白天主题、文字缩放 1.0；见 nodes_page_test 布局测试，
+  /// 栏底实测高度与本常量不一致时测试即红）。
+  static const double _nodesHeaderBottomHeight = 136.0;
+
+  /// 窄屏的 body sliver（与 [_buildBody] 同状态、sliver 版）：
+  /// 未绑定／失败态的内容包进 SliverToBoxAdapter（外层 CustomScrollView
+  /// 本来就能滚）；加载态用 SliverFillRemaining 居中；loaded 态
+  /// 直接出分组 sliver（解析失败横幅在最前）。
+  /// 底行不在这里——它只在 loaded 态固定在 CustomScrollView 下面
+  ///（见 build 的 narrow 分支，[_buildBottomRow]）。
+  List<Widget> _buildBodySlivers(
+    NodesStatus status,
+    String? errorMessage,
+    List<Node> nodes,
+    int failedCount,
+  ) {
+    final filtered = _filter(nodes);
+    return switch (status) {
+      NodesStatus.initial => [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(AppTokens.spacingMd),
+            child: Column(children: _bindFormChildren()),
+          ),
+        ),
+      ],
+      NodesStatus.loading => const [
+        SliverFillRemaining(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: AppTokens.spacingSm),
+                Text('正在拉取订阅…'),
+              ],
+            ),
+          ),
+        ),
+      ],
+      NodesStatus.error => [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(AppTokens.spacingMd),
+            child: Column(
+              children: _errorChildren(errorMessage, nodes.isEmpty),
+            ),
+          ),
+        ),
+      ],
+      NodesStatus.loaded => [
+        if (failedCount > 0)
+          SliverToBoxAdapter(child: _buildFailedBanner(failedCount)),
+        if (filtered.isEmpty)
+          const SliverFillRemaining(child: Center(child: Text('没有符合条件的节点')))
+        else
+          ..._buildSubscriptionSlivers(filtered),
+      ],
+    };
+  }
+
+  /// 解析失败提示条（宽窄两路共用）。
+  Widget _buildFailedBanner(int failedCount) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spacingMd,
+        vertical: AppTokens.spacingXs,
+      ),
+      // 解析失败提示条：错误色浅底，文字走错误色。
+      color: colorScheme.error.withValues(alpha: 0.08),
+      child: Text(
+        '解析失败 $failedCount 个节点（已跳过，其余节点正常）',
+        style: TextStyle(color: colorScheme.error),
+      ),
+    );
+  }
+
+  /// 底行：共 N 个节点＋刷新／添加节点／管理订阅（宽窄两路共用；
+  /// 窄屏时固定在 CustomScrollView 下面，只在 loaded 态出现）。
+  Widget _buildBottomRow(List<Node> nodes, DateTime? lastUpdated) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spacingMd,
+        vertical: AppTokens.spacingXs,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '共 ${nodes.length} 个节点'
+              '${lastUpdated != null ? ' · 上次更新 ${_formatTime(lastUpdated)}' : ''}',
+              style: TextStyle(
+                fontSize: 12,
+                color: appThemeTokensOf(context).secondaryText,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => ref.read(nodesProvider.notifier).refresh(),
+            child: const Text('刷新'),
+          ),
+          TextButton(onPressed: _showAddNodeDialog, child: const Text('添加节点')),
+          TextButton(onPressed: _openSubscriptions, child: const Text('管理订阅')),
+        ],
+      ),
+    );
+  }
+
   /// 未绑定：粘贴订阅链接或单条节点链接的入口（主订阅链接进主订阅
   /// 绑定，其它订阅链接往多订阅列表里加，节点链接加为单节点，
   /// 见 [_submitPastedLink]）。
@@ -694,132 +851,136 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   Widget _buildBindForm() {
     return ListView(
       padding: const EdgeInsets.all(AppTokens.spacingMd),
-      children: [
-        const Text(
-          '绑定订阅后这里会列出节点',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 16),
+      children: _bindFormChildren(),
+    );
+  }
+
+  /// 未绑定表单的内容（宽窄两路共用；窄屏时进 SliverToBoxAdapter）。
+  List<Widget> _bindFormChildren() {
+    return [
+      const Text(
+        '绑定订阅后这里会列出节点',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 16),
+      ),
+      const SizedBox(height: AppTokens.spacingMd),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _linkController,
+              focusNode: _linkFocusNode,
+              decoration: const InputDecoration(
+                hintText: '粘贴订阅链接或单条节点链接',
+                border: OutlineInputBorder(),
+              ),
+              // 链接是 URL：键盘给 URL 布局；点“粘贴”按钮直接读剪贴板
+              // 填入（去首尾空白），不用只靠长按菜单。
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submitPastedLink(),
+              maxLines: 3,
+              minLines: 1,
+            ),
+          ),
+          const SizedBox(width: AppTokens.spacingSm),
+          OutlinedButton(
+            onPressed: () => _pasteInto(_linkController, _linkFocusNode),
+            child: const Text('粘贴'),
+          ),
+        ],
+      ),
+      const SizedBox(height: AppTokens.spacingSm),
+      FilledButton(onPressed: _submitPastedLink, child: const Text('添加')),
+      const SizedBox(height: AppTokens.spacingXs),
+      OutlinedButton.icon(
+        onPressed: _openScan,
+        icon: const AppIcon(icon: AppIcons.scan),
+        label: const Text('扫码添加'),
+      ),
+      const SizedBox(height: AppTokens.spacingXs),
+      OutlinedButton.icon(
+        onPressed: _openSubscriptions,
+        icon: const AppIcon(icon: AppIcons.layers),
+        label: const Text('管理订阅'),
+      ),
+      const SizedBox(height: AppTokens.spacingXs),
+      Text(
+        '链接只存本机，令牌进系统密钥库，不会明文保存。',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 12,
+          color: appThemeTokensOf(context).secondaryText,
         ),
-        const SizedBox(height: AppTokens.spacingMd),
+      ),
+    ];
+  }
+
+  Widget _buildError(String? errorMessage, bool noNodes) {
+    return ListView(
+      padding: const EdgeInsets.all(AppTokens.spacingMd),
+      children: _errorChildren(errorMessage, noNodes),
+    );
+  }
+
+  /// 失败态的内容（宽窄两路共用；窄屏时进 SliverToBoxAdapter）。
+  List<Widget> _errorChildren(String? errorMessage, bool noNodes) {
+    return [
+      Text(
+        errorMessage ?? '拉取失败',
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 16),
+      ),
+      const SizedBox(height: AppTokens.spacingMd),
+      FilledButton(
+        onPressed: () => ref.read(nodesProvider.notifier).refresh(),
+        child: const Text('重新拉取'),
+      ),
+      const SizedBox(height: AppTokens.spacingXs),
+      OutlinedButton.icon(
+        onPressed: _openSubscriptions,
+        icon: const AppIcon(icon: AppIcons.layers),
+        label: const Text('管理订阅'),
+      ),
+      // 绑定失败也可能落到这里：留粘贴入口，不用回退到别的页。
+      if (noNodes) ...[
+        const SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
+        const Text('或重新粘贴订阅链接：', textAlign: TextAlign.center),
+        const SizedBox(height: AppTokens.spacingXs),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: TextField(
-                controller: _linkController,
-                focusNode: _linkFocusNode,
+                controller: _errorLinkController,
+                focusNode: _errorLinkFocusNode,
                 decoration: const InputDecoration(
                   hintText: '粘贴订阅链接或单条节点链接',
                   border: OutlineInputBorder(),
                 ),
-                // 链接是 URL：键盘给 URL 布局；点“粘贴”按钮直接读剪贴板
-                // 填入（去首尾空白），不用只靠长按菜单。
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _submitPastedLink(),
+                onSubmitted: (_) => _submitPastedLink(_errorLinkController),
                 maxLines: 3,
                 minLines: 1,
               ),
             ),
             const SizedBox(width: AppTokens.spacingSm),
             OutlinedButton(
-              onPressed: () => _pasteInto(_linkController, _linkFocusNode),
+              onPressed: () =>
+                  _pasteInto(_errorLinkController, _errorLinkFocusNode),
               child: const Text('粘贴'),
             ),
           ],
         ),
         const SizedBox(height: AppTokens.spacingSm),
         FilledButton(
-          onPressed: _submitPastedLink,
+          onPressed: () => _submitPastedLink(_errorLinkController),
           child: const Text('添加'),
         ),
-        const SizedBox(height: AppTokens.spacingXs),
-        OutlinedButton.icon(
-          onPressed: _openScan,
-          icon: const AppIcon(icon: AppIcons.scan),
-          label: const Text('扫码添加'),
-        ),
-        const SizedBox(height: AppTokens.spacingXs),
-        OutlinedButton.icon(
-          onPressed: _openSubscriptions,
-          icon: const AppIcon(icon: AppIcons.layers),
-          label: const Text('管理订阅'),
-        ),
-        const SizedBox(height: AppTokens.spacingXs),
-        Text(
-          '链接只存本机，令牌进系统密钥库，不会明文保存。',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12,
-            color: appThemeTokensOf(context).secondaryText,
-          ),
-        ),
       ],
-    );
-  }
-
-  Widget _buildError(String? errorMessage, bool noNodes) {
-    return ListView(
-      padding: const EdgeInsets.all(AppTokens.spacingMd),
-      children: [
-        Text(
-          errorMessage ?? '拉取失败',
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16),
-        ),
-        const SizedBox(height: AppTokens.spacingMd),
-        FilledButton(
-          onPressed: () => ref.read(nodesProvider.notifier).refresh(),
-          child: const Text('重新拉取'),
-        ),
-        const SizedBox(height: AppTokens.spacingXs),
-        OutlinedButton.icon(
-          onPressed: _openSubscriptions,
-          icon: const AppIcon(icon: AppIcons.layers),
-          label: const Text('管理订阅'),
-        ),
-        // 绑定失败也可能落到这里：留粘贴入口，不用回退到别的页。
-        if (noNodes) ...[
-          const SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
-          const Text('或重新粘贴订阅链接：', textAlign: TextAlign.center),
-          const SizedBox(height: AppTokens.spacingXs),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _errorLinkController,
-                  focusNode: _errorLinkFocusNode,
-                  decoration: const InputDecoration(
-                    hintText: '粘贴订阅链接或单条节点链接',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.url,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) =>
-                      _submitPastedLink(_errorLinkController),
-                  maxLines: 3,
-                  minLines: 1,
-                ),
-              ),
-              const SizedBox(width: AppTokens.spacingSm),
-              OutlinedButton(
-                onPressed: () => _pasteInto(
-                  _errorLinkController,
-                  _errorLinkFocusNode,
-                ),
-                child: const Text('粘贴'),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTokens.spacingSm),
-          FilledButton(
-            onPressed: () => _submitPastedLink(_errorLinkController),
-            child: const Text('添加'),
-          ),
-        ],
-      ],
-    );
+    ];
   }
 
   Widget _buildList(
@@ -828,24 +989,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     DateTime? lastUpdated,
     String structureKeys,
   ) {
-    final colorScheme = Theme.of(context).colorScheme;
     final filtered = _filter(nodes);
     return Column(
       children: [
-        if (failedCount > 0)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingMd,
-              vertical: AppTokens.spacingXs,
-            ),
-            // 解析失败提示条：错误色浅底，文字走错误色。
-            color: colorScheme.error.withValues(alpha: 0.08),
-            child: Text(
-              '解析失败 $failedCount 个节点（已跳过，其余节点正常）',
-              style: TextStyle(color: colorScheme.error),
-            ),
-          ),
+        if (failedCount > 0) _buildFailedBanner(failedCount),
         Expanded(
           child: filtered.isEmpty
               ? const Center(child: Text('没有符合条件的节点'))
@@ -859,41 +1006,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                   slivers: _buildSubscriptionSlivers(filtered),
                 ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spacingMd,
-            vertical: AppTokens.spacingXs,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '共 ${nodes.length} 个节点'
-                  '${lastUpdated != null ? ' · 上次更新 ${_formatTime(lastUpdated)}' : ''}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: appThemeTokensOf(context).secondaryText,
-                  ),
-                ),
-              ),
-              TextButton(
-                onPressed: () => ref.read(nodesProvider.notifier).refresh(),
-                child: const Text('刷新'),
-              ),
-              TextButton(
-                onPressed: _showAddNodeDialog,
-                child: const Text('添加节点'),
-              ),
-              TextButton(
-                onPressed: _openSubscriptions,
-                child: const Text('管理订阅'),
-              ),
-            ],
-          ),
-        ),
-        // 0.1.62：底部留出悬浮玻璃底栏的位置（窄屏 96、宽屏 16），
-        // 否则这行底栏会被胶囊盖住。
-        SizedBox(height: liquidGlassPageBottomPadding(context).bottom),
+        _buildBottomRow(nodes, lastUpdated),
       ],
     );
   }
@@ -924,10 +1037,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         _groupNames.putIfAbsent(key, () => null);
       }
     }
-    return [
-      for (final key in order)
-        ..._buildGroupSlivers(key, groups[key]!),
-    ];
+    return [for (final key in order) ..._buildGroupSlivers(key, groups[key]!)];
   }
 
   /// 分组键：与 [NodesNotifier.subscriptionGroupKey] 同一个定义
@@ -1103,9 +1213,7 @@ class _GroupHeader extends ConsumerWidget {
     final autoSelectingGroup = testingGroup && testing.autoSelecting;
     // 任何一轮测速进行中（按钮禁用）。
     final testingAny =
-        testing.speed ||
-        testing.singleKey != null ||
-        testing.groupKey != null;
+        testing.speed || testing.singleKey != null || testing.groupKey != null;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -1136,8 +1244,7 @@ class _GroupHeader extends ConsumerWidget {
             ),
             if (refreshable)
               TextButton(
-                onPressed:
-                    (refreshing || testingAny) ? null : onRefreshGroup,
+                onPressed: (refreshing || testingAny) ? null : onRefreshGroup,
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1145,20 +1252,15 @@ class _GroupHeader extends ConsumerWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const AppIcon(
-                      icon: AppIcons.refresh,
-                      size: AppIconSize.sm,
-                    ),
+                    const AppIcon(icon: AppIcons.refresh, size: AppIconSize.sm),
                     const SizedBox(width: 4),
                     Text(refreshing ? '更新中…' : '更新'),
                   ],
                 ),
               ),
             TextButton(
-              onPressed:
-                  (testingAny || refreshing) ? null : onTestGroup,
-              onLongPress:
-                  (testingAny || refreshing) ? null : onRetestGroup,
+              onPressed: (testingAny || refreshing) ? null : onTestGroup,
+              onLongPress: (testingAny || refreshing) ? null : onRetestGroup,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1166,8 +1268,7 @@ class _GroupHeader extends ConsumerWidget {
               child: Text(testingGroup ? '测速中…' : '测速'),
             ),
             TextButton(
-              onPressed:
-                  (testingAny || refreshing) ? null : onAutoSelectGroup,
+              onPressed: (testingAny || refreshing) ? null : onAutoSelectGroup,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1284,8 +1385,9 @@ class _NodeRow extends ConsumerWidget {
             // 点一行选中该节点；测速失败的节点也能手动点（用户自己负责），
             // 只是自动选择永远不会选它。
             onTap: () async {
-              final ok =
-                  await ref.read(nodesProvider.notifier).selectNode(node);
+              final ok = await ref
+                  .read(nodesProvider.notifier)
+                  .selectNode(node);
               if (!ok && context.mounted) {
                 final reason = ref.read(nodesProvider).selectionReason;
                 if (reason != null) {
@@ -1295,39 +1397,84 @@ class _NodeRow extends ConsumerWidget {
               }
             },
             child: AnimatedContainer(
-            duration: AppMotion.state,
-            // 卡片横向内边距 8（圆圈往左靠，给名称留足空间）。
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingXs,
-              vertical: 6,
-            ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
-              border: Border.all(
-                color: isSelected ? primary : Colors.transparent,
-                width: 1.5,
+              duration: AppMotion.state,
+              // 卡片横向内边距 8（圆圈往左靠，给名称留足空间）。
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spacingXs,
+                vertical: 6,
               ),
-              color: isSelected
-                  ? primary.withValues(alpha: 0.08)
-                  : Colors.transparent,
-            ),
-            child: Row(
-              children: [
-                // 协议简称圆圈（0.1.48）：点圆圈弹节点详情弹窗（全名＋
-                // 地址/端口/出口 IP，各带复制）；点行其他位置照常选
-                // 节点。内层 InkWell 手势优先于行的 InkWell（与延迟
-                // 芯片、铅笔按钮同款做法），点圆圈不选中。
-                Tooltip(
-                  message: '查看节点详情',
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => _showNodeInfo(context, node),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
+                border: Border.all(
+                  color: isSelected ? primary : Colors.transparent,
+                  width: 1.5,
+                ),
+                color: isSelected
+                    ? primary.withValues(alpha: 0.08)
+                    : Colors.transparent,
+              ),
+              child: Row(
+                children: [
+                  // 协议简称圆圈（0.1.48）：点圆圈弹节点详情弹窗（全名＋
+                  // 地址/端口/出口 IP，各带复制）；点行其他位置照常选
+                  // 节点。内层 InkWell 手势优先于行的 InkWell（与延迟
+                  // 芯片、铅笔按钮同款做法），点圆圈不选中。
+                  Tooltip(
+                    message: '查看节点详情',
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => _showNodeInfo(context, node),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: theme.colorScheme.outline.withValues(
+                              alpha: 0.5,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          node.protocol.shortLabel,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: appThemeTokensOf(context).secondaryText,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppTokens.spacingXs),
+                  Expanded(
+                    // 名称单行硬截断（0.1.61 纠正：截断到哪就是哪，不加
+                    // 省略号——省略号本身也占空间；不折行、不挤占行高，
+                    // 行高固定 64，折行会被裁）。完整名字在长按菜单的
+                    // 标题栏里看全。
+                    child: Text(
+                      node.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(
+                        color: failed
+                            ? appThemeTokensOf(context).secondaryText
+                            : null,
+                      ),
+                    ),
+                  ),
+                  // IPv6 角标（0.1.41，③）：v6 节点（字面量地址或名字带
+                  // `-v6-`）在名字后挂一个小标记，v4 节点没有。
+                  if (isIPv6Node(node))
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
+                        borderRadius: BorderRadius.circular(4),
                         border: Border.all(
                           color: theme.colorScheme.outline.withValues(
                             alpha: 0.5,
@@ -1335,111 +1482,66 @@ class _NodeRow extends ConsumerWidget {
                         ),
                       ),
                       child: Text(
-                        node.protocol.shortLabel,
-                        textAlign: TextAlign.center,
+                        'IPv6',
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
                           color: appThemeTokensOf(context).secondaryText,
                         ),
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: AppTokens.spacingXs),
-                Expanded(
-                  // 名称单行硬截断（0.1.61 纠正：截断到哪就是哪，不加
-                  // 省略号——省略号本身也占空间；不折行、不挤占行高，
-                  // 行高固定 64，折行会被裁）。完整名字在长按菜单的
-                  // 标题栏里看全。
-                  child: Text(
-                    node.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(
-                      color: failed
-                          ? appThemeTokensOf(context).secondaryText
-                          : null,
-                    ),
-                  ),
-                ),
-                // IPv6 角标（0.1.41，③）：v6 节点（字面量地址或名字带
-                // `-v6-`）在名字后挂一个小标记，v4 节点没有。
-                if (isIPv6Node(node))
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(
-                        color: theme.colorScheme.outline.withValues(
-                          alpha: 0.5,
+                  // 出口 v6 徽标（0.1.46，P1-4 / P2-5）：测速后探测出的
+                  // 出口 v6 能力——有 ✓、没有 ✗、没测过（或测不出来）未知。
+                  // 只在已测出结果时挂（未知不占位置，列表不被没测过的
+                  // 徽标刷屏）；v4/v6 入站都可能有 v6 出口，徽标与上面
+                  // 的“IPv6 入站角标”是两回事（入站族 vs 出口能力）。
+                  if (node.ipv6Egress != NodeIPv6Egress.unknown)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: theme.colorScheme.outline.withValues(
+                            alpha: 0.5,
+                          ),
+                        ),
+                      ),
+                      child: Text(
+                        node.ipv6Egress == NodeIPv6Egress.hasIPv6
+                            ? '出口✓'
+                            : '出口✗',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: appThemeTokensOf(context).secondaryText,
                         ),
                       ),
                     ),
-                    child: Text(
-                      'IPv6',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: appThemeTokensOf(context).secondaryText,
-                      ),
-                    ),
+                  const SizedBox(width: AppTokens.spacingXs),
+                  // 延迟芯片可点：点一下只测这一个节点（测速中转圈）。
+                  // 行本身的 InkWell 是选中节点；芯片是内层 InkWell，
+                  // 点芯片只测速、不选中（手势仲裁内层优先）。
+                  _LatencyChip(
+                    node: node,
+                    latencyMs: latencyMs,
+                    latencyKind: latencyKind,
+                    failed: failed,
+                    failureReason: failureReason,
+                    testingThis: testingThis,
+                    testingAll: testingAll,
+                    stale: stale,
+                    latencyAt: latencyAt,
+                    latencyFromGroupHistory: latencyFromGroupHistory,
                   ),
-                // 出口 v6 徽标（0.1.46，P1-4 / P2-5）：测速后探测出的
-                // 出口 v6 能力——有 ✓、没有 ✗、没测过（或测不出来）未知。
-                // 只在已测出结果时挂（未知不占位置，列表不被没测过的
-                // 徽标刷屏）；v4/v6 入站都可能有 v6 出口，徽标与上面
-                // 的“IPv6 入站角标”是两回事（入站族 vs 出口能力）。
-                if (node.ipv6Egress != NodeIPv6Egress.unknown)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(
-                        color: theme.colorScheme.outline.withValues(
-                          alpha: 0.5,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      node.ipv6Egress == NodeIPv6Egress.hasIPv6
-                          ? '出口✓'
-                          : '出口✗',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: appThemeTokensOf(context).secondaryText,
-                      ),
-                    ),
-                  ),
-                const SizedBox(width: AppTokens.spacingXs),
-                // 延迟芯片可点：点一下只测这一个节点（测速中转圈）。
-                // 行本身的 InkWell 是选中节点；芯片是内层 InkWell，
-                // 点芯片只测速、不选中（手势仲裁内层优先）。
-                _LatencyChip(
-                  node: node,
-                  latencyMs: latencyMs,
-                  latencyKind: latencyKind,
-                  failed: failed,
-                  failureReason: failureReason,
-                  testingThis: testingThis,
-                  testingAll: testingAll,
-                  stale: stale,
-                  latencyAt: latencyAt,
-                  latencyFromGroupHistory: latencyFromGroupHistory,
-                ),
-                // 0.1.61：行尾铅笔已去掉，编辑走长按／右键菜单里的
-                // “编辑”（进的还是详情页，见 [_showNodeMenu]）。
-              ],
+                  // 0.1.61：行尾铅笔已去掉，编辑走长按／右键菜单里的
+                  // “编辑”（进的还是详情页，见 [_showNodeMenu]）。
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
     );
   }
 }
@@ -1504,9 +1606,7 @@ Future<void> _showNodeMenu(
       // 进详情页（原来铅笔点的就是这页）：地址、端口、协议等
       // 都能看、能改（小火箭同款）。
       await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => NodeDetailPage(node: node),
-        ),
+        MaterialPageRoute<void>(builder: (_) => NodeDetailPage(node: node)),
       );
     case 'speed':
       await ref.read(nodesProvider.notifier).testSingleSpeed(node);
@@ -1520,15 +1620,10 @@ Future<void> _showNodeMenu(
 /// 菜单“删除”：只有手动加的单节点能删（订阅里的节点是订阅的原文，
 /// 本地删了下次刷新又回来——没有“隐藏节点”的机制，本版不做假删除，
 /// 点了就明说）；单节点删之前二次确认（破坏性动作的老规矩）。
-Future<void> _deleteNode(
-  BuildContext context,
-  WidgetRef ref,
-  Node node,
-) async {
+Future<void> _deleteNode(BuildContext context, WidgetRef ref, Node node) async {
   if (node.subscriptionId != SingleNodeStore.singleNodesId) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('订阅里的节点不能单独删除，删订阅请去订阅页操作')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('订阅里的节点不能单独删除，删订阅请去订阅页操作')));
     return;
   }
   final ok = await showAppDialog<bool>(
@@ -1549,8 +1644,7 @@ Future<void> _deleteNode(
     ),
   );
   if (ok != true || !context.mounted) return;
-  final removed =
-      await ref.read(nodesProvider.notifier).removeSingleNode(node);
+  final removed = await ref.read(nodesProvider.notifier).removeSingleNode(node);
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text(removed ? '已删除「${node.name}」' : '删除失败')),
@@ -1563,9 +1657,8 @@ Future<void> _deleteNode(
 Future<void> _copyNodeLink(BuildContext context, Node node) async {
   final link = buildNodeLink(node);
   if (link == null) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('这个节点不支持复制链接')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('这个节点不支持复制链接')));
     return;
   }
   await Clipboard.setData(ClipboardData(text: link));
@@ -1687,12 +1780,12 @@ class _LatencyChip extends ConsumerWidget {
               ? '${_staleAgoText(latencyAt)}测的延迟（已过期），点一下重测'
               : latencyFromGroupHistory
               ? '组扫测结果：核心后台每 5 分钟测一次，'
-                  '${_staleAgoText(latencyAt)}测的（口径是 http，'
-                  '比现拨低约一个往返）；点一下只测这一个节点'
+                    '${_staleAgoText(latencyAt)}测的（口径是 http，'
+                    '比现拨低约一个往返）；点一下只测这一个节点'
               : latencyKind == LatencyKind.direct
-                  ? '直连延迟：开关未开时直连 TCP 握手量的，仅供参考；'
-                      '开开关后再测为代理延迟'
-                  : '代理延迟：走核心的真实端到端拨测'
+              ? '直连延迟：开关未开时直连 TCP 握手量的，仅供参考；'
+                    '开开关后再测为代理延迟'
+              : '代理延迟：走核心的真实端到端拨测'
         : failed
         ? failureReason != null
               ? '测速失败：$failureReason，点一下重测'

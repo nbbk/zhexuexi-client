@@ -54,9 +54,7 @@ Dio _fakeGitHubDio({
     InterceptorsWrapper(
       onRequest: (options, handler) {
         if (failWith != null) {
-          handler.reject(
-            DioException(requestOptions: options, type: failWith),
-          );
+          handler.reject(DioException(requestOptions: options, type: failWith));
           return;
         }
         if (options.path.contains('releases/latest')) {
@@ -96,15 +94,13 @@ Map<String, dynamic> _releaseJson({
   if (withApk) {
     assets.add({
       'name': 'app-arm64-v8a-release.apk',
-      'browser_download_url':
-          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/app-arm64-v8a-release.apk',
+      'browser_download_url': 'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/app-arm64-v8a-release.apk',
     });
   }
   if (withSha256) {
     assets.add({
       'name': 'app-arm64-v8a-release.apk.sha256',
-      'browser_download_url':
-          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/app-arm64-v8a-release.apk.sha256',
+      'browser_download_url': 'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/app-arm64-v8a-release.apk.sha256',
     });
   }
   return {'tag_name': tag, 'body': body, 'assets': assets};
@@ -133,8 +129,7 @@ Map<String, dynamic> _releaseJsonWindows({
   if (withApk) {
     assets.add({
       'name': 'app-arm64-v8a-release.apk',
-      'browser_download_url':
-          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/app-arm64-v8a-release.apk',
+      'browser_download_url': 'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/app-arm64-v8a-release.apk',
     });
   }
   String? zipName;
@@ -175,13 +170,11 @@ Map<String, dynamic> _releaseJsonWindows({
   if (withLegacyZip) {
     assets.add({
       'name': 'windows-1.2.3.zip',
-      'browser_download_url':
-          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip',
+      'browser_download_url': 'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip',
     });
     assets.add({
       'name': 'windows-1.2.3.zip.sha256',
-      'browser_download_url':
-          'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip.sha256',
+      'browser_download_url': 'https://github.com/nbbk/zhexuexi-client/releases/download/v1.2.3/windows-1.2.3.zip.sha256',
     });
   }
   return {'tag_name': tag, 'body': body, 'assets': assets};
@@ -191,11 +184,7 @@ Map<String, dynamic> _releaseJsonWindows({
 /// [resolveData] 回包。用来断言一次请求走了代理 Dio 还是直连 Dio。
 /// [failStatusCode] 非空时拒绝带上该状态码的 Response（407/404 等）。
 class _CountingDio {
-  _CountingDio({
-    this.failWith,
-    this.failStatusCode,
-    this.resolveData,
-  }) {
+  _CountingDio({this.failWith, this.failStatusCode, this.resolveData}) {
     dio = Dio();
     dio.interceptors.add(
       InterceptorsWrapper(
@@ -348,11 +337,11 @@ class _FakeZipExtractor implements ZipExtractor {
 /// 齐全的 staging 文件：exe＋dll＋data/flutter_assets＋包内 exe 哈希
 ///（哈希文件按 CI 的写法：大写 hex＋换行）。
 Map<String, List<int>> _fullStagingFiles() => {
-      '哲学系.exe': _exeBytes,
-      'flutter_windows.dll': utf8.encode('fake-dll'),
-      'data/flutter_assets/AssetManifest.json': utf8.encode('{}'),
-      '哲学系.exe.sha256': utf8.encode('${_exeSha256.toUpperCase()}\n'),
-    };
+  '哲学系.exe': _exeBytes,
+  'flutter_windows.dll': utf8.encode('fake-dll'),
+  'data/flutter_assets/AssetManifest.json': utf8.encode('{}'),
+  '哲学系.exe.sha256': utf8.encode('${_exeSha256.toUpperCase()}\n'),
+};
 
 /// 记数的 fake 更新脚本调起器：只记调了几次、最后一次传的脚本路径
 /// 与日志文件，不真起 powershell、不退出应用。
@@ -415,25 +404,28 @@ void main() {
       expect(compareSemver('0.9.9', '1.0.0'), lessThan(0));
     });
 
-    test('预发布：alpha < alpha.1 < alpha.beta < beta < beta.2 < beta.11 < rc.1 < 正式版', () {
-      const ordered = [
-        '1.0.0-alpha',
-        '1.0.0-alpha.1',
-        '1.0.0-alpha.beta',
-        '1.0.0-beta',
-        '1.0.0-beta.2',
-        '1.0.0-beta.11',
-        '1.0.0-rc.1',
-        '1.0.0',
-      ];
-      for (var i = 0; i < ordered.length - 1; i++) {
-        expect(
-          compareSemver(ordered[i], ordered[i + 1]),
-          lessThan(0),
-          reason: '${ordered[i]} 应小于 ${ordered[i + 1]}',
-        );
-      }
-    });
+    test(
+      '预发布：alpha < alpha.1 < alpha.beta < beta < beta.2 < beta.11 < rc.1 < 正式版',
+      () {
+        const ordered = [
+          '1.0.0-alpha',
+          '1.0.0-alpha.1',
+          '1.0.0-alpha.beta',
+          '1.0.0-beta',
+          '1.0.0-beta.2',
+          '1.0.0-beta.11',
+          '1.0.0-rc.1',
+          '1.0.0',
+        ];
+        for (var i = 0; i < ordered.length - 1; i++) {
+          expect(
+            compareSemver(ordered[i], ordered[i + 1]),
+            lessThan(0),
+            reason: '${ordered[i]} 应小于 ${ordered[i + 1]}',
+          );
+        }
+      },
+    );
   });
 
   group('GitHub Release JSON 解析', () {
@@ -456,8 +448,9 @@ void main() {
     });
 
     test('没有 .sha256 资产时 sha256Url 为 null（下载后走“无校验值”分支）', () {
-      final info =
-          GitHubUpdateSource.parseReleaseJson(_releaseJson(withSha256: false));
+      final info = GitHubUpdateSource.parseReleaseJson(
+        _releaseJson(withSha256: false),
+      );
       expect(info, isNotNull);
       expect(info!.sha256Url, isNull);
     });
@@ -665,9 +658,8 @@ void main() {
         name: '自托管',
         error: const UpdateException.notEnabled('尚未启用'),
       );
-      final result = await updaterWith(
-        sources: [github, selfHosted],
-      ).checkLatest();
+      final result = await updaterWith(sources: [github, selfHosted])
+          .checkLatest();
       expect(result.status, AppUpdateCheckStatus.available);
       expect(result.latest!.version, '1.2.3');
       expect(selfHosted.calls, 0);
@@ -676,9 +668,8 @@ void main() {
     test('主通道已是最新 → upToDate，备通道也不试', () async {
       final github = _StubSource(name: 'GitHub', info: info('1.0.0'));
       final selfHosted = _StubSource(name: '自托管', info: info('9.9.9'));
-      final result = await updaterWith(
-        sources: [github, selfHosted],
-      ).checkLatest();
+      final result = await updaterWith(sources: [github, selfHosted])
+          .checkLatest();
       expect(result.status, AppUpdateCheckStatus.upToDate);
       expect(result.currentVersion, '1.0.0');
       expect(selfHosted.calls, 0);
@@ -689,13 +680,9 @@ void main() {
         name: 'GitHub',
         error: const UpdateException.notFound('GitHub 上还没有 Release。'),
       );
-      final selfHosted = SelfHostedUpdateSource(
-        baseUrl: '',
-        versionPath: '',
-      );
-      final result = await updaterWith(
-        sources: [github, selfHosted],
-      ).checkLatest();
+      final selfHosted = SelfHostedUpdateSource(baseUrl: '', versionPath: '');
+      final result = await updaterWith(sources: [github, selfHosted])
+          .checkLatest();
       expect(result.status, AppUpdateCheckStatus.failed);
       expect(result.failures, hasLength(2));
       expect(result.failureMessage, contains('GitHub'));
@@ -711,9 +698,8 @@ void main() {
         name: '自托管',
         info: info('1.1.0', sourceName: '自托管'),
       );
-      final result = await updaterWith(
-        sources: [github, selfHosted],
-      ).checkLatest();
+      final result = await updaterWith(sources: [github, selfHosted])
+          .checkLatest();
       expect(result.status, AppUpdateCheckStatus.available);
       expect(result.latest!.sourceName, '自托管');
     });
@@ -731,9 +717,8 @@ void main() {
         name: '自托管',
         info: info('1.1.0', sourceName: '自托管'),
       );
-      final result = await updaterWith(
-        sources: [oss, github, selfHosted],
-      ).checkLatest();
+      final result = await updaterWith(sources: [oss, github, selfHosted])
+          .checkLatest();
       expect(result.status, AppUpdateCheckStatus.available);
       expect(result.latest!.sourceName, '自托管');
       expect(oss.calls, 1);
@@ -754,9 +739,8 @@ void main() {
         name: '自托管',
         error: const UpdateException.notEnabled('自托管更新通道尚未启用'),
       );
-      final result = await updaterWith(
-        sources: [oss, github, selfHosted],
-      ).checkLatest();
+      final result = await updaterWith(sources: [oss, github, selfHosted])
+          .checkLatest();
       expect(result.status, AppUpdateCheckStatus.failed);
       expect(result.failures, hasLength(3));
       expect(result.failureMessage, contains('阿里云 OSS'));
@@ -773,8 +757,10 @@ void main() {
       tmpDir = await Directory.systemTemp.createTemp('app-update-test-');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
-        request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+        request.response.headers.contentType = ContentType(
+          'application',
+          'octet-stream',
+        );
         request.response.add(_apkBytes);
         await request.response.close();
       });
@@ -914,24 +900,25 @@ void main() {
         proxiedDio: proxy.dio,
         directDio: direct.dio,
       );
-      final resp =
-          await http.get<Map<String, dynamic>>('https://example.com/x');
+      final resp = await http.get<Map<String, dynamic>>(
+        'https://example.com/x',
+      );
       expect(resp.data, {'ok': true});
       expect(proxy.calls, 1);
       expect(direct.calls, 0);
     });
 
     test('核心开着、代理连不上 → 同一请求重试一次直连', () async {
-      final proxy =
-          _CountingDio(failWith: DioExceptionType.connectionError);
+      final proxy = _CountingDio(failWith: DioExceptionType.connectionError);
       final direct = _CountingDio(resolveData: {'ok': true});
       final http = UpdateHttp(
         coreRunning: () => true,
         proxiedDio: proxy.dio,
         directDio: direct.dio,
       );
-      final resp =
-          await http.get<Map<String, dynamic>>('https://example.com/x');
+      final resp = await http.get<Map<String, dynamic>>(
+        'https://example.com/x',
+      );
       expect(resp.data, {'ok': true});
       expect(proxy.calls, 1);
       expect(direct.calls, 1);
@@ -945,8 +932,9 @@ void main() {
         proxiedDio: proxy.dio,
         directDio: direct.dio,
       );
-      final resp =
-          await http.get<Map<String, dynamic>>('https://example.com/x');
+      final resp = await http.get<Map<String, dynamic>>(
+        'https://example.com/x',
+      );
       expect(resp.data, {'ok': true});
       expect(proxy.calls, 0);
       expect(direct.calls, 1);
@@ -981,16 +969,16 @@ void main() {
         proxiedDio: proxy.dio,
         directDio: direct.dio,
       );
-      final resp =
-          await http.get<Map<String, dynamic>>('https://example.com/x');
+      final resp = await http.get<Map<String, dynamic>>(
+        'https://example.com/x',
+      );
       expect(resp.data, {'ok': true});
       expect(proxy.calls, 1);
       expect(direct.calls, 1);
     });
 
     test('GitHub 查版走代理：核心开着时 releases/latest 走代理 Dio', () async {
-      final proxy =
-          _CountingDio(resolveData: _releaseJson(withSha256: false));
+      final proxy = _CountingDio(resolveData: _releaseJson(withSha256: false));
       final direct = _CountingDio(resolveData: <String, dynamic>{});
       final source = GitHubUpdateSource(
         http: UpdateHttp(
@@ -1006,10 +994,8 @@ void main() {
     });
 
     test('GitHub 查版代理失败 → 回落直连，照样查到版', () async {
-      final proxy =
-          _CountingDio(failWith: DioExceptionType.connectionError);
-      final direct =
-          _CountingDio(resolveData: _releaseJson(withSha256: false));
+      final proxy = _CountingDio(failWith: DioExceptionType.connectionError);
+      final direct = _CountingDio(resolveData: _releaseJson(withSha256: false));
       final source = GitHubUpdateSource(
         http: UpdateHttp(
           coreRunning: () => true,
@@ -1032,8 +1018,10 @@ void main() {
       tmpDir = await Directory.systemTemp.createTemp('app-update-proxy-test-');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
-        request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+        request.response.headers.contentType = ContentType(
+          'application',
+          'octet-stream',
+        );
         request.response.add(_apkBytes);
         await request.response.close();
       });
@@ -1045,8 +1033,7 @@ void main() {
     });
 
     test('核心开着、代理下载连不上 → 回落直连下完，SHA 照旧核对', () async {
-      final proxy =
-          _CountingDio(failWith: DioExceptionType.connectionError);
+      final proxy = _CountingDio(failWith: DioExceptionType.connectionError);
       final apkUrl = 'http://127.0.0.1:${server.port}/app.apk';
       final updater = AppUpdater(
         sources: const [],
@@ -1109,10 +1096,7 @@ void main() {
       final closed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final deadPort = closed.port;
       await closed.close(force: true);
-      final http = UpdateHttp(
-        coreRunning: () => true,
-        proxyPort: deadPort,
-      );
+      final http = UpdateHttp(coreRunning: () => true, proxyPort: deadPort);
       final resp = await http.get<String>(
         'http://127.0.0.1:${target.port}/ping',
         options: Options(responseType: ResponseType.plain),
@@ -1132,8 +1116,10 @@ void main() {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
         hits++;
-        request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+        request.response.headers.contentType = ContentType(
+          'application',
+          'octet-stream',
+        );
         request.response.add(_apkBytes);
         await request.response.close();
       });
@@ -1145,11 +1131,11 @@ void main() {
     });
 
     UpdateReleaseInfo info(String version) => UpdateReleaseInfo(
-          version: version,
-          downloadUrl: 'http://127.0.0.1:${server.port}/app.apk',
-          sha256: _apkSha256,
-          sourceName: 'GitHub',
-        );
+      version: version,
+      downloadUrl: 'http://127.0.0.1:${server.port}/app.apk',
+      sha256: _apkSha256,
+      sourceName: 'GitHub',
+    );
 
     AppUpdater updaterWithStore(
       _MemoryPendingUpdateStore store, {
@@ -1189,8 +1175,7 @@ void main() {
       expect(hits, 1);
     });
 
-    test('文件丢了 → pendingInstall 返回 null，记录已清（再点就重新下载）',
-        () async {
+    test('文件丢了 → pendingInstall 返回 null，记录已清（再点就重新下载）', () async {
       final store = _MemoryPendingUpdateStore();
       final updater = updaterWithStore(store);
       final apk = await updater.download(info('1.2.3'));
@@ -1231,8 +1216,10 @@ void main() {
       tmpDir = await Directory.systemTemp.createTemp('app-update-reconcile-');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
-        request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+        request.response.headers.contentType = ContentType(
+          'application',
+          'octet-stream',
+        );
         request.response.add(_apkBytes);
         await request.response.close();
       });
@@ -1244,11 +1231,11 @@ void main() {
     });
 
     UpdateReleaseInfo info(String version) => UpdateReleaseInfo(
-          version: version,
-          downloadUrl: 'http://127.0.0.1:${server.port}/app.apk',
-          sha256: _apkSha256,
-          sourceName: 'GitHub',
-        );
+      version: version,
+      downloadUrl: 'http://127.0.0.1:${server.port}/app.apk',
+      sha256: _apkSha256,
+      sourceName: 'GitHub',
+    );
 
     AppUpdater updaterWithStore(
       _MemoryPendingUpdateStore store, {
@@ -1280,8 +1267,7 @@ void main() {
       expect(await apk.file.exists(), isFalse);
     });
 
-    test('更新待装时（本机比记录旧）→ 查版 available，文件保留、记录还在',
-        () async {
+    test('更新待装时（本机比记录旧）→ 查版 available，文件保留、记录还在', () async {
       final store = _MemoryPendingUpdateStore();
       final downloadUpdater = updaterWithStore(store, current: '1.0.0');
       final apk = await downloadUpdater.download(info('1.2.3'));
@@ -1340,18 +1326,20 @@ void main() {
   });
 
   group('更新状态管理：待安装入口（0.1.17）', () {
-    test('checkManual 有新版且已下载 → pendingReady 为真、fromManualCheck 为真',
-        () async {
-      final tmpDir =
-          await Directory.systemTemp.createTemp('app-update-provider-');
+    test('checkManual 有新版且已下载 → pendingReady 为真、fromManualCheck 为真', () async {
+      final tmpDir = await Directory.systemTemp.createTemp(
+        'app-update-provider-',
+      );
       addTearDown(() async {
         if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
       });
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen((request) async {
-        request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+        request.response.headers.contentType = ContentType(
+          'application',
+          'octet-stream',
+        );
         request.response.add(_apkBytes);
         await request.response.close();
       });
@@ -1385,17 +1373,15 @@ void main() {
         overrides: [appUpdaterProvider.overrideWithValue(updater)],
       );
       addTearDown(container.dispose);
-      final result =
-          await container.read(appUpdateProvider.notifier).checkManual();
+      final result = await container
+          .read(appUpdateProvider.notifier)
+          .checkManual();
       expect(result.status, AppUpdateCheckStatus.available);
       final state = container.read(appUpdateProvider);
       expect(state.pendingReady, isTrue);
       expect(state.pendingVersion, '1.2.3');
       expect(state.fromManualCheck, isTrue);
-      expect(
-        container.read(appUpdateProvider.notifier).pendingApk,
-        isNotNull,
-      );
+      expect(container.read(appUpdateProvider.notifier).pendingApk, isNotNull);
     });
 
     test('checkQuiet 有新版 → fromManualCheck 为假（启动安静查）', () async {
@@ -1429,19 +1415,22 @@ void main() {
   });
 
   group('GitHub Release JSON 解析（Windows，0.1.22；0.1.26 改应用内下载；0.1.27 改名 zhexuexi-*.zip；0.1.29 再改名 zhexuexi-windows-*.zip）', () {
-    test('精确匹配 zhexuexi-windows-<版本>.zip，openExternally 为假、带 zip 的 .sha256 地址', () {
-      final info = GitHubUpdateSource.parseReleaseJsonWindows(
-        _releaseJsonWindows(),
-      );
-      expect(info, isNotNull);
-      expect(info!.version, '1.2.3');
-      expect(info.downloadUrl, contains('zhexuexi-windows-1.2.3.zip'));
-      expect(info.openExternally, isFalse);
-      expect(info.sha256, isNull); // 文本还没拉，校验值先是 null
-      expect(info.sha256Url, contains('zhexuexi-windows-1.2.3.zip.sha256'));
-      expect(info.releaseNotes, '新版说明');
-      expect(info.sourceName, 'GitHub');
-    });
+    test(
+      '精确匹配 zhexuexi-windows-<版本>.zip，openExternally 为假、带 zip 的 .sha256 地址',
+      () {
+        final info = GitHubUpdateSource.parseReleaseJsonWindows(
+          _releaseJsonWindows(),
+        );
+        expect(info, isNotNull);
+        expect(info!.version, '1.2.3');
+        expect(info.downloadUrl, contains('zhexuexi-windows-1.2.3.zip'));
+        expect(info.openExternally, isFalse);
+        expect(info.sha256, isNull); // 文本还没拉，校验值先是 null
+        expect(info.sha256Url, contains('zhexuexi-windows-1.2.3.zip.sha256'));
+        expect(info.releaseNotes, '新版说明');
+        expect(info.sourceName, 'GitHub');
+      },
+    );
 
     test('没有精确名时兜底 zhexuexi-windows-*.zip；APK 资产不影响 Windows 解析', () {
       final info = GitHubUpdateSource.parseReleaseJsonWindows(
@@ -1529,9 +1518,10 @@ void main() {
 
     test('tag 缺失时返回 null', () {
       expect(
-        GitHubUpdateSource.parseReleaseJsonWindows(
-          {'tag_name': '', 'assets': []},
-        ),
+        GitHubUpdateSource.parseReleaseJsonWindows({
+          'tag_name': '',
+          'assets': [],
+        }),
         isNull,
       );
       expect(
@@ -1541,9 +1531,7 @@ void main() {
     });
 
     test('安卓解析不受影响：Windows JSON 里 APK 还在时安卓仍取 APK', () {
-      final info = GitHubUpdateSource.parseReleaseJson(
-        _releaseJsonWindows(),
-      );
+      final info = GitHubUpdateSource.parseReleaseJson(_releaseJsonWindows());
       expect(info, isNotNull);
       expect(info!.downloadUrl, contains('app-arm64-v8a-release.apk'));
       expect(info.openExternally, isFalse);
@@ -1572,10 +1560,7 @@ void main() {
       );
       final source = GitHubUpdateSource(
         windows: true,
-        http: UpdateHttp(
-          coreRunning: () => false,
-          directDio: counting.dio,
-        ),
+        http: UpdateHttp(coreRunning: () => false, directDio: counting.dio),
       );
       final info = await source.checkLatest();
       expect(info.version, '1.2.3');
@@ -1612,10 +1597,7 @@ void main() {
       );
       final source = GitHubUpdateSource(
         windows: true,
-        http: UpdateHttp(
-          coreRunning: () => false,
-          directDio: dio,
-        ),
+        http: UpdateHttp(coreRunning: () => false, directDio: dio),
       );
       final info = await source.checkLatest();
       expect(info.version, '1.2.3');
@@ -1649,8 +1631,7 @@ void main() {
             name: 'GitHub',
             info: const UpdateReleaseInfo(
               version: '1.2.3',
-              downloadUrl:
-                  'https://example.com/windows-1.2.3.zip',
+              downloadUrl: 'https://example.com/windows-1.2.3.zip',
               openExternally: true,
               sourceName: 'GitHub',
             ),
@@ -1664,8 +1645,9 @@ void main() {
     });
 
     test('openExternally 的信息调 download → 直接报不支持，不发请求', () async {
-      final tmpDir =
-          await Directory.systemTemp.createTemp('app-update-win-guard-');
+      final tmpDir = await Directory.systemTemp.createTemp(
+        'app-update-win-guard-',
+      );
       addTearDown(() async {
         if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
       });
@@ -1697,8 +1679,9 @@ void main() {
 
   group('Windows 应用内更新（0.1.26）：staging 校验与脚本生成', () {
     test('缺 exe / 缺 dll / 缺 data/flutter_assets 都报 install', () async {
-      final tmpDir =
-          await Directory.systemTemp.createTemp('app-update-win26-stage-');
+      final tmpDir = await Directory.systemTemp.createTemp(
+        'app-update-win26-stage-',
+      );
       addTearDown(() async {
         if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
       });
@@ -1727,10 +1710,7 @@ void main() {
       }
 
       final full = _fullStagingFiles();
-      await expectMissing(
-        Map.of(full)..remove('哲学系.exe'),
-        '哲学系.exe',
-      );
+      await expectMissing(Map.of(full)..remove('哲学系.exe'), '哲学系.exe');
       await expectMissing(
         Map.of(full)..remove('flutter_windows.dll'),
         'flutter_windows.dll',
@@ -1741,10 +1721,10 @@ void main() {
       );
     });
 
-    test('exe 哈希对上就过、对不上就报 install；哈希文件格式不对时不拦',
-        () async {
-      final tmpDir =
-          await Directory.systemTemp.createTemp('app-update-win26-hash-');
+    test('exe 哈希对上就过、对不上就报 install；哈希文件格式不对时不拦', () async {
+      final tmpDir = await Directory.systemTemp.createTemp(
+        'app-update-win26-hash-',
+      );
       addTearDown(() async {
         if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
       });
@@ -1780,15 +1760,10 @@ void main() {
       // 哈希文件是脏值（不是 64 位 hex）→ 不拿去比对，不拦更新。
       final dirty = Map.of(_fullStagingFiles())
         ..['哲学系.exe.sha256'] = utf8.encode('不是哈希\n');
-      await WindowsSelfUpdater.validateStaging(
-        await stagingWith(dirty),
-      );
+      await WindowsSelfUpdater.validateStaging(await stagingWith(dirty));
       // 没有哈希文件 → 只验文件齐全，也过。
-      final noSha = Map.of(_fullStagingFiles())
-        ..remove('哲学系.exe.sha256');
-      await WindowsSelfUpdater.validateStaging(
-        await stagingWith(noSha),
-      );
+      final noSha = Map.of(_fullStagingFiles())..remove('哲学系.exe.sha256');
+      await WindowsSelfUpdater.validateStaging(await stagingWith(noSha));
     });
 
     test('updater 脚本生成：等进程、备份、复制、回滚、拉起、自删都在', () {
@@ -1823,10 +1798,7 @@ void main() {
       expect(script, contains('cmd /c start'));
       expect(script, contains('--no-console'));
       expect(script, isNot(contains('Start-Process -FilePath')));
-      expect(
-        script,
-        contains(r'Remove-Item -LiteralPath $PSCommandPath'),
-      );
+      expect(script, contains(r'Remove-Item -LiteralPath $PSCommandPath'));
       // 0.1.31 加固：失败写标记＋拉起旧版、备份搬一半能搬回、
       // 每项重试 3 次、等进程按 PID＋exe 路径双重确认。
       expect(script, contains('Write-FailedMarker'));
@@ -1916,10 +1888,7 @@ void main() {
       // 0.1.31：脚本里带失败标记路径（失败时写标记、重开后应用读它）。
       expect(script, contains('update-1.2.3.failed'));
       // fake 调起器没真跑脚本：安装目录里的旧文件还在。
-      expect(
-        await File('${installDir.path}/old.txt').readAsString(),
-        'old',
-      );
+      expect(await File('${installDir.path}/old.txt').readAsString(), 'old');
       expect(
         await File('${tmpDir.path}/staging-1.2.3/哲学系.exe').exists(),
         isTrue,
@@ -1991,10 +1960,7 @@ void main() {
         ),
       );
       expect(runner.calls, 0);
-      expect(
-        await Directory('${tmpDir.path}/staging-1.2.3').exists(),
-        isFalse,
-      );
+      expect(await Directory('${tmpDir.path}/staging-1.2.3').exists(), isFalse);
     });
 
     test('staging 校验不过 → 脚本没调起', () async {
@@ -2004,9 +1970,7 @@ void main() {
       await expectLater(
         updaterWith(
           extractor: _FakeZipExtractor(
-            filesToWrite: {
-              'flutter_windows.dll': utf8.encode('fake-dll'),
-            },
+            filesToWrite: {'flutter_windows.dll': utf8.encode('fake-dll')},
           ),
           runner: runner,
         ).applyUpdate(zipFile: zip, version: '1.2.3'),
@@ -2045,31 +2009,15 @@ void main() {
       final runner = _FakeWindowsUpdateRunner();
       final zip = File('${tmpDir.path}/windows-1.2.3.zip');
       await zip.writeAsBytes(_zipBytes);
-      await Directory(
-        '${tmpDir.path}/staging-0.1.0',
-      ).create(recursive: true);
-      await File(
-        '${tmpDir.path}/updater-0.1.0.ps1',
-      ).writeAsString('old script');
-      await Directory(
-        '${tmpDir.path}/backup-0.1.0',
-      ).create(recursive: true);
-      await updaterWith(runner: runner).applyUpdate(
-        zipFile: zip,
-        version: '1.2.3',
-      );
-      expect(
-        await Directory('${tmpDir.path}/staging-0.1.0').exists(),
-        isFalse,
-      );
-      expect(
-        await File('${tmpDir.path}/updater-0.1.0.ps1').exists(),
-        isFalse,
-      );
-      expect(
-        await Directory('${tmpDir.path}/backup-0.1.0').exists(),
-        isFalse,
-      );
+      await Directory('${tmpDir.path}/staging-0.1.0').create(recursive: true);
+      await File('${tmpDir.path}/updater-0.1.0.ps1')
+          .writeAsString('old script');
+      await Directory('${tmpDir.path}/backup-0.1.0').create(recursive: true);
+      await updaterWith(runner: runner)
+          .applyUpdate(zipFile: zip, version: '1.2.3');
+      expect(await Directory('${tmpDir.path}/staging-0.1.0').exists(), isFalse);
+      expect(await File('${tmpDir.path}/updater-0.1.0.ps1').exists(), isFalse);
+      expect(await Directory('${tmpDir.path}/backup-0.1.0').exists(), isFalse);
       expect(runner.calls, 1);
     });
   });
@@ -2078,8 +2026,7 @@ void main() {
     late Directory tmpDir;
 
     setUp(() async {
-      tmpDir =
-          await Directory.systemTemp.createTemp('app-update-win34-');
+      tmpDir = await Directory.systemTemp.createTemp('app-update-win34-');
     });
 
     tearDown(() async {
@@ -2087,50 +2034,43 @@ void main() {
     });
 
     test('buildLaunchCommand：cmd /c start /min＋空标题＋powershell（0.1.39 加 -WindowStyle Hidden）', () {
-      const script = r'D:\Users\Documents\updates\updater-0.1.62.ps1';
-      expect(
-        PowerShellWindowsUpdateRunner.buildLaunchCommand(script),
-        [
-          'cmd.exe',
-          '/c',
-          'start',
-          '/min',
-          '',
-          'powershell',
-          '-WindowStyle',
-          'Hidden',
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-File',
-          script,
-        ],
-      );
+      const script = r'D:\Users\Documents\updates\updater-0.1.63.ps1';
+      expect(PowerShellWindowsUpdateRunner.buildLaunchCommand(script), [
+        'cmd.exe',
+        '/c',
+        'start',
+        '/min',
+        '',
+        'powershell',
+        '-WindowStyle',
+        'Hidden',
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        script,
+      ]);
     });
 
     test('buildLaunchCommand：带空格的脚本路径原样透传', () {
-      const script = r'C:\Users\John Doe\updates\updater-0.1.62.ps1';
-      final command =
-          PowerShellWindowsUpdateRunner.buildLaunchCommand(script);
+      const script = r'C:\Users\John Doe\updates\updater-0.1.63.ps1';
+      final command = PowerShellWindowsUpdateRunner.buildLaunchCommand(script);
       expect(command.last, script);
       // 标题占位仍在：start 不会把带空格的路径误读成标题。
       expect(command[4], '');
     });
 
     test('waitForLogFile：日志已在 → 立刻返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.62.log');
+      final log = File('${tmpDir.path}/update-0.1.63.log');
       await log.writeAsString('line1');
       final stopwatch = Stopwatch()..start();
-      expect(
-        await PowerShellWindowsUpdateRunner.waitForLogFile(log),
-        isTrue,
-      );
+      expect(await PowerShellWindowsUpdateRunner.waitForLogFile(log), isTrue);
       stopwatch.stop();
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
     });
 
     test('waitForLogFile：日志中途出现 → 返回 true', () async {
-      final log = File('${tmpDir.path}/update-0.1.62.log');
+      final log = File('${tmpDir.path}/update-0.1.63.log');
       final waiting = PowerShellWindowsUpdateRunner.waitForLogFile(
         log,
         timeout: const Duration(seconds: 2),
@@ -2141,7 +2081,7 @@ void main() {
     });
 
     test('waitForLogFile：日志一直不出现 → 超时返回 false', () async {
-      final log = File('${tmpDir.path}/update-0.1.62.log');
+      final log = File('${tmpDir.path}/update-0.1.63.log');
       final stopwatch = Stopwatch()..start();
       expect(
         await PowerShellWindowsUpdateRunner.waitForLogFile(
@@ -2154,10 +2094,9 @@ void main() {
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
     });
 
-    test('启动器：脚本跑起来（日志出现）→ 调起命令是 cmd/start、exit(0)',
-        () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.62.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.62.log');
+    test('启动器：脚本跑起来（日志出现）→ 调起命令是 cmd/start、exit(0)', () async {
+      final scriptPath = '${tmpDir.path}/updater-0.1.63.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.63.log');
       List<String>? launched;
       int? exitCode;
       final runner = PowerShellWindowsUpdateRunner(
@@ -2178,8 +2117,8 @@ void main() {
     });
 
     test('启动器：脚本没跑起来（日志一直不出现）→ 抛错、不退出', () async {
-      final scriptPath = '${tmpDir.path}/updater-0.1.62.ps1';
-      final logFile = File('${tmpDir.path}/update-0.1.62.log');
+      final scriptPath = '${tmpDir.path}/updater-0.1.63.ps1';
+      final logFile = File('${tmpDir.path}/update-0.1.63.log');
       var exitCalled = false;
       final runner = PowerShellWindowsUpdateRunner(
         isWindows: true,
@@ -2214,8 +2153,8 @@ void main() {
       final runner = PowerShellWindowsUpdateRunner(isWindows: false);
       await expectLater(
         runner.launchUpdaterAndExit(
-          'updater-0.1.62.ps1',
-          logFile: File('${tmpDir.path}/update-0.1.62.log'),
+          'updater-0.1.63.ps1',
+          logFile: File('${tmpDir.path}/update-0.1.63.log'),
         ),
         throwsA(
           isA<UpdateException>().having(
@@ -2230,13 +2169,13 @@ void main() {
     test('脚本生成：拉起新版走 cmd /c start＋--no-console＋按路径验进程（0.1.43）', () {
       final script = WindowsSelfUpdater.buildUpdaterScript(
         pid: 12345,
-        stagingDir: '${tmpDir.path}/staging-0.1.62',
+        stagingDir: '${tmpDir.path}/staging-0.1.63',
         installDir: '${tmpDir.path}/install',
         exeName: '哲学系.exe',
-        backupDir: '${tmpDir.path}/backup-0.1.62',
-        logFile: '${tmpDir.path}/update-0.1.62.log',
-        failedFile: '${tmpDir.path}/update-0.1.62.failed',
-        version: '0.1.62',
+        backupDir: '${tmpDir.path}/backup-0.1.63',
+        logFile: '${tmpDir.path}/update-0.1.63.log',
+        failedFile: '${tmpDir.path}/update-0.1.63.failed',
+        version: '0.1.63',
       );
       // 三处拉起都走 cmd /c start（拉起新版＋回滚两处），都不再用
       // Start-Process；标题写死 `zhexuexi update`（不能留空：PowerShell
@@ -2245,10 +2184,7 @@ void main() {
       // 会把标题当程序名——0.1.42 真机更新完弹“找不到文件
       // 'zhexuexi-update'”就是这么来的）。注释里也会提到这些词，
       // 所以按可执行行的完整形态断言。
-      expect(
-        'cmd /c start "zhexuexi update"'.allMatches(script).length,
-        3,
-      );
+      expect('cmd /c start "zhexuexi update"'.allMatches(script).length, 3);
       // 回归：旧的不含空格标题一个都不许留（带引号的旧标题形态）。
       // 上面已断言新标题形态一共三处（拉起新版＋回滚两处），注释里
       // 出现 `cmd /c start` 不带标题、不计入。
@@ -2300,24 +2236,13 @@ void main() {
       await Directory('${tmpDir.path}/staging-0.1.37').create();
       // 这些不动：失败标记与日志（启动时还要读标记弹原因）、backup
       // （留给下次更新准备时的 _cleanStale，它要留最新一份）。
-      await File('${tmpDir.path}/update-0.1.37.failed')
-          .writeAsString('failed');
-      await File('${tmpDir.path}/update-0.1.37.log')
-          .writeAsString('log');
+      await File('${tmpDir.path}/update-0.1.37.failed').writeAsString('failed');
+      await File('${tmpDir.path}/update-0.1.37.log').writeAsString('log');
       await Directory('${tmpDir.path}/backup-0.1.37').create();
       await WindowsSelfUpdater.cleanStaleUpdateFiles(updatesDir: tmpDir);
-      expect(
-        await File('${tmpDir.path}/updater-0.1.36.ps1').exists(),
-        isFalse,
-      );
-      expect(
-        await File('${tmpDir.path}/updater-0.1.37.ps1').exists(),
-        isFalse,
-      );
-      expect(
-        await File('${tmpDir.path}/updater-0.1.38.ps1').exists(),
-        isFalse,
-      );
+      expect(await File('${tmpDir.path}/updater-0.1.36.ps1').exists(), isFalse);
+      expect(await File('${tmpDir.path}/updater-0.1.37.ps1').exists(), isFalse);
+      expect(await File('${tmpDir.path}/updater-0.1.38.ps1').exists(), isFalse);
       expect(
         await Directory('${tmpDir.path}/staging-0.1.37').exists(),
         isFalse,
@@ -2326,14 +2251,8 @@ void main() {
         await File('${tmpDir.path}/update-0.1.37.failed').exists(),
         isTrue,
       );
-      expect(
-        await File('${tmpDir.path}/update-0.1.37.log').exists(),
-        isTrue,
-      );
-      expect(
-        await Directory('${tmpDir.path}/backup-0.1.37').exists(),
-        isTrue,
-      );
+      expect(await File('${tmpDir.path}/update-0.1.37.log').exists(), isTrue);
+      expect(await Directory('${tmpDir.path}/backup-0.1.37').exists(), isTrue);
     });
   });
 
@@ -2341,8 +2260,7 @@ void main() {
     late Directory tmpDir;
 
     setUp(() async {
-      tmpDir =
-          await Directory.systemTemp.createTemp('app-update-win31-fail-');
+      tmpDir = await Directory.systemTemp.createTemp('app-update-win31-fail-');
     });
 
     tearDown(() async {
@@ -2350,9 +2268,8 @@ void main() {
     });
 
     Future<void> writeMarker(String version, String content) async {
-      await File(
-        '${tmpDir.path}/update-$version.failed',
-      ).writeAsString(content);
+      await File('${tmpDir.path}/update-$version.failed')
+          .writeAsString(content);
     }
 
     test('没有标记时返回 null', () async {
@@ -2366,10 +2283,11 @@ void main() {
       await writeMarker(
         '0.1.30',
         '2026-12-01 01:19:00 v0.1.30 更新失败：备份旧版失败\n'
-        '日志：${tmpDir.path}/update-0.1.30.log\n',
+            '日志：${tmpDir.path}/update-0.1.30.log\n',
       );
-      final failure =
-          await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir);
+      final failure = await WindowsSelfUpdater.readUpdateFailure(
+        updatesDir: tmpDir,
+      );
       expect(failure, isNotNull);
       expect(failure!.version, '0.1.30');
       expect(failure.message, contains('备份旧版失败'));
@@ -2380,15 +2298,15 @@ void main() {
     test('多个标记时取目标版本最高的那个', () async {
       await writeMarker('0.1.29', '旧的失败');
       await writeMarker('0.1.30', '新的失败');
-      final failure =
-          await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir);
+      final failure = await WindowsSelfUpdater.readUpdateFailure(
+        updatesDir: tmpDir,
+      );
       expect(failure!.version, '0.1.30');
       expect(failure.message, contains('新的失败'));
     });
 
     test('文件名不合规矩、内容为空的标记跳过', () async {
-      await File('${tmpDir.path}/update-0.1.30.log')
-          .writeAsString('日志不是标记');
+      await File('${tmpDir.path}/update-0.1.30.log').writeAsString('日志不是标记');
       await File('${tmpDir.path}/random.failed').writeAsString('乱文件');
       await writeMarker('0.1.30', '   \n');
       expect(
@@ -2399,8 +2317,9 @@ void main() {
 
     test('清掉标记后不再读到', () async {
       await writeMarker('0.1.30', '失败原因');
-      final failure =
-          await WindowsSelfUpdater.readUpdateFailure(updatesDir: tmpDir);
+      final failure = await WindowsSelfUpdater.readUpdateFailure(
+        updatesDir: tmpDir,
+      );
       expect(failure, isNotNull);
       await WindowsSelfUpdater.clearUpdateFailure(failure!);
       expect(
@@ -2422,8 +2341,10 @@ void main() {
       tmpDir = await Directory.systemTemp.createTemp('app-update-win26-dl-');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
-        request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+        request.response.headers.contentType = ContentType(
+          'application',
+          'octet-stream',
+        );
         request.response.add(_zipBytes);
         await request.response.close();
       });
@@ -2435,21 +2356,20 @@ void main() {
     });
 
     UpdateReleaseInfo zipInfo({String? sha256}) => UpdateReleaseInfo(
-          version: '1.2.3',
-          downloadUrl: 'http://127.0.0.1:${server.port}/windows-1.2.3.zip',
-          sha256: sha256,
-          sourceName: 'GitHub',
-        );
+      version: '1.2.3',
+      downloadUrl: 'http://127.0.0.1:${server.port}/windows-1.2.3.zip',
+      sha256: sha256,
+      sourceName: 'GitHub',
+    );
 
     AppUpdater updater() => AppUpdater(
-          sources: const [],
-          currentVersionReader: () async => '1.0.0',
-          downloadDir: () async => tmpDir,
-        );
+      sources: const [],
+      currentVersionReader: () async => '1.0.0',
+      downloadDir: () async => tmpDir,
+    );
 
     test('校验对上 → 存为 windows-<版本>.zip，sha256Verified 为真', () async {
-      final downloaded =
-          await updater().download(zipInfo(sha256: _zipSha256));
+      final downloaded = await updater().download(zipInfo(sha256: _zipSha256));
       expect(downloaded.sha256Verified, isTrue);
       expect(downloaded.version, '1.2.3');
       expect(downloaded.file.path, endsWith('windows-1.2.3.zip'));
@@ -2498,8 +2418,10 @@ void main() {
       addTearDown(() => slow.close(force: true));
       slow.listen((request) async {
         try {
-          request.response.headers.contentType =
-              ContentType('application', 'octet-stream');
+          request.response.headers.contentType = ContentType(
+            'application',
+            'octet-stream',
+          );
           request.response.headers.contentLength = _zipBytes.length;
           request.response.add(_zipBytes.sublist(0, 10));
           await request.response.flush();
@@ -2515,8 +2437,7 @@ void main() {
       final future = updater().download(
         UpdateReleaseInfo(
           version: '1.2.3',
-          downloadUrl:
-              'http://127.0.0.1:${slow.port}/windows-1.2.3.zip',
+          downloadUrl: 'http://127.0.0.1:${slow.port}/windows-1.2.3.zip',
           sha256: _zipSha256,
           sourceName: 'GitHub',
         ),
@@ -2560,8 +2481,9 @@ void main() {
 
   group('Windows 应用内更新（0.1.26）：install 分支', () {
     test('zip 走自更新（版本号带过去）；没接自更新时报不支持', () async {
-      final tmpDir =
-          await Directory.systemTemp.createTemp('app-update-win26-inst-');
+      final tmpDir = await Directory.systemTemp.createTemp(
+        'app-update-win26-inst-',
+      );
       addTearDown(() async {
         if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
       });
@@ -2601,8 +2523,9 @@ void main() {
     });
 
     test('APK 仍走安装器，不受 Windows 自更新影响', () async {
-      final tmpDir =
-          await Directory.systemTemp.createTemp('app-update-win26-apk-');
+      final tmpDir = await Directory.systemTemp.createTemp(
+        'app-update-win26-apk-',
+      );
       addTearDown(() async {
         if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
       });

@@ -55,7 +55,10 @@ import '../../services/theme_notifier.dart';
 /// 存 shared_preferences，推送功能本身后续版本接入。其余开关都
 /// 真实生效。
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, required this.appName});
+
+  /// 品牌名（窄屏 SliverAppBar 的标题；宽屏时顶栏由 AppShell 提供）。
+  final String appName;
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
@@ -951,16 +954,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // （AppShell）的 GlassBackground 统一画，不再露 Scaffold 纯色底。
     // 0.1.27：背景收到导航壳统一画一次，这里不再自己包
     // GlassBackground——四个 tab 共用一层背景，不可能再不一致。
-    // 0.1.62：顶栏是常驻玻璃条，列表顶部留出栏高＋16；底部窄屏
-    // 留出悬浮玻璃底栏的位置（见 [liquidGlassPageBottomPadding]）。
-    return ListView(
-    padding: EdgeInsets.fromLTRB(
-      AppTokens.spacingMd,
-      liquidGlassTopBarHeight(context) + AppTokens.spacingMd,
-      AppTokens.spacingMd,
-      0,
-    ).add(liquidGlassPageBottomPadding(context)),
-    children: [
+    // 0.1.63：顶栏是 pinned 玻璃 SliverAppBar（窄屏时页面自己画，
+    // 宽屏时顶栏由 AppShell 的标准 AppBar 提供），内容在视口里从栏下
+    // 滑过、被模糊；初始布局与 0.1.61 一致（首卡在栏下 16）。
+    // 0.1.62 的 extendBodyBehindAppBar＋顶部/底部内边距已撤。
+    final narrow = liquidGlassPageOwnsAppBar(context);
+    return CustomScrollView(
+      slivers: [
+        if (narrow)
+          LiquidGlassSliverAppBar(title: Text(widget.appName)),
+        SliverPadding(
+          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
       const Text('常用设置', style: TextStyle(fontSize: 16)),
       const SizedBox(height: AppTokens.spacingXs),
       // 分流模式：与首页同一套 provider，改一处两处都变。
@@ -1321,7 +1327,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             : null,
         onTap: updateState.checking ? null : _checkAppUpdate,
       ),
-    ],
+            ]),
+          ),
+        ),
+      ],
     );
   }
 

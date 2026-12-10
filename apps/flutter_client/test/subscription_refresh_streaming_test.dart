@@ -297,7 +297,7 @@ void main() {
           // MaterialApp/Scaffold 在这里接不住 material_ui 的 SnackBar
           //（me_page_test 同款写法）。
           child: mui.MaterialApp(
-            home: mui.Scaffold(body: const MePage()),
+            home: mui.Scaffold(body: const MePage(appName: '哲学系')),
           ),
         ),
       );

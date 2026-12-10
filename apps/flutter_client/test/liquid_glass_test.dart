@@ -1,16 +1,14 @@
 // 0.1.62 液态玻璃测试：玻璃面参数、分段控件白片、玻璃菜单、
-// 玻璃弹窗、线稿标记 golden。
+// 玻璃弹窗。
 //
-// 注意：线稿标记 golden 首次生成（--update-goldens）后必须人工
-// 对照样图 `.orb` 的 SVG 肉眼验收（弧线走向、侧脸两笔、圆点位置），
-// 不得自动通过——golden 只是防回归，不证明像样图。
+// 注意：PNG Logo 测试在 test/power_button_logo_image_test.dart
+//（0.1.63 起大开关恢复真实 Logo 图，线稿标记 golden 已删）。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhexuexi_client/core/app_motion.dart';
 import 'package:zhexuexi_client/core/app_theme.dart';
 import 'package:zhexuexi_client/widgets/glass_card.dart';
 import 'package:zhexuexi_client/widgets/liquid_glass.dart';
-import 'package:zhexuexi_client/widgets/power_button.dart';
 
 Finder _liquidGlassFinder() => find.byType(LiquidGlass);
 
@@ -53,7 +51,7 @@ void main() {
       expect((decoration.border as Border).top.width, 1);
     });
 
-    testWidgets('通用面深色档：白面三档 .20/.07/.04＋白边 .28', (tester) async {
+    testWidgets('通用面深色档：与浅色共用白面三档 .62/.22/.12＋白边 .65', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppThemes.night.themeData,
@@ -65,13 +63,13 @@ void main() {
       expect(decoration, isNotNull);
       final gradient = decoration!.gradient as LinearGradient;
       expect(gradient.colors, [
-        Colors.white.withValues(alpha: 0.20),
-        Colors.white.withValues(alpha: 0.07),
-        Colors.white.withValues(alpha: 0.04),
+        Colors.white.withValues(alpha: 0.62),
+        Colors.white.withValues(alpha: 0.22),
+        Colors.white.withValues(alpha: 0.12),
       ]);
       expect(
         (decoration.border as Border).top.color,
-        Colors.white.withValues(alpha: 0.28),
+        Colors.white.withValues(alpha: 0.65),
       );
     });
 
@@ -87,8 +85,11 @@ void main() {
       expect(decoration, isNotNull);
       final gradient = decoration!.gradient as LinearGradient;
       expect(gradient.colors, [
-        const Color(0xF0FFFFFF),
-        const Color(0xE6F6FAFE),
+        // 0.94/0.90 是 double 档位（withValues 直传），不要写死 8 位
+        // 十六进制：0xF0=240/255=0.9412 ≠ 0.94，0xE6=230/255=0.9020
+        // ≠ 0.90，写死十六进制会在浮点精度上翻红。
+        Colors.white.withValues(alpha: 0.94),
+        const Color(0xFFF6FAFE).withValues(alpha: 0.90),
       ]);
       // 两档 alpha 都 ≥ 0.90：底下内容盖不住，只剩模糊色块。
       for (final color in gradient.colors) {
@@ -164,10 +165,7 @@ void main() {
       expect(selected, 'global');
       // 选中文字是主题深蓝（白片上可读）。
       final text = tester.widget<Text>(find.text('全局模式'));
-      expect(
-        text.style?.color,
-        AppThemes.day.tokens.deepBlue,
-      );
+      expect(text.style?.color, AppThemes.day.tokens.deepBlue);
     });
 
     testWidgets('禁用时点选无回调', (tester) async {
@@ -194,9 +192,7 @@ void main() {
   });
 
   group('玻璃菜单', () {
-    testWidgets('打开后是实面玻璃（白面 .94/.90），点项返回值、点栏外关掉', (
-      tester,
-    ) async {
+    testWidgets('打开后是实面玻璃（白面 .94/.90），点项返回值、点栏外关掉', (tester) async {
       String? result;
       await tester.pumpWidget(
         MaterialApp(
@@ -274,10 +270,8 @@ void main() {
               builder: (context) => TextButton(
                 onPressed: () => showAppDialog<void>(
                   context: context,
-                  builder: (context) => const AlertDialog(
-                    title: Text('标题'),
-                    content: Text('内容'),
-                  ),
+                  builder: (context) =>
+                      const AlertDialog(title: Text('标题'), content: Text('内容')),
                 ),
                 child: const Text('打开弹窗'),
               ),
@@ -297,83 +291,6 @@ void main() {
       expect(
         (decoration!.gradient as LinearGradient).colors[0].a,
         greaterThanOrEqualTo(0.90),
-      );
-    });
-  });
-
-  group('线稿标记 golden', () {
-    Future<void> pumpMark(
-      WidgetTester tester, {
-      required double size,
-      required Color arcColor,
-      required Color faceColor,
-      required Color background,
-    }) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            backgroundColor: background,
-            body: Center(
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: CustomPaint(
-                  painter: PowerMarkPainter(
-                    arcColor: arcColor,
-                    faceColor: faceColor,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-    }
-
-    Finder markFinder() => find.byWidgetPredicate(
-      (w) => w is CustomPaint && w.painter is PowerMarkPainter,
-    );
-
-    testWidgets('92px 浅色待机：深蓝弧＋深金脸', (tester) async {
-      await pumpMark(
-        tester,
-        size: 92,
-        arcColor: const Color(0xFF0B3D84),
-        faceColor: const Color(0xFF9C7C14),
-        background: const Color(0xFFFAF7F0),
-      );
-      await expectLater(
-        markFinder(),
-        matchesGoldenFile('goldens/power_mark_92_light_standby.png'),
-      );
-    });
-
-    testWidgets('92px 深色待机：冰白弧＋香槟金脸', (tester) async {
-      await pumpMark(
-        tester,
-        size: 92,
-        arcColor: const Color(0xFFF2F7FF),
-        faceColor: const Color(0xFFEEC362),
-        background: const Color(0xFF070F1C),
-      );
-      await expectLater(
-        markFinder(),
-        matchesGoldenFile('goldens/power_mark_92_dark_standby.png'),
-      );
-    });
-
-    testWidgets('92px 深色已连接：两色都变金色', (tester) async {
-      await pumpMark(
-        tester,
-        size: 92,
-        arcColor: const Color(0xFFEEC362),
-        faceColor: const Color(0xFFEEC362),
-        background: const Color(0xFF070F1C),
-      );
-      await expectLater(
-        markFinder(),
-        matchesGoldenFile('goldens/power_mark_92_dark_connected.png'),
       );
     });
   });
