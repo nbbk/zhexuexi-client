@@ -281,9 +281,6 @@ void main() {
       );
       await tester.tap(find.text('打开弹窗'));
       await tester.pump(const Duration(milliseconds: 600));
-      // 0.1.66：_DialogGlass 第一帧还没玻璃（post-frame 量到卡片后
-      // setState，第二帧玻璃才出现），多 pump 一次等它出来。
-      await tester.pump();
       expect(find.text('标题'), findsOneWidget);
       // 弹窗面是 LiquidGlass.solid（白面 .94/.90＋blur 48），
       // 不是 AlertDialog 自身的实色背景。

@@ -40,7 +40,6 @@ class RefractiveGlass extends StatefulWidget {
     this.frost = 0.35,
     this.tint = 1.0,
     this.solid = false,
-    this.dense = false,
     this.margin,
     this.padding,
   });
@@ -67,12 +66,6 @@ class RefractiveGlass extends StatefulWidget {
   /// [LiquidGlass.solid] 同款面；折射层仍在面下，透过 6% 的面
   /// 在边缘处看得见弯折）。false = 通用淡面。
   final bool solid;
-
-  /// true = 加实顶栏面（0.1.66）：深 navy 高不透明度（.92/.88）＋
-  /// 强霜化（frost 0.7），滑过去的内容糊到读不出来为止，仍保留
-  /// 玻璃感与边缘折射。只给 [LiquidGlassSliverAppBar] 用（内容从栏
-  /// 下滑过）；标准 AppBar（内容不从栏下过）不用。
-  final bool dense;
 
   final EdgeInsetsGeometry? margin;
 
@@ -167,16 +160,6 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
           child: widget.child,
         );
       }
-      // 0.1.66：加实顶栏（dense）在不支持折射的设备上同样走加实面，
-      // 不能退回通用淡面（.42）——淡面盖不住滑过去的内容。
-      if (widget.dense) {
-        return LiquidGlass.barDense(
-          borderRadius: widget.borderRadius,
-          margin: widget.margin,
-          padding: widget.padding,
-          child: widget.child,
-        );
-      }
       return LiquidGlass.bar(
         borderRadius: widget.borderRadius,
         margin: widget.margin,
@@ -187,15 +170,18 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     final radius = widget.borderRadius ?? 22.0;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    // solid 面 frost 0.6；dense 面（加实顶栏）frost 0.7，采样背景
-    // 更往面色靠，滑过去的字糊得更彻底。
-    final frost = widget.solid ? 0.6 : (widget.dense ? 0.7 : widget.frost);
-    // solid 面与 LiquidGlass.solid 同款（深色档用主题深 navy 两档，
-    // 0.1.66：不再用亮蓝的 deepBlue 两档——在夜晚底上是亮蓝平板，
-    // 跟主题不搭）；dense 面同款深 navy、档位略低（.92/.88）。
+    final frost = widget.solid ? 0.6 : widget.frost;
+    // solid 面与 LiquidGlass.solid 同款（深色档用主题深蓝两档）。
     final faceGradient = widget.solid
         ? (dark
-              ? LiquidGlass.darkNavyFaceGradient(tokens, 0.94, 0.90)
+              ? LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    tokens.deepBlue.withValues(alpha: 0.94),
+                    tokens.deepBlueLight.withValues(alpha: 0.90),
+                  ],
+                )
               : LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
@@ -204,9 +190,7 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
                     const Color(0xFFF6FAFE).withValues(alpha: 0.90),
                   ],
                 ))
-        : widget.dense
-            ? LiquidGlass.denseFaceGradient(tokens, dark)
-            : LinearGradient(
+        : LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             stops: const [0.0, 0.42, 1.0],
@@ -240,21 +224,13 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
             final w = constraints.maxWidth;
             final h = constraints.maxHeight;
             // 尺寸无界（如 Column 里没定高）：没法给 shader 传 uSize，
-            // 退回 blur 玻璃（solid 面退回 LiquidGlass.solid，dense 面
-            // 退回 LiquidGlass.barDense，同上）。
+            // 退回 blur 玻璃（solid 面退回 LiquidGlass.solid，同上）。
             if (w.isInfinite || h.isInfinite) {
               _shader?.dispose();
               _shader = null;
               _signature = '';
               if (widget.solid) {
                 return LiquidGlass.solid(
-                  borderRadius: radius,
-                  padding: widget.padding,
-                  child: widget.child,
-                );
-              }
-              if (widget.dense) {
-                return LiquidGlass.barDense(
                   borderRadius: radius,
                   padding: widget.padding,
                   child: widget.child,
@@ -289,27 +265,10 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
                     child: const SizedBox.expand(),
                   ),
                 ),
-                // 面：0.1.66——约束紧时（六个框的 Expanded＋定高、顶栏）
-                // 给显式宽高、撑满格子，不再按内容取尺寸（内容多宽面
-                // 多宽是 0.1.65 六个框大小不一的根因）；约束松时
-                // （弹窗）不给显式尺寸，面贴内容（弹窗贴内容收紧靠
-                // 里面的量卡片尺寸，见 showAppDialog 的 _DialogGlass）。
-                // alignment topCenter：内容顶对齐（六格数值顶距卡顶 17、
-                // 小字顶距卡顶 69 的钉死是顶对齐的槽位）、水平居中
-                // （数值在格内居中）；旧代码面按内容取尺寸、内容顶在
-                // 面顶，居中（center）会把短内容在纵向也居中、偏离
-                // 顶对齐的槽位。
-                // padding 要把 1px 边框也算进去（同 LiquidGlass 的
-                // 1px 补法：旧代码 Container 会把 BoxDecoration 边框
-                // 叠进内边距，内容顶距面顶是内边距＋1；本版面 Container
-                // 显式定高、边框不再参与尺寸，不补这 1px 六格数值顶距
-                // 卡顶会从 17 变成 16）。
+                // 面：只剩淡 tint＋边框＋顶部高光——折射挑效果，
+                // 不再靠奶白不透明度（0.1.64 的教训）。
                 Container(
-                  width: constraints.hasTightWidth ? w : null,
-                  height: constraints.hasTightHeight ? h : null,
-                  alignment: Alignment.topCenter,
-                  padding: (widget.padding ?? EdgeInsets.zero)
-                      .add(const EdgeInsets.all(1)),
+                  padding: widget.padding,
                   decoration: BoxDecoration(
                     gradient: faceGradient,
                     borderRadius: BorderRadius.circular(radius),
