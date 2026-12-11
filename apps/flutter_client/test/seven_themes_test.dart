@@ -3,7 +3,7 @@
 // 七套来自样图「液态玻璃 UI 样图」（检查 inspection_id
 // 18f7d645-5df5-4a32-b7b2-ef8ff8b5c788，底色取样图手机屏简化版）：
 // 湖光·渐变、落日·渐变、深夜·渐变、纯色·云白、纯色·雾蓝、纯色·深蓝、
-// 纯色·石墨。玻璃面七套共用样图共享值（白面 .62/.22/.12，弹窗 .94/.90）。
+// 纯色·石墨。玻璃面七套共用 0.1.64 值（白面 .42/.15/.08，弹窗 .94/.90）。
 // 设置页弹窗切换的 widget 覆盖在 test/settings_page_test.dart
 //（主题切换测试里追加七套用例）。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,19 +43,30 @@ void main() {
     });
 
     test('七套底色渐变与样图取样一致', () {
+      // 0.1.64：三套渐变调柔和（样图原值饱和 ×0.55、亮度向底色压缩，
+      // 色相不变；底色 background 不动，仍是样图原值第一档）。
       const expected = <String, List<Color>>{
-        'lake': [Color(0xFF8FD0FF), Color(0xFF4A9FE0), Color(0xFF2B6CB0)],
-        'sunset': [Color(0xFF3A2A5E), Color(0xFFC65A7A), Color(0xFFE8873A)],
-        'deep-night': [Color(0xFF050D1E), Color(0xFF082E63), Color(0xFF0A1F3D)],
+        'lake': [Color(0xFFA8CCE6), Color(0xFF8BB0CC), Color(0xFF7395B9)],
+        'sunset': [Color(0xFF3F3652), Color(0xFF8B5062), Color(0xFF9E693E)],
+        'deep-night': [Color(0xFF0B0F18), Color(0xFF142237), Color(0xFF111926)],
         'cloud-white': [Color(0xFFEEF1F4)],
         'mist-blue': [Color(0xFFAEC6DB)],
         'navy': [Color(0xFF082E63)],
         'graphite': [Color(0xFF232A32)],
       };
+      const backgrounds = <String, Color>{
+        'lake': Color(0xFF8FD0FF),
+        'sunset': Color(0xFF3A2A5E),
+        'deep-night': Color(0xFF050D1E),
+        'cloud-white': Color(0xFFEEF1F4),
+        'mist-blue': Color(0xFFAEC6DB),
+        'navy': Color(0xFF082E63),
+        'graphite': Color(0xFF232A32),
+      };
       for (final entry in expected.entries) {
         final theme = AppThemes.byId(entry.key);
         expect(theme.tokens.backgroundGradient, entry.value);
-        expect(theme.tokens.background, entry.value.first);
+        expect(theme.tokens.background, backgrounds[entry.key]);
       }
     });
 
@@ -83,7 +94,7 @@ void main() {
       }
     });
 
-    test('七套玻璃面共用样图共享值（.62/.22/.12，弹窗 .94/.90）', () {
+    test('七套玻璃面共用 0.1.64 值（.42/.15/.08，弹窗 .94/.90）', () {
       for (final id in [
         'lake',
         'sunset',
@@ -94,7 +105,9 @@ void main() {
         'graphite',
       ]) {
         final theme = AppThemes.byId(id);
-        expect(theme.tokens.glassBarStops, [0.62, 0.22, 0.12]);
+        // 通用面 0.1.64 往回收：0.1.63 样图值 [.62, .22, .12] 太奶；
+        // 弹窗面不动（.94/.90，弹窗要不透）。
+        expect(theme.tokens.glassBarStops, [0.42, 0.15, 0.08]);
         expect(theme.tokens.glassSolidStops, [0.94, 0.90]);
       }
     });

@@ -213,7 +213,7 @@ List<Color> _backgroundGradient(WidgetTester tester) {
 }
 
 /// 任意 GlassCard 有没有液态玻璃面。
-/// 0.1.63 起七套主题共用白面三档 .62/.22/.12、边框白 .65
+/// 0.1.64 起七套主题共用白面三档 .42/.15/.08、边框白 .45
 /// （见 LiquidGlass.sharedBarStops 与 _barBorderColor），不再分亮度；
 /// 白天与夜晚的卡片面完全相同，亮度只影响底下的背景。
 bool _hasGlassCardFill(WidgetTester tester) {
@@ -227,11 +227,11 @@ bool _hasGlassCardFill(WidgetTester tester) {
       final colors = gradient.colors;
       final border = decoration.border;
       if (colors.length == 3 &&
-          colors[0] == Colors.white.withValues(alpha: 0.62) &&
-          colors[1] == Colors.white.withValues(alpha: 0.22) &&
-          colors[2] == Colors.white.withValues(alpha: 0.12) &&
+          colors[0] == Colors.white.withValues(alpha: 0.42) &&
+          colors[1] == Colors.white.withValues(alpha: 0.15) &&
+          colors[2] == Colors.white.withValues(alpha: 0.08) &&
           border is Border &&
-          border.top.color == Colors.white.withValues(alpha: 0.65)) {
+          border.top.color == Colors.white.withValues(alpha: 0.45)) {
         return true;
       }
     }

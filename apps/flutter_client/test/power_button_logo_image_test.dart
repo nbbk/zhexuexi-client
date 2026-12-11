@@ -1,9 +1,17 @@
 // 0.1.63：大开关恢复 PNG 真实 Logo（[_PowerButtonLogo]，底图＋三道弧
 // 分层图，颜色跟随主题配置），0.1.62 的线稿版已撤。
+// 0.1.64：关态恢复 0.1.61 的置灰——整个 Logo（脸＋三道弧）包
+// Opacity(0.45)＋Rec.709 去色矩阵（ColorFiltered），只剩淡灰轮廓；
+// 开态全彩亮金不动。尺寸比例不动（size 48、logoScale 1.2、
+// offArcAlpha 0.25）。
 //
 // 断言 Image 图层的 asset 与着色（弧 color＝arcColor、底图 color＝
-// faceColor），关态弧层压暗 Opacity(0.25)、开态无压暗；
+// faceColor），关态弧层压暗 Opacity(0.25)、整层再包 Opacity(0.45)＋
+// ColorFiltered 去色，开态无压暗、无去色；
 // golden 是 48px 的待机／开态 × 白天／夜晚共 4 张。
+// 注意：0.1.64 改了关态渲染，关态两张 golden 须 --update-goldens 重拍
+// 后再人工对照验收（灰的、但认得出哲人侧脸＋三道弧），不得自动通过——
+// golden 只是防回归，不证明像 Logo。
 //
 // 注意：golden 首次生成（--update-goldens）后必须人工对照
 // assets/logo/logo.png 肉眼验收（金色哲人侧脸＋三道信号弧、
@@ -66,6 +74,13 @@ Map<String, Image> _imagesByAsset(WidgetTester tester) {
 Finder _opacity025Finder() =>
     find.byWidgetPredicate((w) => w is Opacity && w.opacity == 0.25);
 
+Finder _opacity045Finder() =>
+    find.byWidgetPredicate((w) => w is Opacity && w.opacity == 0.45);
+
+/// 关态整层去色：底图与弧层都在一个 ColorFiltered 祖先之下
+///（去色矩阵本身没有公开读值口径，只断言 ColorFiltered 在、不在）。
+Finder _colorFilteredFinder() => find.byType(ColorFiltered);
+
 void main() {
   group('PNG Logo 图层着色', () {
     testWidgets('白天待机：深蓝弧＋深金脸，弧压暗 0.25', (tester) async {
@@ -81,7 +96,8 @@ void main() {
       for (final asset in _arcAssets) {
         expect(images[asset]!.color, _dayArc);
       }
-      // 弧层包在 Opacity(0.25) 里，底图不压暗。
+      // 弧层包在 Opacity(0.25) 里；整个 Logo（底图＋弧）再包一层
+      // Opacity(0.45)＋ColorFiltered 去色（0.1.64 恢复 0.1.61 置灰）。
       final arcFinder = find.byWidgetPredicate(
         (w) =>
             w is Image &&
@@ -101,6 +117,22 @@ void main() {
       expect(
         find.ancestor(of: baseFinder, matching: _opacity025Finder()),
         findsNothing,
+      );
+      expect(
+        find.ancestor(of: baseFinder, matching: _opacity045Finder()),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(of: arcFinder, matching: _opacity045Finder()),
+        findsWidgets,
+      );
+      expect(
+        find.ancestor(of: baseFinder, matching: _colorFilteredFinder()),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(of: arcFinder, matching: _colorFilteredFinder()),
+        findsWidgets,
       );
       // Logo 是图片层，没有任何手绘 CustomPaint（MaterialApp 的
       // DEBUG 横幅本身就是一个 CustomPaint，只查图标子树内）。
@@ -127,6 +159,15 @@ void main() {
       }
       expect(
         find.ancestor(of: find.byType(Image), matching: _opacity025Finder()),
+        findsNothing,
+      );
+      // 开态全彩：没有 0.45 变暗、没有去色。
+      expect(
+        find.ancestor(of: find.byType(Image), matching: _opacity045Finder()),
+        findsNothing,
+      );
+      expect(
+        find.ancestor(of: find.byType(Image), matching: _colorFilteredFinder()),
         findsNothing,
       );
       // Logo 是图片层，没有任何手绘 CustomPaint（MaterialApp 的
@@ -164,6 +205,26 @@ void main() {
         find.ancestor(of: arcFinder, matching: _opacity025Finder()),
         findsWidgets,
       );
+      // 整个 Logo 再包 Opacity(0.45)＋ColorFiltered 去色
+      // （0.1.64 恢复 0.1.61 置灰）。
+      final baseFinder = find.byWidgetPredicate(
+        (w) =>
+            w is Image &&
+            w.image is AssetImage &&
+            (w.image as AssetImage).assetName == _baseAsset,
+      );
+      expect(
+        find.ancestor(of: baseFinder, matching: _opacity045Finder()),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(of: arcFinder, matching: _opacity045Finder()),
+        findsWidgets,
+      );
+      expect(
+        find.ancestor(of: baseFinder, matching: _colorFilteredFinder()),
+        findsOneWidget,
+      );
       // Logo 是图片层，没有任何手绘 CustomPaint（MaterialApp 的
       // DEBUG 横幅本身就是一个 CustomPaint，只查图标子树内）。
       expect(
@@ -190,6 +251,15 @@ void main() {
       }
       expect(
         find.ancestor(of: find.byType(Image), matching: _opacity025Finder()),
+        findsNothing,
+      );
+      // 开态全彩：没有 0.45 变暗、没有去色。
+      expect(
+        find.ancestor(of: find.byType(Image), matching: _opacity045Finder()),
+        findsNothing,
+      );
+      expect(
+        find.ancestor(of: find.byType(Image), matching: _colorFilteredFinder()),
         findsNothing,
       );
       // Logo 是图片层，没有任何手绘 CustomPaint（MaterialApp 的

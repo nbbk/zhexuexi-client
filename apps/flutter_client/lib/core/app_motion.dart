@@ -173,7 +173,9 @@ Future<T?> showAppDialog<T>({
     transitionDuration: duration,
     pageBuilder: (context, animation, secondaryAnimation) {
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        // 0.1.64：水平边距回 0.1.61 的 40（AlertDialog 默认 inset；
+        // 0.1.62 改成 24 后窄屏弹窗比原来宽 32dp）。
+        padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),

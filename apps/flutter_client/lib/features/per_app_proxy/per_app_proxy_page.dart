@@ -156,6 +156,8 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                                 ),
                                 // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
                                 // 行为与旧 SegmentedButton 一致。
+                                // 0.1.64：总高回 0.1.61 的 48（内层高 40；
+                                // 栏底高度运行时量）。
                                 child: LiquidGlassSegmented<int>(
                                   segments: const [
                                     (value: 1, label: '白名单'),

@@ -13,8 +13,10 @@ import 'liquid_glass.dart';
 /// 去弧底图＋三道弧分层，哲人脸＋月桂＋三道信号弧都在，
 /// 弧跟呼吸走、逐圈亮起），不再用手绘近似版；定稿图标以后由 [icon]
 /// 传入替换即可，按钮实现不用改。
-/// 开/关只换 Logo 的呈现：开是全彩高亮（弧与脸都描脸色）、关是待机色
-/// （弧描弧色、脸描脸色，弧再压暗），两层 250ms 交叉淡入淡出。
+/// 开/关只换 Logo 的呈现：开是全彩高亮（弧与脸都描脸色），关是去色变暗
+/// （整个 Logo 包 `Opacity(0.45)`＋Rec.709 去色矩阵，只剩淡灰轮廓，
+/// 0.1.61 的做法，0.1.64 按用户指令恢复；0.1.63 曾撤掉去色改走主题
+/// muted 色，用户 0.1.64 真机反馈要改回置灰）。
 /// 颜色由调用方按主题配置传：[color] 是弧线色、[faceColor] 是侧脸色
 /// （样图两档，见按钮里按 token 的解析）；已连接时两色都变脸色
 /// （调用方传脸色，样图 `.orb.on` 同款）。
@@ -93,9 +95,10 @@ class PowerButtonIcon extends StatelessWidget {
 ///   ≤0.37 < 0.5，三道弧不被圆 clip 切掉；
 /// - 开：全彩高亮，弧透明度跟呼吸走（[PowerButtonIcon.arcAlpha]）、
 ///   每道错开 1/3 周期；减弱动态时弧全亮；
-/// - 关：弧另按 [offArcAlpha] 再压一档（与旧手绘关态同值）；底图不
-///   再去色＋变暗（0.1.61 的去色在玻璃盘上会把 Logo 洗成灰、看不出
-///   是自家标识；待机色本身已是主题的 muted 档）。
+/// - 关：去色＋变暗，只剩淡轮廓（整个 Logo 包 `Opacity(0.45)`＋
+///   [_grayscale]，弧另按 [offArcAlpha] 再压一档，与 0.1.61 同式；
+///   0.1.64 按用户指令恢复——0.1.63 撤掉去色后关态 Logo 仍是彩色，
+///   用户反馈开关没开时 Logo 该是置灰的）。
 class _PowerButtonLogo extends StatelessWidget {
   const _PowerButtonLogo({
     required this.size,
@@ -116,6 +119,31 @@ class _PowerButtonLogo extends StatelessWidget {
   static const double logoScale = 1.2;
 
   static const double offArcAlpha = 0.25;
+
+  /// 去色矩阵（Rec.709 亮度）：关态把 Logo 的金/蓝都压成灰
+  /// （0.1.61 的做法，0.1.64 恢复）。
+  static const _grayscale = ColorFilter.matrix(<double>[
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ]);
 
   final double size;
 
@@ -138,7 +166,7 @@ class _PowerButtonLogo extends StatelessWidget {
   );
 
   /// 三道弧层：开且有呼吸控制器时各跟呼吸走；开且无控制器时全亮；
-  /// 关时统一压到 [offArcAlpha]。
+  /// 关时统一压到 [offArcAlpha]（再由外层去色＋变暗）。
   List<Widget> _arcLayers() {
     if (!isOn) {
       return [
@@ -173,7 +201,14 @@ class _PowerButtonLogo extends StatelessWidget {
         ),
       ),
     );
-    if (!isOn) return logo;
+    // 关：整个 Logo（脸＋三道弧）去色＋变暗，只剩淡灰轮廓
+    // （0.1.61 同式，0.1.64 恢复；尺寸比例一字不动）。
+    if (!isOn) {
+      return Opacity(
+        opacity: 0.45,
+        child: ColorFiltered(colorFilter: _grayscale, child: logo),
+      );
+    }
     final anim = animation;
     if (anim == null) return logo;
     return AnimatedBuilder(
@@ -376,7 +411,8 @@ class SignalPhilosopherPainter extends CustomPainter {
 /// 待机时弧线与侧脸按底色（浅色深蓝弧＋深金脸、深色冰白弧＋香槟金脸），
 /// 已连接时两色都变脸色（浅色用深金、深色用香槟金，保证玻璃面上的
 /// 可读性），两层 250ms 交叉淡入淡出；开时弧跟呼吸走、逐圈亮起，
-/// 关时弧压暗。
+/// 关时整个 Logo 去色变暗（`Opacity(0.45)`＋Rec.709 去色矩阵，
+/// 0.1.64 恢复 0.1.61 的置灰，弧另压到 0.25）。
 /// - 盘周围常驻两圈呼吸光圈（待机、连接中、已连接都在）：内圈
 ///   inset -15px、1.5px 边框，外圈 inset -26px、1px 边框；待机 2.8s
 ///   正弦（scale .93↔1.07、opacity .35↔.95，外圈反向），已连接转金色

@@ -11,14 +11,18 @@ import '../core/app_tokens.dart';
 ///
 /// 参数全部取自样图实测值（见 `031-invest/062-changes.md` 与
 /// `031-invest/063-changes.md`，样图检查 inspection_id
-/// `18f7d645-5df5-4a32-b7b2-ef8ff8b5c788`），不要凭印象改：
-/// - 通用玻璃（卡片/导航/置顶栏）：白面渐变 `.62 / .22 / .12`＋`blur(22px)
-///   saturate(185%)`，边框白 `.65`，外阴影 `0 10px 34px rgba(13,38,66,.16)`；
+/// `18f7d645-5df5-4a32-b7b2-ef8ff8b5c788`），0.1.64 按用户反馈往回收
+/// （不要凭印象改）：
+/// - 通用玻璃（卡片/导航/置顶栏）：白面渐变 0.1.64 `[.42 / .15 / .08]`
+///   （0.1.63 样图值 `.62 / .22 / .12` 太奶、太冲，不像苹果液态玻璃；
+///   0.1.62 深色档 `.20 / .07 / .04` 又看不见，取中间值）＋`blur(22px)
+///   saturate(185%)`，边框白 `.45`（0.1.63 是 `.65`），顶部高光 `.14`
+///   （0.1.63 是 `.22`），外阴影 `0 10px 34px rgba(13,38,66,.16)`；
 ///   **七套主题共用这一档，不分亮度**（样图源码里 `.glass` 只有这一套，
 ///   `.glass-dark` 只定义未使用；0.1.62 深色档用 `.20 / .07 / .04`
 ///   是玻璃在深色底上看不见的直接原因，0.1.63 撤掉）。
 ///   各主题的档位走 token（[AppThemeTokens.glassBarStops]，七套新主题
-///   显式给样图共享值，旧主题为空时回落共享值）。
+///   显式给 0.1.64 值，旧主题为空时回落共享值）。
 /// - 弹窗玻璃（菜单/弹窗/弹层）：白面 `.94 / .90` 不透下限＋`blur(48px)
 ///   saturate(190%) brightness(1.05)`，边框白 `.78`；深色档面用主题
 ///   深蓝两档（0.1.20 弹窗不透明的规矩，客户端深色弹窗一直是深蓝实面）。
@@ -121,7 +125,7 @@ class LiquidGlass extends StatelessWidget {
 
   final Widget child;
 
-  /// true = 弹窗面（白面 .94/.90 兜底），false = 通用面（白面 .62/.22/.12）。
+  /// true = 弹窗面（白面 .94/.90 兜底），false = 通用面（白面 .42/.15/.08）。
   /// 只影响深色档的弹窗面底色：深色弹窗面用主题深蓝两档（白 .94 在深色
   /// 底上会整块发亮）；通用面七套主题共用白面档（见文件头注释）。
   final bool solid;
@@ -172,14 +176,15 @@ class LiquidGlass extends StatelessWidget {
   static ColorFilter _solidColorFilter(Brightness brightness) =>
       ColorFilter.matrix(_saturationMatrix(1.90, 1.05));
 
-  /// 样图通用玻璃白面共享值（七套主题共用，不分亮度）。
-  static const List<double> sharedBarStops = [0.62, 0.22, 0.12];
+  /// 样图通用玻璃白面共享值（七套主题共用，不分亮度）：
+  /// 0.1.64 [.42, .15, .08]（0.1.63 样图值 [.62, .22, .12] 太奶）。
+  static const List<double> sharedBarStops = [0.42, 0.15, 0.08];
 
   /// 样图弹窗玻璃白面共享值（七套主题共用）。
   static const List<double> sharedSolidStops = [0.94, 0.90];
 
   /// 通用玻璃白面（135deg，三档停在 0 / 42% / 100%）：档位由调用方
-  /// 从主题 token 解析后传进来（七套新主题显式给样图共享值，
+  /// 从主题 token 解析后传进来（七套新主题显式给 0.1.64 值，
   /// 旧主题为空时回落 [sharedBarStops]）。
   static LinearGradient _barGradient(List<double> stops) {
     return LinearGradient(
@@ -205,8 +210,8 @@ class LiquidGlass extends StatelessWidget {
     );
   }
 
-  /// 通用玻璃边框（样图值，不分亮度）：白 .65。
-  static final Color _barBorderColor = Colors.white.withValues(alpha: 0.65);
+  /// 通用玻璃边框（样图值，不分亮度）：白 .45（0.1.64，0.1.63 是 .65）。
+  static final Color _barBorderColor = Colors.white.withValues(alpha: 0.45);
 
   /// 弹窗玻璃边框（样图值，不分亮度）：白 .78。
   static final Color _solidBorderColor = Colors.white.withValues(alpha: 0.78);
@@ -267,7 +272,7 @@ class LiquidGlass extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     final radius = BorderRadius.circular(borderRadius ?? AppTokens.radiusLarge);
     final tokens = appThemeTokensOf(context);
-    // 玻璃面档位走主题 token（七套新主题显式给样图共享值，
+    // 玻璃面档位走主题 token（七套新主题显式给 0.1.64 值，
     // 旧主题为空时回落共享值；长度不对时也回落共享值）。
     final barStops = _resolveStops(tokens.glassBarStops, sharedBarStops);
     final solidStops = _resolveStops(tokens.glassSolidStops, sharedSolidStops);
@@ -326,8 +331,8 @@ class LiquidGlass extends StatelessWidget {
                 children: [
                   // 顶部高光（样图 inset 顶光的等价做法：Flutter 没有 inset
                   // 阴影，用一层顶部渐白盖在面上；不另占布局）。
-                  // 七套主题共用白 .22，不分亮度（深色档 .12 太淡，
-                  // 是玻璃在深色底上看不见的原因之一）。
+                  // 七套主题共用白 .14，不分亮度（0.1.64，0.1.63 是 .22；
+                  // 深色档 .12 太淡，是玻璃在深色底上看不见的原因之一）。
                   Positioned.fill(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
@@ -336,7 +341,7 @@ class LiquidGlass extends StatelessWidget {
                           end: Alignment.bottomCenter,
                           stops: const [0.0, 0.3],
                           colors: [
-                            Colors.white.withValues(alpha: 0.22),
+                            Colors.white.withValues(alpha: 0.14),
                             Colors.white.withValues(alpha: 0.0),
                           ],
                         ),
@@ -505,6 +510,10 @@ class LiquidGlassSegmented<T> extends StatelessWidget {
     return LiquidGlass.bar(
       borderRadius: 999,
       padding: const EdgeInsets.all(3),
+      // 0.1.64：内层高 40，总高 40＋内边距 6＋边框 2＝48，与 0.1.61 的
+      // SegmentedButton 一致（最小高 40＋触摸目标补 8）。
+      // 注意：Container 会把 BoxDecoration 的边框（每边 1）也算进
+      // 尺寸——内层 42 时实测总高 50，不是 48；40 才是对的。
       child: SizedBox(
         height: 40,
         child: Stack(

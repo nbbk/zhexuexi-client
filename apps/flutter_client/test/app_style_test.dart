@@ -104,10 +104,11 @@ void main() {
     test('夜晚 scaffold 底色 #061B3D（同色加深，非纯黑），渐变三色齐全', () {
       final night = AppThemes.night;
       expect(night.themeData.scaffoldBackgroundColor, const Color(0xFF061B3D));
+      // 0.1.64：渐变调柔和（降饱和、向底色压缩），底色 #061B3D 不动。
       expect(night.tokens.backgroundGradient, [
-        const Color(0xFF061B3D),
-        const Color(0xFF082E63),
-        const Color(0xFF0B3D84),
+        const Color(0xFF121E31),
+        const Color(0xFF182941),
+        const Color(0xFF1D3250),
       ]);
       // 白天渐变回归象牙白（0.1.29：两端调柔和、调暗，末端不再是纯白）。
       expect(AppThemes.day.tokens.backgroundGradient, [
@@ -575,12 +576,12 @@ void main() {
             .whereType<BoxDecoration>()
             .map((d) => d.gradient)
             .toList();
-        // 液态玻璃白面：三档 .62 / .22 / .12（样图实测值）。
+        // 液态玻璃白面：三档 .42 / .15 / .08（0.1.64 从 .62/.22/.12 往回收）。
         bool hasLiquidGradient(List<Gradient?> gs) =>
             gs.whereType<LinearGradient>().any(
               (g) =>
                   g.colors.length == 3 &&
-                  g.colors[0] == Colors.white.withValues(alpha: 0.62),
+                  g.colors[0] == Colors.white.withValues(alpha: 0.42),
             );
 
         final glassContainers = await pumpCard(AppThemes.glassDay);

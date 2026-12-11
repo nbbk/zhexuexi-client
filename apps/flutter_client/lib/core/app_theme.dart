@@ -101,8 +101,9 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
   final Color? logoFace;
 
   /// 通用玻璃面白面三档（0.1.63：样图共享值 [.62, .22, .12]，
-  /// 七套主题不分档；七套新主题显式给值）。
-  /// 为空时用样图共享值。
+  /// 0.1.64 往回收到 [.42, .15, .08]——0.1.63 的奶白太冲、不像苹果
+  /// 液态玻璃；七套主题不分档；七套新主题显式给值）。
+  /// 为空时用样图共享值（见 [LiquidGlass.sharedBarStops]）。
   final List<double>? glassBarStops;
 
   /// 弹窗玻璃面白面两档（0.1.63：样图共享值 [.94, .90]，
@@ -168,10 +169,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       background: lerpColor(background, other.background),
       backgroundGradient: [
         for (var i = 0; i < backgroundGradient.length; i++)
-          lerpColor(
-            backgroundGradient[i],
-            other.backgroundGradient[i],
-          ),
+          lerpColor(backgroundGradient[i], other.backgroundGradient[i]),
       ],
       secondaryText: lerpColor(secondaryText, other.secondaryText),
       powerGradient: [
@@ -201,9 +199,8 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
           : cardRadius! + (other.cardRadius! - cardRadius!) * t,
       cardBorderWidth:
           (cardBorderWidth == null || other.cardBorderWidth == null)
-              ? (other.cardBorderWidth ?? cardBorderWidth)
-              : cardBorderWidth! +
-                  (other.cardBorderWidth! - cardBorderWidth!) * t,
+          ? (other.cardBorderWidth ?? cardBorderWidth)
+          : cardBorderWidth! + (other.cardBorderWidth! - cardBorderWidth!) * t,
       logoArc: (logoArc == null || other.logoArc == null)
           ? (other.logoArc ?? logoArc)
           : lerpColor(logoArc!, other.logoArc!),
@@ -211,18 +208,13 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
           ? (other.logoFace ?? logoFace)
           : lerpColor(logoFace!, other.logoFace!),
       glassBarStops: _lerpStops(glassBarStops, other.glassBarStops, t),
-      glassSolidStops:
-          _lerpStops(glassSolidStops, other.glassSolidStops, t),
+      glassSolidStops: _lerpStops(glassSolidStops, other.glassSolidStops, t),
     );
   }
 
   /// 两组玻璃白面档位做插值：都给了且长度一致时逐项插值，
   /// 否则取对方的（没有时取自己的）。
-  static List<double>? _lerpStops(
-    List<double>? a,
-    List<double>? b,
-    double t,
-  ) {
+  static List<double>? _lerpStops(List<double>? a, List<double>? b, double t) {
     if (a == null || b == null) return b ?? a;
     if (a.length != b.length) return b;
     return [for (var i = 0; i < a.length; i++) a[i] + (b[i] - a[i]) * t];
@@ -255,9 +247,7 @@ class AppThemeDefinition {
     return ThemeData(
       colorScheme: ColorScheme.fromSeed(
         seedColor: tokens.deepBlue,
-        primary: brightness == Brightness.dark
-            ? tokens.gold
-            : tokens.deepBlue,
+        primary: brightness == Brightness.dark ? tokens.gold : tokens.deepBlue,
         secondary: tokens.gold,
         brightness: brightness,
       ),
@@ -273,8 +263,7 @@ class AppThemeDefinition {
       cardTheme: CardThemeData(
         color: brightness == Brightness.dark
             ? Colors.white.withValues(alpha: 0.12)
-            : tokens.surfaceGlass ??
-                tokens.background.withValues(alpha: 0.6),
+            : tokens.surfaceGlass ?? tokens.background.withValues(alpha: 0.6),
         surfaceTintColor: Colors.transparent,
       ),
       dialogTheme: DialogThemeData(
@@ -293,9 +282,7 @@ class AppThemeDefinition {
         foregroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
       ),
-      textTheme: TextTheme(
-        bodySmall: TextStyle(color: tokens.secondaryText),
-      ),
+      textTheme: TextTheme(bodySmall: TextStyle(color: tokens.secondaryText)),
       extensions: [tokens],
       useMaterial3: true,
     );
@@ -355,10 +342,13 @@ class AppThemes {
       gold: Color(0xFFEEC362),
       goldHighlight: Color(0xFFF4D89A),
       background: Color(0xFF061B3D),
+      // 0.1.64：渐变调柔和（样图原值 #061B3D/#082E63/#0B3D84，色相不变；
+      // 每档饱和 ×0.55、亮度向底色 #061B3D 压缩，往纯色底靠）。
+      // 底色 background 不动（仍是 #061B3D，scaffold 底色与之保持一致）。
       backgroundGradient: [
-        Color(0xFF061B3D),
-        Color(0xFF082E63),
-        Color(0xFF0B3D84),
+        Color(0xFF121E31),
+        Color(0xFF182941),
+        Color(0xFF1D3250),
       ],
       secondaryText: Color(0xFF8A9BAE),
       powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
@@ -890,8 +880,10 @@ class AppThemes {
   );
 
   /// 液态玻璃七套（0.1.63）：样图「液态玻璃 UI 样图」原值。
-  /// 底色取样图手机屏简化渐变（湖光/落日/深夜三色标，纯色四套单色）；
-  /// 玻璃面七套共用样图值（通用面 [.62,.22,.12]、弹窗面 [.94,.90]，
+  /// 底色取样图手机屏简化渐变（湖光/落日/深夜三色标，纯色四套单色），
+  /// 0.1.64 把三套渐变调柔和（饱和 ×0.55、亮度向底色压缩，见各主题
+  /// 注释，色相不变；纯色四套是纯色底，不动）；
+  /// 玻璃面七套共用值（通用面 0.1.64 [.42,.15,.08]、弹窗面 [.94,.90]，
   /// 见 [AppThemeTokens.glassBarStops]/[glassSolidStops]）；
   /// Logo 颜色按样图两档（浅色纯色深蓝弧＋深金脸，其余冰白弧＋香槟金脸）。
   /// 卡片圆角 22（样图卡片 20–24，同玻璃拟物主题）。
@@ -909,10 +901,13 @@ class AppThemes {
       gold: Color(0xFFEEC362),
       goldHighlight: Color(0xFFF4D89A),
       background: Color(0xFF8FD0FF),
+      // 0.1.64：渐变调柔和（样图原值 #8fd0ff/#4a9fe0/#2b6cb0，色相仍是蓝；
+      // 每档饱和 ×0.55、亮度向底色 #8FD0FF 压缩，往纯色底靠）。
+      // 底色 background 不动（仍是 #8FD0FF）。
       backgroundGradient: [
-        Color(0xFF8FD0FF),
-        Color(0xFF4A9FE0),
-        Color(0xFF2B6CB0),
+        Color(0xFFA8CCE6),
+        Color(0xFF8BB0CC),
+        Color(0xFF7395B9),
       ],
       secondaryText: Color(0xFF5C6B7A),
       powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
@@ -922,7 +917,7 @@ class AppThemes {
       cardRadius: 22,
       logoArc: Color(0xFFF2F7FF),
       logoFace: Color(0xFFEEC362),
-      glassBarStops: [0.62, 0.22, 0.12],
+      glassBarStops: [0.42, 0.15, 0.08],
       glassSolidStops: [0.94, 0.90],
     ),
   );
@@ -939,10 +934,13 @@ class AppThemes {
       gold: Color(0xFFEEC362),
       goldHighlight: Color(0xFFF4D89A),
       background: Color(0xFF3A2A5E),
+      // 0.1.64：渐变调柔和（样图原值 #3a2a5e/#c65a7a/#e8873a，色相仍是暖暮；
+      // 每档饱和 ×0.55、亮度向底色 #3A2A5E 压缩，往纯色底靠）。
+      // 底色 background 不动（仍是 #3A2A5E）。
       backgroundGradient: [
-        Color(0xFF3A2A5E),
-        Color(0xFFC65A7A),
-        Color(0xFFE8873A),
+        Color(0xFF3F3652),
+        Color(0xFF8B5062),
+        Color(0xFF9E693E),
       ],
       secondaryText: Color(0xFF8A9BAE),
       powerGradient: [Color(0xFF2B2350), Color(0xFF7A3B7A)],
@@ -952,7 +950,7 @@ class AppThemes {
       cardRadius: 22,
       logoArc: Color(0xFFF2F7FF),
       logoFace: Color(0xFFEEC362),
-      glassBarStops: [0.62, 0.22, 0.12],
+      glassBarStops: [0.42, 0.15, 0.08],
       glassSolidStops: [0.94, 0.90],
     ),
   );
@@ -969,10 +967,13 @@ class AppThemes {
       gold: Color(0xFFEEC362),
       goldHighlight: Color(0xFFF4D89A),
       background: Color(0xFF050D1E),
+      // 0.1.64：渐变调柔和（样图原值 #050d1e/#082e63/#0a1f3d，色相仍是深蓝；
+      // 每档饱和 ×0.55、亮度向底色 #050D1E 压缩，往纯色底靠）。
+      // 底色 background 不动（仍是 #050D1E）。
       backgroundGradient: [
-        Color(0xFF050D1E),
-        Color(0xFF082E63),
-        Color(0xFF0A1F3D),
+        Color(0xFF0B0F18),
+        Color(0xFF142237),
+        Color(0xFF111926),
       ],
       secondaryText: Color(0xFF8A9BAE),
       powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
@@ -982,7 +983,7 @@ class AppThemes {
       cardRadius: 22,
       logoArc: Color(0xFFF2F7FF),
       logoFace: Color(0xFFEEC362),
-      glassBarStops: [0.62, 0.22, 0.12],
+      glassBarStops: [0.42, 0.15, 0.08],
       glassSolidStops: [0.94, 0.90],
     ),
   );
@@ -1008,7 +1009,7 @@ class AppThemes {
       cardRadius: 22,
       logoArc: Color(0xFF0B3D84),
       logoFace: Color(0xFF9C7C14),
-      glassBarStops: [0.62, 0.22, 0.12],
+      glassBarStops: [0.42, 0.15, 0.08],
       glassSolidStops: [0.94, 0.90],
     ),
   );
@@ -1034,7 +1035,7 @@ class AppThemes {
       cardRadius: 22,
       logoArc: Color(0xFF0B3D84),
       logoFace: Color(0xFF9C7C14),
-      glassBarStops: [0.62, 0.22, 0.12],
+      glassBarStops: [0.42, 0.15, 0.08],
       glassSolidStops: [0.94, 0.90],
     ),
   );
@@ -1059,7 +1060,7 @@ class AppThemes {
       cardRadius: 22,
       logoArc: Color(0xFFF2F7FF),
       logoFace: Color(0xFFEEC362),
-      glassBarStops: [0.62, 0.22, 0.12],
+      glassBarStops: [0.42, 0.15, 0.08],
       glassSolidStops: [0.94, 0.90],
     ),
   );
@@ -1084,7 +1085,7 @@ class AppThemes {
       cardRadius: 22,
       logoArc: Color(0xFFF2F7FF),
       logoFace: Color(0xFFEEC362),
-      glassBarStops: [0.62, 0.22, 0.12],
+      glassBarStops: [0.42, 0.15, 0.08],
       glassSolidStops: [0.94, 0.90],
     ),
   );

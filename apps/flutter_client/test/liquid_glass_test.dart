@@ -26,7 +26,7 @@ BoxDecoration? _glassDecoration(WidgetTester tester) {
 
 void main() {
   group('玻璃面参数（样图实测值）', () {
-    testWidgets('通用面：白面三档 .62/.22/.12＋1px 白边 .65（浅色）', (tester) async {
+    testWidgets('通用面：白面三档 .42/.15/.08＋1px 白边 .45（浅色）', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppThemes.day.themeData,
@@ -38,20 +38,20 @@ void main() {
       expect(decoration, isNotNull);
       final gradient = decoration!.gradient as LinearGradient;
       expect(gradient.colors, [
-        Colors.white.withValues(alpha: 0.62),
-        Colors.white.withValues(alpha: 0.22),
-        Colors.white.withValues(alpha: 0.12),
+        Colors.white.withValues(alpha: 0.42),
+        Colors.white.withValues(alpha: 0.15),
+        Colors.white.withValues(alpha: 0.08),
       ]);
       expect(gradient.stops, [0.0, 0.42, 1.0]);
       expect(decoration.border, isA<Border>());
       expect(
         (decoration.border as Border).top.color,
-        Colors.white.withValues(alpha: 0.65),
+        Colors.white.withValues(alpha: 0.45),
       );
       expect((decoration.border as Border).top.width, 1);
     });
 
-    testWidgets('通用面深色档：与浅色共用白面三档 .62/.22/.12＋白边 .65', (tester) async {
+    testWidgets('通用面深色档：与浅色共用白面三档 .42/.15/.08＋白边 .45', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppThemes.night.themeData,
@@ -63,13 +63,13 @@ void main() {
       expect(decoration, isNotNull);
       final gradient = decoration!.gradient as LinearGradient;
       expect(gradient.colors, [
-        Colors.white.withValues(alpha: 0.62),
-        Colors.white.withValues(alpha: 0.22),
-        Colors.white.withValues(alpha: 0.12),
+        Colors.white.withValues(alpha: 0.42),
+        Colors.white.withValues(alpha: 0.15),
+        Colors.white.withValues(alpha: 0.08),
       ]);
       expect(
         (decoration.border as Border).top.color,
-        Colors.white.withValues(alpha: 0.65),
+        Colors.white.withValues(alpha: 0.45),
       );
     });
 

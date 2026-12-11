@@ -911,6 +911,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动），
         // 选中文字用主题深蓝（白片上可读）；行为与旧 SegmentedButton
         // 一致（_onModeChanged 仍收 Set<String>，这里包一层）。
+        // 0.1.64：总高回 0.1.61 的 48（SegmentedButton 最小高 40＋
+        // 触摸目标补 8；LiquidGlassSegmented 内层高 40，总高
+        // 40＋内边距 6＋边框 2＝48）。
         LiquidGlassSegmented<String>(
           segments: const [
             (value: 'rule', label: '规则模式'),
