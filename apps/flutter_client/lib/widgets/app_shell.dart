@@ -9,6 +9,7 @@ import '../features/settings/settings_page.dart';
 import 'app_icon.dart';
 import 'glass_card.dart';
 import 'liquid_glass.dart';
+import 'refractive_glass.dart';
 
 /// 多端导航壳：四个 tab（首页 / 节点 / 我的 / 设置），只导航容器分端，
 /// 页面内容同一套组件。
@@ -27,13 +28,13 @@ import 'liquid_glass.dart';
 ///   从栏下滑过、被模糊，初始布局与 0.1.61 一致；品牌名经 [appName]
 ///   传给各页作栏标题）；
 /// - 窄屏底栏恢复 0.1.61 的 [BottomNavigationBar]（固定在底部、四个 tab，
-///   位置尺寸与 0.1.61 一致），只做玻璃蒙皮（[LiquidGlass.bar] 包一层，
+///   位置尺寸与 0.1.61 一致），只做玻璃蒙皮（[RefractiveGlass] 包一层，
 ///   半透明＋模糊），选中态留在栏内（颜色切换，不用滑动白片）——
 ///   0.1.62 的悬浮胶囊 [LiquidGlassBottomNav] 已撤（白片盖住流量卡、
 ///   tab 落在胶囊外）；Scaffold 不再开 `extendBody`／
 ///   `extendBodyBehindAppBar`，各页不再留顶部/底部内边距；
 /// - 宽屏：顶栏仍是壳的标准 [LiquidGlassAppBar]（不 extendBody），
-///   左侧栏 [NavigationRail] 背景仍是玻璃条面（[LiquidGlass.bar]）。
+///   左侧栏 [NavigationRail] 背景仍是玻璃条面（[RefractiveGlass]）。
 ///
 /// 用宽度断点、不用平台分支：桌面窗口拉窄了也能用底部栏，
 /// 测试里改视口宽度就能覆盖两档。
@@ -82,7 +83,7 @@ class _AppShellState extends State<AppShell> {
         appBar: LiquidGlassAppBar(title: Text(widget.appName)),
         body: Row(
           children: [
-            LiquidGlass.bar(
+            RefractiveGlass(
               borderRadius: 0,
               child: NavigationRail(
                 selectedIndex: _tabIndex,
@@ -133,7 +134,7 @@ class _AppShellState extends State<AppShell> {
       );
     }
     // 窄屏：恢复 0.1.61 的 BottomNavigationBar（固定在底部），只做
-    // 玻璃蒙皮——LiquidGlass.bar 包一层（半透明＋BackdropFilter 模糊），
+    // 玻璃蒙皮——RefractiveGlass 包一层（真折射），
     // 栏本身背景透明、elevation 0，位置尺寸与 0.1.61 一致。
     // 选中态留在栏内：只换文字/图标色（样图值：浅色选中深蓝／未选
     // #33506b，深色选中白／未选 #b9c9da），不用滑动白片，绝不盖到
@@ -143,7 +144,7 @@ class _AppShellState extends State<AppShell> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       body: body,
-      bottomNavigationBar: LiquidGlass.bar(
+      bottomNavigationBar: RefractiveGlass(
         borderRadius: 0,
         padding: EdgeInsets.zero,
         child: BottomNavigationBar(

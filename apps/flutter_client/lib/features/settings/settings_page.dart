@@ -761,13 +761,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  /// 主题选择弹窗（0.1.29）：设置页不再页内展开 12 套，点行弹弹窗选。
+  /// 主题选择弹窗（0.1.29 弹窗选，0.1.65 改成样图做法）。
   ///
+  /// - 每行带主题自己的底色预览：渐变主题（backgroundGradient 多色）
+  ///   显示渐变块，纯色主题显示纯色块（样图设置页同款）；
   /// - 打开时打勾落在当前主题；点某一行立即切换到那个主题（实时
-  ///   生效，弹窗后面就能看到效果），打勾移到那行，弹窗不关闭；
-  /// - 选就是换，没有“确认/取消”；关闭只靠手动：弹窗里的“关闭”
-  ///   按钮、返回键、点外面（showAppDialog 默认可点外面关）；
+  ///   生效）并持久化，同时关闭弹窗（0.1.65：点选即关，0.1.29 的
+  ///   “选完不关”改掉）；选就是换，没有“确认/取消”；
+  /// - 不点选时关闭只靠手动：弹窗里的“关闭”按钮、返回键、点外面
+  ///   （showAppDialog 默认可点外面关）；
   /// - 弹窗不透（走现有 dialogSurface，与更新弹窗同一套）。
+  /// 注册表与持久化键（`app_theme_id`）一字不动，只改呈现与交互。
   Future<void> _showThemeDialog(BuildContext context) {
     return showAppDialog<void>(
       context: context,
@@ -784,22 +788,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   children: [
                     for (final theme in AppThemes.all)
                       ListTile(
-                        leading: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              colors: theme.tokens.powerGradient,
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            border: Border.all(
-                              color: theme.tokens.gold,
-                              width: 2,
-                            ),
-                          ),
-                        ),
+                        leading: _ThemePreviewSwatch(theme: theme),
                         title: Text(theme.name),
                         trailing: currentId == theme.id
                             ? Icon(
@@ -809,9 +798,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 ).segmentedSelectedBackground,
                               )
                             : null,
-                        onTap: () => ref
-                            .read(appThemeProvider.notifier)
-                            .setTheme(theme.id),
+                        onTap: () async {
+                          await ref
+                              .read(appThemeProvider.notifier)
+                              .setTheme(theme.id);
+                          if (dialogContext.mounted) {
+                            Navigator.of(dialogContext).pop();
+                          }
+                        },
                       ),
                   ],
                 ),
@@ -1391,5 +1385,43 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!ok && mounted) {
       _showSnack('域名不合格或已存在，未添加');
     }
+  }
+}
+
+/// 主题预览色块（0.1.65，样图做法）：36×36 圆角块，显示主题自己的底色。
+///
+/// 渐变主题（`backgroundGradient` 多色）显示渐变，纯色主题
+/// （`backgroundGradient` 只有底色本身）显示纯色；边框按主题亮度走
+/// （深色底白边、浅色底黑边），色块本身不响应点按（点按在行上）。
+class _ThemePreviewSwatch extends StatelessWidget {
+  const _ThemePreviewSwatch({required this.theme});
+
+  final AppThemeDefinition theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final gradient = theme.tokens.backgroundGradient;
+    final isGradient = gradient.length > 1;
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        color: isGradient ? null : theme.tokens.background,
+        gradient: isGradient
+            ? LinearGradient(
+                colors: gradient,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              )
+            : null,
+        border: Border.all(
+          color: theme.brightness == Brightness.dark
+              ? Colors.white.withValues(alpha: 0.45)
+              : Colors.black.withValues(alpha: 0.12),
+          width: 1,
+        ),
+      ),
+    );
   }
 }

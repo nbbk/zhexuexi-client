@@ -1435,27 +1435,46 @@ class _StatCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 0.1.65：框里排布钉死（用户真机反馈：六个框看着随内容胀缩）。
+    // 外框尺寸本来就是死的（高 102、三等分宽），动的是框里的内容：
+    // 数值 1 行／2 行换行推着小字上下错位、实时速率字宽每秒变。
+    // 修法是把框里分成两个固定槽位——数值区固定 48 高（最多 2 行，
+    // 文本顶对齐，超了省略）、小字区固定 16 高钉在底部，中间 4px 缝：
+    // 48＋4＋16＝68，正好是卡高 102 减去上下边框各 1、再减上下内边距
+    // 16×2（0.1.65 初版写成 48＋4＋18＝70，漏算了 2px 边框，Column
+    // 底溢出 2px，测试当场红——边框也是尺寸，别再漏）。
+    // 小字不用 Center 包（Center 会按行高再居中，顶偏移跟着字号变）：
+    // 文本直接顶对齐放进 16 高槽，顶距卡顶恒为 1（边框）＋16（内边距）
+    // ＋48＋4＝69。
+    // 数值仍是最多 2 行（实时速率上下行、已用／总量、到期日三格天生
+    // 两行，改单行会丢下载速率与剩余天数，见 031-invest/065-changes.md）；
+    // 槽位不动，小字永远在同一高度，两排上下对齐。
     final content = Padding(
       padding: const EdgeInsets.symmetric(
         vertical: AppTokens.spacingMd,
         horizontal: 4,
       ),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleMedium,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+          SizedBox(
+            height: 48,
+            child: Text(
+              value,
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
           const SizedBox(height: 4),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          SizedBox(
+            height: 16,
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ],
       ),

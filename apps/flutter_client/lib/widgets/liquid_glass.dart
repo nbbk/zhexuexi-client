@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app_motion.dart';
 import '../core/app_theme.dart';
 import '../core/app_tokens.dart';
+import 'refractive_glass.dart';
 
 /// 苹果液态玻璃工具库（0.1.62 起，0.1.63 修）：样图「液态玻璃 UI 样图」落码用。
 ///
@@ -420,7 +421,7 @@ class LiquidGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       foregroundColor: foreground,
       iconTheme: IconThemeData(color: foreground),
       actionsIconTheme: IconThemeData(color: foreground),
-      flexibleSpace: LiquidGlass.bar(borderRadius: 0),
+      flexibleSpace: RefractiveGlass(borderRadius: 0),
     );
   }
 }
@@ -472,7 +473,7 @@ class LiquidGlassSliverAppBar extends StatelessWidget {
       foregroundColor: foreground,
       iconTheme: IconThemeData(color: foreground),
       actionsIconTheme: IconThemeData(color: foreground),
-      flexibleSpace: LiquidGlass.bar(borderRadius: 0),
+      flexibleSpace: RefractiveGlass(borderRadius: 0),
     );
   }
 }
@@ -507,7 +508,7 @@ class LiquidGlassSegmented<T> extends StatelessWidget {
     final count = segments.length;
     final disabled = onChanged == null;
     final reduceMotion = AppMotion.animationsDisabled(context);
-    return LiquidGlass.bar(
+    return RefractiveGlass(
       borderRadius: 999,
       padding: const EdgeInsets.all(3),
       // 0.1.64：内层高 40，总高 40＋内边距 6＋边框 2＝48，与 0.1.61 的
@@ -642,7 +643,7 @@ Future<T?> showLiquidGlassMenu<T>({
             left: left,
             top: top,
             width: menuWidth,
-            child: LiquidGlass.solid(
+            child: RefractiveGlass(solid: true,
               borderRadius: 20,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: screen.height - 16),

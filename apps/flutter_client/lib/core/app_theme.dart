@@ -342,15 +342,18 @@ class AppThemes {
       gold: Color(0xFFEEC362),
       goldHighlight: Color(0xFFF4D89A),
       background: Color(0xFF061B3D),
-      // 0.1.64：渐变调柔和（样图原值 #061B3D/#082E63/#0B3D84，色相不变；
-      // 每档饱和 ×0.55、亮度向底色 #061B3D 压缩，往纯色底靠）。
-      // 底色 background 不动（仍是 #061B3D，scaffold 底色与之保持一致）。
+      // 0.1.65 夜晚打磨（只动夜晚主题，其它主题不动）：渐变再压平一档，
+      // 与底色 #061B3D 之间按 25%/50%/75% 取值，亮度跨度 2.44×→1.6×，
+      // 色相不变，往苹果式近乎纯色的深底靠；底色 #061B3D 不动。
       backgroundGradient: [
-        Color(0xFF121E31),
-        Color(0xFF182941),
-        Color(0xFF1D3250),
+        Color(0xFF0C2142),
+        Color(0xFF122646),
+        Color(0xFF172C4B),
       ],
-      secondaryText: Color(0xFF8A9BAE),
+      // 0.1.65 夜晚打磨：次要文字提亮一档。旧值 #8A9BAE 在玻璃面（白 .10）
+      // 上最差只有 3.36:1（六格小字就贴在这层玻璃上）；新值在玻璃面最差
+      // 5.08:1、裸底 8.38:1，仍明显弱于白字（17:1），主次层次不变。
+      secondaryText: Color(0xFFA6B8C9),
       powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFEEC362),

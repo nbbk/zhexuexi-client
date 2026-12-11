@@ -2,7 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../widgets/liquid_glass.dart';
+import '../widgets/refractive_glass.dart';
 
 /// 全端共用的动效规范：时长统一 200–300ms，别有的快有的慢。
 ///
@@ -155,7 +155,7 @@ class _FadeSlideCupertinoRoute<T> extends CupertinoPageRoute<T> {
 ///
 /// 代替裸 [showDialog]：弹窗不要瞬间跳出来；减弱动态时归零。
 /// [builder] 返回的一般是 [AlertDialog]，居中由它自己定。
-/// 玻璃实面（[LiquidGlass.solid]，白面 .94/.90＋blur 48）包在透明
+/// 玻璃实面（[RefractiveGlass] solid 面，白面 .94/.90＋折射）包在透明
 /// [AlertDialog] 外：路由本身在顶层 Overlay，模糊采样不受嵌套影响
 ///（结构铁律）；[AlertDialog] 自身的实色背景用主题覆盖清掉，
 /// 否则实色会把玻璃面盖住。
@@ -179,7 +179,7 @@ Future<T?> showAppDialog<T>({
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
-            child: LiquidGlass.solid(
+            child: RefractiveGlass(solid: true,
               borderRadius: 28,
               child: Theme(
                 data: Theme.of(context).copyWith(

@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_theme.dart';
 import '../core/app_tokens.dart';
-import 'liquid_glass.dart';
+import 'refractive_glass.dart';
 
 /// 苹果毛玻璃效果卡片（全端共用）：半透明＋背景模糊＋细边框＋柔和阴影。
 ///
@@ -20,7 +20,7 @@ import 'liquid_glass.dart';
 /// 0.1.19 玻璃拟物主题：填充改带蓝调磨砂白 60%（token），边框
 /// 2px 半透明白（token [AppThemeTokens.cardBorderWidth]），
 /// 卡片顶部加一处高光渐变（像玻璃反光）；其他主题不动。
-/// 0.1.62 液态玻璃：整面改走 [LiquidGlass.bar]（样图实测值）——
+/// 0.1.62 液态玻璃：整面改走玻璃面（样图实测值），0.1.65 起真折射 [RefractiveGlass]——
 /// 白面渐变 `.62 / .22 / .12`（深色 `.20 / .07 / .04`）＋
 /// blur 22＋saturate 1.85、1px 白边、顶部高光、外阴影
 /// `0 10px 34px`；圆角仍走主题覆盖值（玻璃主题 22、其他 16）。
@@ -57,11 +57,11 @@ class GlassCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = appThemeTokensOf(context);
     // 高度与外边距的几何关系（0.1.62 修过一次）：height 定的是卡片
-    // 本身的高度，margin 必须在它外面——SizedBox 在内、LiquidGlass
+    // 本身的高度，margin 必须在它外面——SizedBox 在内、玻璃面
     // 的 margin 也在内时，margin 会吃掉卡片高度（72 的卡＋8 的底边距
     // 量出来只有 64，home_page_test 的卡片尺寸测试就是这么红的）。
-    // 所以 margin 不传给 LiquidGlass，改在 SizedBox 外再包一层 Padding。
-    final card = LiquidGlass.bar(
+    // 所以 margin 不传给玻璃面，改在 SizedBox 外再包一层 Padding。
+    final card = RefractiveGlass(
       borderRadius: borderRadius ?? tokens.cardRadius,
       padding: padding,
       child: child,

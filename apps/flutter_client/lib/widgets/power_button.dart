@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app_motion.dart';
 import '../core/app_theme.dart';
 import '../core/app_tokens.dart';
-import 'liquid_glass.dart';
+import 'refractive_glass.dart';
 
 /// 大开关的中心图标（可替换组件，图标由参数传入）。
 ///
@@ -599,7 +599,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
             child: InkWell(
               onTap: widget.enabled ? widget.onPressed : null,
               customBorder: const CircleBorder(),
-              child: LiquidGlass.bar(
+              child: RefractiveGlass(
                 borderRadius: 999,
                 child: SizedBox(
                   width: widget.size,

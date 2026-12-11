@@ -104,11 +104,12 @@ void main() {
     test('夜晚 scaffold 底色 #061B3D（同色加深，非纯黑），渐变三色齐全', () {
       final night = AppThemes.night;
       expect(night.themeData.scaffoldBackgroundColor, const Color(0xFF061B3D));
-      // 0.1.64：渐变调柔和（降饱和、向底色压缩），底色 #061B3D 不动。
+      // 0.1.65 夜晚打磨（只动夜晚）：渐变再压平一档（亮度跨度 2.44×→1.6×，
+      // 色相不变、向底色 #061B3D 压缩），底色 #061B3D 不动。
       expect(night.tokens.backgroundGradient, [
-        const Color(0xFF121E31),
-        const Color(0xFF182941),
-        const Color(0xFF1D3250),
+        const Color(0xFF0C2142),
+        const Color(0xFF122646),
+        const Color(0xFF172C4B),
       ]);
       // 白天渐变回归象牙白（0.1.29：两端调柔和、调暗，末端不再是纯白）。
       expect(AppThemes.day.tokens.backgroundGradient, [
@@ -376,6 +377,41 @@ void main() {
         greaterThanOrEqualTo(4.5),
         reason: '墨蓝夜晚三段选中',
       );
+    });
+
+    test('0.1.65 夜晚打磨：次要文字在玻璃面上仍读得清，渐变压平', () {
+      final t = AppThemes.night.tokens;
+      // 玻璃面：白 .10 盖在渐变三档上（RefractiveGlass 非 solid 面的顶部
+      // tint）。六格小字（bodySmall＝次要文字）就贴在这层玻璃上：旧值
+      // #8A9BAE 在最亮一档的玻璃面上只有 3.36:1；新值 #A6B8C9 最差 5.08:1。
+      Color overlayWhite(Color bg, double alpha) {
+        int blend(double fg, double bg) =>
+            (fg * alpha + bg * (1 - alpha)).round();
+        return Color.fromARGB(
+          0xFF,
+          blend(255, bg.r * 255),
+          blend(255, bg.g * 255),
+          blend(255, bg.b * 255),
+        );
+      }
+
+      for (final g in t.backgroundGradient) {
+        final face = overlayWhite(g, 0.10);
+        expect(
+          _contrast(t.secondaryText, face),
+          greaterThanOrEqualTo(4.5),
+          reason: '次要文字 on 玻璃面 $g',
+        );
+        expect(
+          _contrast(Colors.white, face),
+          greaterThanOrEqualTo(4.5),
+          reason: '白字 on 玻璃面 $g',
+        );
+      }
+      // 渐变压平：首尾亮度比 2.44×→1.6×（苹果式近乎纯色的深底），留 0.1 裕量。
+      final first = _relativeLuminance(t.backgroundGradient.first);
+      final last = _relativeLuminance(t.backgroundGradient.last);
+      expect(last / first, lessThanOrEqualTo(1.7));
     });
 
     test('新皮肤：ThemeData 能编出来，底色与兜底色跟 token 走', () {

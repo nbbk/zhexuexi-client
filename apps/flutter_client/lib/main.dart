@@ -18,6 +18,7 @@ import 'services/theme_notifier.dart';
 import 'services/windows_single_instance.dart';
 import 'services/windows_tray_controller.dart';
 import 'widgets/app_shell.dart';
+import 'widgets/refractive_glass.dart';
 
 /// 哲学系客户端入口（阶段 0：只搭架子 + 最小验证，未接真实面板/节点）。
 ///
@@ -55,6 +56,14 @@ Future<void> main() async {
     }
   }
   await MMKV.initialize();
+  // 液态玻璃折射 shader 预载（0.1.65）：首帧前载好，玻璃直接画折射，
+  // 不先闪一下 blur 再切；载不上（缺 shader 资产／编译失败）不阻断
+  // 启动，玻璃退回 blur（RefractiveGlass 内部兜底）。
+  try {
+    await RefractiveGlass.precache();
+  } catch (_) {
+    // 预载失败不阻断启动。
+  }
   // Windows 托盘（0.1.27）：只在 Windows 上接；点 × 藏托盘不断代理，
   // 托盘菜单“完全退出”才真退进程；其它平台不调用插件。
   // 须在 runApp 之前接好，不然用户一开窗点 × 就直接退了。
