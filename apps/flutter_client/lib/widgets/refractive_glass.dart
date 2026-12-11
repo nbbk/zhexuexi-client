@@ -40,6 +40,7 @@ class RefractiveGlass extends StatefulWidget {
     this.frost = 0.35,
     this.tint = 1.0,
     this.solid = false,
+    this.dense = false,
     this.margin,
     this.padding,
   });
@@ -66,6 +67,12 @@ class RefractiveGlass extends StatefulWidget {
   /// [LiquidGlass.solid] 同款面；折射层仍在面下，透过 6% 的面
   /// 在边缘处看得见弯折）。false = 通用淡面。
   final bool solid;
+
+  /// true = 加实顶栏面（0.1.66）：深 navy 高不透明度（.92/.88）＋
+  /// 强霜化（frost 0.7），滑过去的内容糊到读不出来为止，仍保留
+  /// 玻璃感与边缘折射。只给 [LiquidGlassSliverAppBar] 用（内容从栏
+  /// 下滑过）；标准 AppBar（内容不从栏下过）不用。
+  final bool dense;
 
   final EdgeInsetsGeometry? margin;
 
@@ -160,6 +167,16 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
           child: widget.child,
         );
       }
+      // 0.1.66：加实顶栏（dense）在不支持折射的设备上同样走加实面，
+      // 不能退回通用淡面（.42）——淡面盖不住滑过去的内容。
+      if (widget.dense) {
+        return LiquidGlass.barDense(
+          borderRadius: widget.borderRadius,
+          margin: widget.margin,
+          padding: widget.padding,
+          child: widget.child,
+        );
+      }
       return LiquidGlass.bar(
         borderRadius: widget.borderRadius,
         margin: widget.margin,
@@ -170,18 +187,15 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     final radius = widget.borderRadius ?? 22.0;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final frost = widget.solid ? 0.6 : widget.frost;
-    // solid 面与 LiquidGlass.solid 同款（深色档用主题深蓝两档）。
+    // solid 面 frost 0.6；dense 面（加实顶栏）frost 0.7，采样背景
+    // 更往面色靠，滑过去的字糊得更彻底。
+    final frost = widget.solid ? 0.6 : (widget.dense ? 0.7 : widget.frost);
+    // solid 面与 LiquidGlass.solid 同款（深色档用主题深 navy 两档，
+    // 0.1.66：不再用亮蓝的 deepBlue 两档——在夜晚底上是亮蓝平板，
+    // 跟主题不搭）；dense 面同款深 navy、档位略低（.92/.88）。
     final faceGradient = widget.solid
         ? (dark
-              ? LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    tokens.deepBlue.withValues(alpha: 0.94),
-                    tokens.deepBlueLight.withValues(alpha: 0.90),
-                  ],
-                )
+              ? LiquidGlass.darkNavyFaceGradient(tokens, 0.94, 0.90)
               : LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
@@ -190,7 +204,9 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
                     const Color(0xFFF6FAFE).withValues(alpha: 0.90),
                   ],
                 ))
-        : LinearGradient(
+        : widget.dense
+            ? LiquidGlass.denseFaceGradient(tokens, dark)
+            : LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             stops: const [0.0, 0.42, 1.0],
@@ -224,13 +240,21 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
             final w = constraints.maxWidth;
             final h = constraints.maxHeight;
             // 尺寸无界（如 Column 里没定高）：没法给 shader 传 uSize，
-            // 退回 blur 玻璃（solid 面退回 LiquidGlass.solid，同上）。
+            // 退回 blur 玻璃（solid 面退回 LiquidGlass.solid，dense 面
+            // 退回 LiquidGlass.barDense，同上）。
             if (w.isInfinite || h.isInfinite) {
               _shader?.dispose();
               _shader = null;
               _signature = '';
               if (widget.solid) {
                 return LiquidGlass.solid(
+                  borderRadius: radius,
+                  padding: widget.padding,
+                  child: widget.child,
+                );
+              }
+              if (widget.dense) {
+                return LiquidGlass.barDense(
                   borderRadius: radius,
                   padding: widget.padding,
                   child: widget.child,
@@ -245,18 +269,52 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
             final signature =
                 '$w|$h|$radius|${widget.refract}|${widget.band}|$frost|$dpr';
             if (_shader == null || _signature != signature) {
-              _shader?.dispose();
-              final shader = program.fragmentShader();
-              shader.setFloat(0, w * dpr);
-              shader.setFloat(1, h * dpr);
-              shader.setFloat(2, radius * dpr);
-              shader.setFloat(3, widget.refract * dpr);
-              shader.setFloat(4, widget.band * dpr);
-              shader.setFloat(5, frost);
-              _shader = shader;
-              _signature = signature;
+              // 0.1.68 兜底：shader 创建／uniform 下标任何异常都退回
+              // blur 玻璃面，绝不空白（0.1.66 的空白是光栅器层面的，
+              // Dart 侧没抛错；这里守的是 Dart 侧可捕捉的那一类失败——
+              // shader 编译失败、uniform 下标错位、空 program——
+              // 出错时退回 blur 面而不是让 build 抛错）。
+              try {
+                _shader?.dispose();
+                final shader = program.fragmentShader();
+                shader.setFloat(0, w * dpr);
+                shader.setFloat(1, h * dpr);
+                shader.setFloat(2, radius * dpr);
+                shader.setFloat(3, widget.refract * dpr);
+                shader.setFloat(4, widget.band * dpr);
+                shader.setFloat(5, frost);
+                _shader = shader;
+                _signature = signature;
+              } catch (_) {
+                _shader?.dispose();
+                _shader = null;
+                _signature = '';
+                if (widget.solid) {
+                  return LiquidGlass.solid(
+                    borderRadius: radius,
+                    padding: widget.padding,
+                    child: widget.child,
+                  );
+                }
+                if (widget.dense) {
+                  return LiquidGlass.barDense(
+                    borderRadius: radius,
+                    padding: widget.padding,
+                    child: widget.child,
+                  );
+                }
+                return LiquidGlass.bar(
+                  borderRadius: radius,
+                  padding: widget.padding,
+                  child: widget.child,
+                );
+              }
             }
             return Stack(
+              // 内容顶对齐＋水平居中（六格数值顶距卡顶 17、
+              // 小字顶距卡顶 69 的钉死是顶对齐的槽位；Stack 比内容
+              // 高时内容贴顶、不纵向居中）。
+              alignment: Alignment.topCenter,
               children: [
                 // 折射层：采样玻璃下的背景并弯折。
                 Positioned.fill(
@@ -265,39 +323,53 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
                     child: const SizedBox.expand(),
                   ),
                 ),
-                // 面：只剩淡 tint＋边框＋顶部高光——折射挑效果，
-                // 不再靠奶白不透明度（0.1.64 的教训）。
-                Container(
-                  padding: widget.padding,
-                  decoration: BoxDecoration(
-                    gradient: faceGradient,
-                    borderRadius: BorderRadius.circular(radius),
-                    border: Border.all(color: borderColor, width: 1),
-                  ),
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0.0, 0.3],
-                              colors: [
-                                Colors.white.withValues(alpha: 0.14),
-                                Colors.white.withValues(alpha: 0.0),
-                              ],
+                // 面：0.1.68——填满 Stack（Positioned.fill）。
+                // 0.1.66 给面 Container 显式宽高的做法会让 Impeller
+                // 整页空白（Linux 桌面 Impeller 窄屏已复现：回退显式
+                // 宽高即恢复；见 031-invest/068-changes.md），改走与
+                // LiquidGlass 0.1.66 同款的 Positioned.fill，不再给
+                // 面显式尺寸。
+                Positioned.fill(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: faceGradient,
+                      borderRadius: BorderRadius.circular(radius),
+                      border: Border.all(color: borderColor, width: 1),
+                    ),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0.0, 0.3],
+                                colors: [
+                                  Colors.white.withValues(alpha: 0.14),
+                                  Colors.white.withValues(alpha: 0.0),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Material(
-                        type: MaterialType.transparency,
-                        borderRadius: BorderRadius.circular(radius),
-                        clipBehavior: Clip.antiAlias,
-                        child: widget.child,
-                      ),
-                    ],
+                      ],
+                    ),
+                  ),
+                ),
+                // 内容：唯一的非定位孩子，定 Stack 尺寸（约束松时面贴
+                // 内容）；padding 把 1px 边框算进去（同 LiquidGlass
+                // 的 1px 补法：旧代码面 Container 会把边框叠进内边
+                // 距，内容顶距面顶是内边距＋1；不补这 1px 六格数值顶
+                // 距卡顶会从 17 变成 16）。
+                Padding(
+                  padding: (widget.padding ?? EdgeInsets.zero)
+                      .add(const EdgeInsets.all(1)),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    borderRadius: BorderRadius.circular(radius),
+                    clipBehavior: Clip.antiAlias,
+                    child: widget.child,
                   ),
                 ),
               ],

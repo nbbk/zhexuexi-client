@@ -159,6 +159,25 @@ class _FadeSlideCupertinoRoute<T> extends CupertinoPageRoute<T> {
 /// [AlertDialog] 外：路由本身在顶层 Overlay，模糊采样不受嵌套影响
 ///（结构铁律）；[AlertDialog] 自身的实色背景用主题覆盖清掉，
 /// 否则实色会把玻璃面盖住。
+/// 0.1.66：玻璃面贴内容收紧——[AlertDialog] 的外框是 Dialog 的 Align
+///（无宽高因子时按进来的全部约束取尺寸，384×833），看得见的 Material
+/// 卡片在里面按内容定尺寸（约 280×220）；玻璃面按 child（＝AlertDialog
+/// 外框）取尺寸，不收紧，面就画成满屏高（0.1.65 弹窗 383×865 的根因）。
+/// 收紧靠 [_DialogGlass]：每帧后量一次看得见的卡片（Dialog 里的第一个
+/// Material）的实际尺寸，把玻璃面做成一块同尺寸的盒子、居中叠在卡片
+/// 位置上（玻璃与弹窗是 Stack 里的两兄弟，玻璃在下、弹窗在上；弹窗
+/// 本身按路由约束正常布局，玻璃不约束它——若把弹窗包进定死尺寸的
+/// SizedBox 里量，卡片尺寸就被定死了，节点弹窗展开分组后量到的还是
+/// 旧尺寸、玻璃永远长不大）。
+/// 不用 [IntrinsicWidth]＋[IntrinsicHeight]：0.1.66 初版就是这么包的，
+/// 全量当场红 12 个——节点选择弹窗的 ListView 是
+/// RenderShrinkWrappingViewport，向它要固有尺寸直接抛
+/// “does not support returning intrinsic dimensions”（SDK viewport.dart；
+/// AlertDialog 自己的文档也写了：ListView 这类懒加载件必须包一个定尺寸
+/// 的 widget 才能进 AlertDialog）。量已布局好的卡片尺寸（不是固有尺寸）
+/// 就没这个问题；卡片尺寸是布局的不动点（短内容按内容定、ListView 在
+/// 卡片高度内滚动），量一次就收敛；内容动态变高（节点弹窗展开分组）
+/// 时下一帧重新量、玻璃跟着变。
 Future<T?> showAppDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -179,8 +198,7 @@ Future<T?> showAppDialog<T>({
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
-            child: RefractiveGlass(solid: true,
-              borderRadius: 28,
+            child: _DialogGlass(
               child: Theme(
                 data: Theme.of(context).copyWith(
                   dialogTheme: const DialogThemeData(
@@ -211,4 +229,130 @@ Future<T?> showAppDialog<T>({
       );
     },
   );
+}
+
+/// 把玻璃面做成跟看得见的卡片一样大的一块、盖在卡片位置上（见 [showAppDialog]）。
+///
+/// [AlertDialog] 的外框（Dialog 的 Align）是满约束尺寸，玻璃若包在它外面、
+/// 按它取尺寸，就会画成满屏高；看得见的卡片（Dialog 里的第一个 [Material]）
+/// 才是内容尺寸。本 widget 每帧后量一次卡片尺寸，量到了就把玻璃面做成
+/// 一块同尺寸的盒子、居中叠在卡片位置上（玻璃与弹窗是 Stack 里的两兄弟，
+/// 玻璃在下、弹窗在上）。
+///
+/// 玻璃与弹窗必须是两兄弟、不能是父子：若把弹窗包进一个定死成卡片尺寸的
+/// SizedBox 里量，卡片尺寸就被这个 SizedBox 定死了——内容再变（节点弹窗
+/// 展开分组），量到的还是旧尺寸，玻璃永远长不大（0.1.66 第二版就是这么
+/// 冻住的，节点弹窗 8 个测试全红：展开后节点行在 ListView 可视区外，
+/// 根本没建出来）。两兄弟时弹窗按路由的有限约束正常布局，卡片尺寸就是
+/// 内容的真实尺寸（展开变大、收起变小、ListView 在卡片高度内滚动），
+/// 量到的才准；玻璃只是一块按量到的尺寸画的面，跟着变。
+///
+/// 量的是已布局好的尺寸（[RenderBox.size]），不是固有尺寸——
+/// ListView 的固有尺寸量不得（见 showAppDialog 的注释），已布局好的
+/// 尺寸量得到。卡片尺寸是布局的不动点：短内容按内容定、ListView 在
+/// 卡片高度内滚动，所以量一次就收敛，不会来回抖；只有尺寸真的变了
+/// （>0.5 才认，避免浮点抖动）才 setState。内容动态变（节点弹窗展开
+/// 分组）时，下一帧重新量，玻璃跟着变。弹窗关掉后 widget 销毁，回调里
+/// [State.mounted] 为 false 就停，不再注册。
+///
+/// 量不到卡片（builder 返回的不是 AlertDialog、或里面没有 Material）
+/// 时退回 0.1.65 的做法（满屏玻璃包着弹窗，不崩）；第一帧还没量到时
+/// 先只显示弹窗内容（玻璃下一帧才出现，进场动画里看不出来）。
+class _DialogGlass extends StatefulWidget {
+  const _DialogGlass({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_DialogGlass> createState() => _DialogGlassState();
+}
+
+class _DialogGlassState extends State<_DialogGlass> {
+  final _contentKey = GlobalKey();
+
+  Size? _cardSize;
+  bool _measured = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(_measure);
+  }
+
+  void _measure(Duration _) {
+    if (!mounted) return;
+    final size = _findCardSize();
+    final first = !_measured;
+    _measured = true;
+    if (size != null &&
+        (_cardSize == null ||
+            (size.width - _cardSize!.width).abs() > 0.5 ||
+            (size.height - _cardSize!.height).abs() > 0.5)) {
+      setState(() => _cardSize = size);
+    } else if (first) {
+      // 第一次量完（量到卡片或确认没有卡片）：重建一次，离开“还没量到”
+      // 的分支（进 Stack 或退回分支）；之后没变化就不再 setState，
+      // 不然每帧都重建、停不下来。
+      setState(() {});
+    }
+    WidgetsBinding.instance.addPostFrameCallback(_measure);
+  }
+
+  /// Dialog 子树里第一个 [Material] 的已布局尺寸——Dialog.build 里
+  /// Align > ConstrainedBox > Material，第一个 Material 就是看得见的卡片；
+  /// 卡片里的按钮等 Material 都在它里面，后找到。
+  Size? _findCardSize() {
+    final element = _contentKey.currentContext;
+    if (element == null) return null;
+    Element? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e.widget is Material) {
+        found = e;
+        return;
+      }
+      e.visitChildElements(visit);
+    }
+
+    element.visitChildElements(visit);
+    final renderObject = found?.renderObject;
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      final size = renderObject.size;
+      if (size.width > 0 && size.height > 0) return size;
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dialog = KeyedSubtree(key: _contentKey, child: widget.child);
+    if (!_measured) return dialog;
+    if (_cardSize == null) {
+      // 没有卡片可量：退回 0.1.65（满屏玻璃包着弹窗）。
+      return RefractiveGlass(
+        solid: true,
+        borderRadius: 28,
+        child: dialog,
+      );
+    }
+    // 玻璃与弹窗是 Stack 里的两兄弟：玻璃是一块按卡片尺寸做的面，
+    // 居中叠在卡片位置上；弹窗本身按路由约束正常布局、不受玻璃约束。
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        SizedBox(
+          width: _cardSize!.width,
+          height: _cardSize!.height,
+          child: RefractiveGlass(
+            solid: true,
+            borderRadius: 28,
+            // 玻璃面里没有内容（内容在弹窗那一边画在它上面），
+            // 只要一块撑满的面。
+            child: const SizedBox.expand(),
+          ),
+        ),
+        dialog,
+      ],
+    );
+  }
 }
