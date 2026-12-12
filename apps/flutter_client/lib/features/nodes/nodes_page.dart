@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -81,6 +83,47 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   bool _searchExpanded = false;
   final _searchFocusNode = FocusNode();
 
+  // 测试信息段显示时机（0.1.70）：平时不显示、不占高度；测速进行中
+  // 显示，测完再留 6 秒给用户看结果，然后顺滑收起。6 秒内又开始
+  // 新的测试就取消隐藏计时、保持显示。进页面时若正在测速，直接显示。
+  bool _speedHintVisible = false;
+  Timer? _speedHintHideTimer;
+  static const _speedHintLinger = Duration(seconds: 6);
+
+  static bool _isSpeedBusy(NodesState state) =>
+      state.testingSpeed ||
+      state.autoSelecting ||
+      state.testingSingleNodeKey != null ||
+      state.testingGroupKey != null;
+
+  void _onSpeedBusyChanged(bool busy) {
+    if (busy) {
+      _speedHintHideTimer?.cancel();
+      _speedHintHideTimer = null;
+      _setSpeedHintVisible(true);
+    } else if (_speedHintVisible) {
+      _speedHintHideTimer?.cancel();
+      _speedHintHideTimer = Timer(_speedHintLinger, () {
+        _speedHintHideTimer = null;
+        if (mounted) _setSpeedHintVisible(false);
+      });
+    }
+  }
+
+  void _setSpeedHintVisible(bool visible) {
+    if (_speedHintVisible == visible) return;
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _speedHintVisible != visible) {
+          setState(() => _speedHintVisible = visible);
+        }
+      });
+    } else if (mounted) {
+      setState(() => _speedHintVisible = visible);
+    }
+  }
+
   /// 已展开的订阅分组（分组键见 [_subscriptionGroupKey]）：
   /// 默认全部折叠（集合初始为空），点组头才展开；只记在页面
   /// State 里，不持久化——新出现的分组默认也是折叠的。
@@ -89,12 +132,15 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   @override
   void initState() {
     super.initState();
+    // 进页面时若正在测速，测试信息段直接显示（0.1.70）。
+    _speedHintVisible = _isSpeedBusy(ref.read(nodesProvider));
     // 首次进入自动拉一次（已绑定才拉；未绑定显示粘贴入口）。
     Future.microtask(() => ref.read(nodesProvider.notifier).refresh());
   }
 
   @override
   void dispose() {
+    _speedHintHideTimer?.cancel();
     _searchController.dispose();
     _searchFocusNode.dispose();
     _linkController.dispose();
@@ -137,6 +183,13 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         ),
       ),
     );
+    // 测试信息段的显示/隐藏跟着测速忙碌态走（0.1.70，见
+    // [_onSpeedBusyChanged]）：开始测出现、测完 6 秒后收起、
+    // 6 秒内重测保持显示。只监听忙碌布尔，不触发整页重建逻辑。
+    ref.listen(
+      nodesProvider.select(_isSpeedBusy),
+      (previous, next) => _onSpeedBusyChanged(next),
+    );
     // 节点列表在结构变化时才读（ref.read）：延迟变化不经过这里。
     final nodes = ref.read(nodesProvider).nodes;
     final hasNodes = nodes.isNotEmpty;
@@ -153,7 +206,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     // 固定元素不适合单滚动视图，硬改会动布局；列表在栏下滚动，
     // 不做栏下折射（首页/我的/设置与推入页有折射）。
     final narrow = liquidGlassPageOwnsAppBar(context);
-    // 搜索框与按钮行（宽窄两路共用；窄屏时进 pinned 栏底，见下）。
+    // 搜索框（宽窄两路共用；窄屏展开时进 pinned 栏底，见下）。
     final searchField = Padding(
       padding: const EdgeInsets.all(AppTokens.spacingMd),
       child: TextField(
@@ -167,85 +220,98 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         onChanged: (value) => setState(() => _query = value.trim()),
       ),
     );
-    // 收起时右上角的搜索图标（宽屏；窄屏的图标在 SliverAppBar actions 里，
-    // 见下）。点一下展开输入框并获得焦点。
-    final searchIconRow = Align(
-      alignment: Alignment.centerRight,
-      child: IconButton(
-        icon: const AppIcon(icon: AppIcons.search),
-        tooltip: '搜索节点',
-        onPressed: _toggleSearch,
-      ),
+    // 顶部一行（0.1.70）：一键测速／全部自动选择改小，放在搜索图标
+    // 左边同一行（窄屏进 SliverAppBar actions、宽屏是内容首行），
+    // 原来按钮行占的高度还给节点列表。按钮功能一字不动。
+    final compactButtonStyle = OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      minimumSize: const Size(0, 34),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      textStyle: const TextStyle(fontSize: 13),
     );
-    final buttonsRow = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppTokens.spacingMd),
+    final topButtons = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        OutlinedButton.icon(
+          style: compactButtonStyle,
+          // 一键测速：开关开着走核心的真实端到端拨测（代理延迟）；
+          // 开关关着时 Windows 起测量核心、移动端走直连拨测
+          // （直连延迟，仅供参考），不动主开关；测速中禁用防重复点。
+          // 测速中时这按钮变“取消测速”（0.1.49）：点一下停掉本轮
+          // （在途的单次拨测等它回来，不硬杀），已测出的结果保留，
+          // 没测到的还是“未测速”；进度还显示在按钮文案里。
+          // 长按是“全部重测”（0.1.53）：不读组扫测 history，现拨
+          // 全部节点——慢，但是最新；点一下仍是复用组扫测的快路。
+          onLongPress: !hasNodes || structure.testing
+              ? null
+              : () async {
+                  final ok = await ref
+                      .read(nodesProvider.notifier)
+                      .testAllSpeeds(forceRetest: true);
+                  if (!ok && mounted) {
+                    final error = ref.read(nodesProvider).speedTestError;
+                    if (error != null) _showSnack(error);
+                  }
+                },
+          onPressed: !hasNodes
+              ? null
+              : structure.testing
+              ? () {
+                  ref.read(nodesProvider.notifier).cancelSpeedTest();
+                  _showSnack('已取消测速（在途的测完即停）');
+                }
+              : () async {
+                  final ok = await ref
+                      .read(nodesProvider.notifier)
+                      .testAllSpeeds();
+                  if (!ok && mounted) {
+                    final error = ref.read(nodesProvider).speedTestError;
+                    if (error != null) _showSnack(error);
+                  }
+                },
+          icon: const AppIcon(icon: AppIcons.gauge, size: AppIconSize.xs),
+          label: Text(
+            structure.testing
+                ? '取消测速 ${structure.tested}/${structure.total}'
+                : '一键测速',
+            maxLines: 1,
+            softWrap: false,
+          ),
+        ),
+        const SizedBox(width: 6),
+        OutlinedButton.icon(
+          style: compactButtonStyle,
+          // 全部自动选择：延迟最低的可用节点；没测过先测一轮再选。
+          // 0.1.49 改名（原来叫“自动选择”）：作用是全局挑最快，
+          // 名字写清范围，免得误点；只在某一组里挑用组头的
+          // “自动选择”。
+          onPressed: !hasNodes || structure.testing
+              ? null
+              : () async {
+                  final ok = await ref
+                      .read(nodesProvider.notifier)
+                      .autoSelect();
+                  if (mounted) _afterAutoSelect(ok);
+                },
+          icon: const AppIcon(icon: AppIcons.sparkles, size: AppIconSize.xs),
+          label: const Text('全部自动选择', maxLines: 1, softWrap: false),
+        ),
+      ],
+    );
+    // 搜索图标（展开时变叉）：窄屏进 SliverAppBar actions（按钮左边），
+    // 宽屏与按钮同一行排在右上角。点一下展开输入框并获得焦点，
+    // 再点收起并清空搜索条件、恢复完整列表。
+    final searchIconButton = IconButton(
+      icon: AppIcon(icon: _searchExpanded ? AppIcons.x : AppIcons.search),
+      tooltip: _searchExpanded ? '关闭搜索' : '搜索节点',
+      onPressed: _toggleSearch,
+    );
+    final topRow = Padding(
+      padding: const EdgeInsets.only(right: AppTokens.spacingXs),
       child: Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              // 一键测速：开关开着走核心的真实端到端拨测（代理延迟）；
-              // 开关关着时 Windows 起测量核心、移动端走直连拨测
-              // （直连延迟，仅供参考），不动主开关；测速中禁用防重复点。
-              // 测速中时这按钮变“取消测速”（0.1.49）：点一下停掉本轮
-              // （在途的单次拨测等它回来，不硬杀），已测出的结果保留，
-              // 没测到的还是“未测速”；进度还显示在按钮文案里。
-              // 长按是“全部重测”（0.1.53）：不读组扫测 history，现拨
-              // 全部节点——慢，但是最新；点一下仍是复用组扫测的快路。
-              onLongPress: !hasNodes || structure.testing
-                  ? null
-                  : () async {
-                      final ok = await ref
-                          .read(nodesProvider.notifier)
-                          .testAllSpeeds(forceRetest: true);
-                      if (!ok && mounted) {
-                        final error = ref.read(nodesProvider).speedTestError;
-                        if (error != null) _showSnack(error);
-                      }
-                    },
-              onPressed: !hasNodes
-                  ? null
-                  : structure.testing
-                  ? () {
-                      ref.read(nodesProvider.notifier).cancelSpeedTest();
-                      _showSnack('已取消测速（在途的测完即停）');
-                    }
-                  : () async {
-                      final ok = await ref
-                          .read(nodesProvider.notifier)
-                          .testAllSpeeds();
-                      if (!ok && mounted) {
-                        final error = ref.read(nodesProvider).speedTestError;
-                        if (error != null) _showSnack(error);
-                      }
-                    },
-              icon: const AppIcon(icon: AppIcons.gauge),
-              label: Text(
-                structure.testing
-                    ? '取消测速 ${structure.tested}/${structure.total}'
-                    : '一键测速',
-              ),
-            ),
-          ),
-          const SizedBox(width: AppTokens.spacingSm),
-          Expanded(
-            child: OutlinedButton.icon(
-              // 全部自动选择：延迟最低的可用节点；没测过先测一轮再选。
-              // 0.1.49 改名（原来叫“自动选择”）：作用是全局挑最快，
-              // 名字写清范围，免得误点；只在某一组里挑用组头的
-              // “自动选择”。
-              onPressed: !hasNodes || structure.testing
-                  ? null
-                  : () async {
-                      final ok = await ref
-                          .read(nodesProvider.notifier)
-                          .autoSelect();
-                      if (mounted) _afterAutoSelect(ok);
-                    },
-              icon: const AppIcon(icon: AppIcons.sparkles),
-              label: const Text('全部自动选择'),
-            ),
-          ),
-        ],
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [topButtons, const SizedBox(width: 2), searchIconButton],
       ),
     );
     // 提示横幅（宽屏时固定在列表上方；窄屏时是滚动 sliver，
@@ -256,24 +322,45 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       // 拨测＝代理延迟，开关关着时移动端走直连拨测＝直连延迟）；
       // 没测过时讲清这一点，测完后写明上次几点测的、是什么口径，
       // 失败的各是什么原因。
+      // 测试信息段（0.1.70）：平时不显示、不占高度，节点列表顶到头；
+      // 测速时顺滑展开（高度＋透明度一起动，不硬跳），测完留 6 秒
+      // 再顺滑收起。内容仍是原来的口径/上次测速文案，一字不动。
       if (hasNodes)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppTokens.spacingMd,
-            AppTokens.spacingXs,
-            AppTokens.spacingMd,
-            0,
-          ),
-          child: Text(
-            _speedHint(
-              nodes,
-              structure.testedAt,
-              structure.speedKind,
-              directFallback: structure.directFallback,
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: _speedHintVisible ? 1 : 0),
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+          builder: (context, t, child) => ClipRect(
+            child: Align(
+              alignment: Alignment.topCenter,
+              heightFactor: t,
+              child: Opacity(opacity: t, child: child),
             ),
-            style: TextStyle(
-              fontSize: 12,
-              color: appThemeTokensOf(context).secondaryText,
+          ),
+          child: ExcludeSemantics(
+            excluding: !_speedHintVisible,
+            child: IgnorePointer(
+              ignoring: !_speedHintVisible,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spacingMd,
+                  AppTokens.spacingXs,
+                  AppTokens.spacingMd,
+                  0,
+                ),
+                child: Text(
+                  _speedHint(
+                    nodes,
+                    structure.testedAt,
+                    structure.speedKind,
+                    directFallback: structure.directFallback,
+                  ),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: appThemeTokensOf(context).secondaryText,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -362,10 +449,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     ];
     final content = Column(
       children: [
-        // 0.1.69：搜索框默认收起（右上角一个图标），点图标才出现输入框；
-        // 其它布局不动（按钮行、提示横幅、列表、底行位置不变）。
-        _searchExpanded ? searchField : searchIconRow,
-        buttonsRow,
+        // 0.1.70：顶部一行是小按钮＋搜索图标（右上角）；搜索展开时
+        // 输入框出现在这一行下方，按钮与叉图标仍在同一行。
+        topRow,
+        if (_searchExpanded) searchField,
         ...hintWidgets,
         const SizedBox(height: AppTokens.spacingXs),
         Expanded(
@@ -406,31 +493,23 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                 LiquidGlassSliverAppBar(
                   title: Text(widget.appName),
                   actions: [
-                    // 0.1.69：搜索收进右上角图标；展开时图标变叉，
-                    // 再点收起并清空搜索条件、恢复完整列表。
-                    IconButton(
-                      icon: AppIcon(
-                        icon: _searchExpanded
-                            ? AppIcons.x
-                            : AppIcons.search,
-                      ),
-                      tooltip: _searchExpanded ? '关闭搜索' : '搜索节点',
-                      onPressed: _toggleSearch,
-                    ),
+                    // 0.1.70：一键测速／全部自动选择改小，与搜索图标
+                    // 同一行（按钮在图标左边）；原来按钮行占的栏底
+                    // 高度还给节点列表。
+                    topButtons,
+                    const SizedBox(width: 2),
+                    searchIconButton,
                   ],
-                  bottom: PreferredSize(
-                    preferredSize: Size.fromHeight(
-                      _searchExpanded
-                          ? _nodesHeaderBottomHeight
-                          : _nodesHeaderCollapsedHeight,
-                    ),
-                    child: Column(
-                      children: [
-                        if (_searchExpanded) searchField,
-                        buttonsRow,
-                      ],
-                    ),
-                  ),
+                  // 栏底只剩展开时的搜索框（88）；收起时无栏底，
+                  // 列表直接顶到工具栏下。
+                  bottom: _searchExpanded
+                      ? PreferredSize(
+                          preferredSize: const Size.fromHeight(
+                            _nodesSearchBottomHeight,
+                          ),
+                          child: searchField,
+                        )
+                      : null,
                 ),
                 for (final hint in hintWidgets) SliverToBoxAdapter(child: hint),
                 const SliverToBoxAdapter(
@@ -793,11 +872,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 搜索 Padding(16)＋TextField(56)＋16＋按钮行(48)＝136。
   /// 实测值（白天主题、文字缩放 1.0；见 nodes_page_test 布局测试，
   /// 栏底实测高度与本常量不一致时测试即红）。
-  static const double _nodesHeaderBottomHeight = 136.0;
-
-  /// 搜索收起时窄屏 pinned 栏底的固定高度（dp，0.1.69）：只有按钮行 48。
-  /// 展开时回到 [_nodesHeaderBottomHeight]（136）。
-  static const double _nodesHeaderCollapsedHeight = 48.0;
+  /// 搜索展开时栏底高度（0.1.70）：只剩搜索框 88（16＋56＋16）；
+  /// 一键测速／全部自动选择已改小进工具栏同一行，收起时无栏底。
+  static const double _nodesSearchBottomHeight = 88.0;
 
   /// 窄屏的 body sliver（与 [_buildBody] 同状态、sliver 版）：
   /// 未绑定／失败态的内容包进 SliverToBoxAdapter（外层 CustomScrollView

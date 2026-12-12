@@ -123,7 +123,7 @@ void main() {
       expect(top, closeTo(72, 1));
     });
 
-    testWidgets('栏底高度：收起 48、展开 136（0.1.69 搜索折叠）', (tester) async {
+    testWidgets('栏底高度：收起无栏底、展开 88（0.1.70 小按钮进工具栏）', (tester) async {
       await _pumpNodes(
         tester,
         NodesState(
@@ -131,11 +131,12 @@ void main() {
           status: NodesStatus.loaded,
         ),
       );
-      // 收起：栏底只有按钮行 48。
+      // 收起：无栏底（一键测速/全部自动选择已改小进工具栏同一行，
+      // 原来按钮行占的 48 还给列表）。
       final bar = tester.widget<SliverAppBar>(find.byType(SliverAppBar));
-      expect(bar.bottom?.preferredSize.height, 48);
-      // 展开：栏底 = 搜索 88（16＋56＋16）＋按钮行 48 = 136；与
-      // _nodesHeaderBottomHeight（136）一致，改常量不同步改测试即红。
+      expect(bar.bottom, isNull);
+      // 展开：栏底只剩搜索框 88（16＋56＋16）；与
+      // _nodesSearchBottomHeight（88）一致，改常量不同步改测试即红。
       await tester.tap(find.byTooltip('搜索节点'));
       await tester.pumpAndSettle();
       final bottom = find.ancestor(
@@ -143,10 +144,10 @@ void main() {
         matching: find.byType(PreferredSize),
       );
       expect(bottom, findsOneWidget);
-      expect(tester.widget<PreferredSize>(bottom).preferredSize.height, 136);
+      expect(tester.widget<PreferredSize>(bottom).preferredSize.height, 88);
     });
 
-    testWidgets('首组标题在栏下（390 宽时顶在 210，搜索收起后栏底 104），栏下无空占位', (tester) async {
+    testWidgets('首组标题在栏下（390 宽时顶在 86，搜索收起无栏底、测试信息段隐藏），栏下无空占位', (tester) async {
       await _pumpNodes(
         tester,
         NodesState(
@@ -154,12 +155,11 @@ void main() {
           status: NodesStatus.loaded,
         ),
       );
-      // 组合：栏底 104（工具栏 56＋收起栏底 48）＋SizedBox 8＋
-      // 测速口径提示块 86（390 宽换行后）＋组头 Padding 顶 12 = 210。
-      // 提示文案换行数随宽度变，这个数只在 390 宽下成立；关键是标题
-      // 在栏下、不重叠、不是 0.1.62 的 152＋72 空占位。
+      // 组合（0.1.70）：工具栏 56＋收起无栏底＋SizedBox 8＋
+      // 测试信息段平时隐藏不占高（0）＋组头上距 22 = 86（实测）。
+      // 关键是标题在栏下、不重叠、列表顶到头。
       final top = tester.getTopLeft(find.text('订阅A（3）')).dy;
-      expect(top, closeTo(210, 2));
+      expect(top, closeTo(86, 2));
     });
 
     testWidgets('滚动后搜索框与底行不动（pinned 栏底＋固定底行）', (tester) async {

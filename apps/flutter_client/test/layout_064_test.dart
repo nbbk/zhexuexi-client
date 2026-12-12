@@ -411,20 +411,20 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('搜索框顶 72、栏底 136', (tester) async {
+    testWidgets('搜索框顶 72、栏底 88（0.1.70 小按钮进工具栏）', (tester) async {
       await pumpNodes(tester);
       // 0.1.69：搜索默认收起，先点右上角搜索图标展开再量。
       await tester.tap(find.byTooltip('搜索节点'));
       await tester.pumpAndSettle();
       // 工具栏 56＋搜索 Padding 16 → 搜索框顶 72（0.1.62 是 152）。
       expect(tester.getTopLeft(searchField()).dy, closeTo(72, 1));
-      // 栏底＝搜索 88（16＋56＋16）＋按钮行 48＝136。
+      // 栏底只剩搜索框 88（16＋56＋16）；按钮已改小进工具栏。
       final bottom = find.ancestor(
         of: searchField(),
         matching: find.byType(PreferredSize),
       );
       expect(bottom, findsOneWidget);
-      expect(tester.widget<PreferredSize>(bottom).preferredSize.height, 136);
+      expect(tester.widget<PreferredSize>(bottom).preferredSize.height, 88);
     });
 
     testWidgets('底行固定：滚动后位置不动，搜索框仍在 72', (tester) async {
