@@ -11,8 +11,10 @@ import 'liquid_glass.dart';
 /// 主题保持 0.1.64 的 blur 玻璃不动（见 [refractiveEnabledFor]），等用户
 /// 真机验过夜晚主题再往其它主题铺。0.1.71 十套配色主题全部做进去，
 /// 折射同步铺到十套（主题只改配色，玻璃质感十套一致；面色由 token
-/// 派生、跟主题走）。测试光栅器不支持 shader filter，测试里所有主题
-/// 都走 blur 回退，门控只影响真机（Impeller）。
+/// 派生、跟主题走）。0.1.73 亮色十套同样走真折射，面/边框按亮度
+/// 派生（亮色白玻璃＋深色细边，暗色路径一字不动）。测试光栅器不
+/// 支持 shader filter，测试里所有主题都走 blur 回退，门控只影响
+/// 真机（Impeller）。
 ///
 /// 原理：`BackdropFilter`＋`ui.ImageFilter.shader`——引擎把玻璃下已画好
 /// 的内容拷成纹理，自动绑到 shader 的第 0 个 sampler（见
@@ -103,7 +105,8 @@ class RefractiveGlass extends StatefulWidget {
   static ui.FragmentProgram? get debugProgram => _program;
 
   /// 折射只在哪些主题上启用（0.1.65：只打磨夜晚主题；0.1.71：
-  /// 十套配色主题全部启用，主题只改配色、玻璃质感十套一致）。
+  /// 十套配色主题全部启用，主题只改配色、玻璃质感一致；0.1.73：
+  /// 亮色十套同样启用，共二十套）。
   ///
   /// 注册表外的 id 返回 false，build 里走 blur 玻璃。纯函数，
   /// 方便单测锁住范围（不要在 build 里散落 id 比较）。
@@ -206,8 +209,9 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     final program = RefractiveGlass._program;
     final tokens = appThemeTokensOf(context);
     // 0.1.65 范围：折射只在夜晚主题上启用；0.1.71 十套配色主题
-    // 全部启用（主题只改配色，玻璃质感十套一致；面色由 token
-    // 派生跟主题走）。门控用 token 同一性判断（identical）：
+    // 全部启用（主题只改配色，玻璃质感一致；面色由 token
+    // 派生跟主题走）；0.1.73 亮色十套同样启用。门控用 token
+    // 同一性判断（identical）：
     // token 是注册表里的 const 对象，ThemeData 的 extension
     // 原样持有它。只读 Theme、不读 provider——裸 pump 的测试不用包
     // ProviderScope，也不会触发 ThemeNotifier 的异步读（provider 版门控
@@ -256,6 +260,9 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     // solid 面与 LiquidGlass.solid 同款（深色档用主题深 navy 两档，
     // 0.1.66：不再用亮蓝的 deepBlue 两档——在夜晚底上是亮蓝平板，
     // 跟主题不搭）；dense 面同款深 navy、档位略低（.92/.88）。
+    // 通用淡面：暗色白 .10/.04/.02（深底上透亮）；亮色（0.1.73）
+    // 白 .55/.40/.30——浅底上白 .10 等于没面，卡片与底分不开，
+    // 抬到白玻璃档、靠深色细边＋柔影与底分开（样机口径）。
     final faceGradient = widget.solid
         ? (dark
               ? LiquidGlass.darkNavyFaceGradient(tokens, 0.94, 0.90)
@@ -273,15 +280,25 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             stops: const [0.0, 0.42, 1.0],
-            colors: [
-              Colors.white.withValues(alpha: 0.10 * widget.tint),
-              Colors.white.withValues(alpha: 0.04 * widget.tint),
-              Colors.white.withValues(alpha: 0.02 * widget.tint),
-            ],
+            colors: dark
+                ? [
+                    Colors.white.withValues(alpha: 0.10 * widget.tint),
+                    Colors.white.withValues(alpha: 0.04 * widget.tint),
+                    Colors.white.withValues(alpha: 0.02 * widget.tint),
+                  ]
+                : [
+                    Colors.white.withValues(alpha: 0.55 * widget.tint),
+                    Colors.white.withValues(alpha: 0.40 * widget.tint),
+                    Colors.white.withValues(alpha: 0.30 * widget.tint),
+                  ],
           );
-    final borderColor = widget.solid
-        ? Colors.white.withValues(alpha: 0.78)
-        : Colors.white.withValues(alpha: 0.45);
+    // 边框：暗色白边（现行值不动）；亮色白边在浅底上看不见，
+    // 改主文字色细边（solid .12、通用 .10，样机口径）。
+    final borderColor = dark
+        ? (widget.solid
+              ? Colors.white.withValues(alpha: 0.78)
+              : Colors.white.withValues(alpha: 0.45))
+        : tokens.primaryText.withValues(alpha: widget.solid ? 0.12 : 0.10);
     return Container(
       margin: widget.margin,
       decoration: BoxDecoration(

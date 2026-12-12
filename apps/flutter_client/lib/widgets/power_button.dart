@@ -526,15 +526,80 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
     final standbyArc = arcColor;
     final standbyFace = faceColor;
     final onColor = faceColor;
-    // 呼吸圈底色：待机/连接中深色用白、浅色用深蓝（白圈在浅色底上
-    // 看不见）；已连接转金色。
+    // 呼吸圈底色：待机/连接中深色用白、浅色用主色（白圈在浅色底上
+    // 看不见）；已连接暗色转脸色（点缀色）、亮色转点缀色——亮色
+    // 脸色是反白色，拿它画圈在浅底上看不见（0.1.73）。
     final ringBase = widget.isOn
-        ? onColor
+        ? (dark ? onColor : tokens.gold)
         : dark
         ? Colors.white
         : tokens.deepBlue;
     final ringInnerAlpha = widget.isOn ? 0.90 : 0.75;
     final ringOuterAlpha = widget.isOn ? 0.90 : 0.38;
+    // 圆盘面：暗色是折射玻璃盘（现行样子）；亮色（0.1.73 样机）
+    // 是主色渐变实盘、Logo 反白——白玻璃盘在浅底上立不住，
+    // 反白 Logo 也没处放。几何与玻璃盘一致（直径 size、1px 边、
+    // 内容同尺寸），呼吸圈与按压缩放不动。
+    final discContent = SizedBox(
+      width: widget.size,
+      height: widget.size,
+      // 中心图标：待机色与脸色两层 250ms 交叉淡入淡出
+      //（样图：待机弧按底色、已连接弧与脸都变脸色）。
+      // Logo 占满盘（0.1.61 做法：size = 盘面直径，图内
+      // 再放大 1.2 倍，脸高占盘面约 60%）；开的那层接呼吸
+      // 控制器（弧逐圈亮起），减弱动态时不接、弧全亮。
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          AnimatedOpacity(
+            opacity: widget.isOn ? 1.0 : 0.0,
+            duration: AppMotion.state,
+            child: PowerButtonIcon(
+              icon: widget.icon,
+              color: onColor,
+              faceColor: onColor,
+              size: widget.size,
+              isOn: true,
+              animation: reduceMotion ? null : _controller,
+            ),
+          ),
+          AnimatedOpacity(
+            opacity: widget.isOn ? 0.0 : 1.0,
+            duration: AppMotion.state,
+            child: PowerButtonIcon(
+              icon: widget.icon,
+              color: standbyArc,
+              faceColor: standbyFace,
+              size: widget.size,
+              isOn: false,
+            ),
+          ),
+        ],
+      ),
+    );
+    final disc = dark
+        ? RefractiveGlass(borderRadius: 999, child: discContent)
+        : Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: tokens.powerGradient,
+              ),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.35),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: tokens.deepBlue.withValues(alpha: 0.28),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: discContent,
+          );
     return GestureDetector(
       onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
       onTapUp: widget.enabled ? (_) => setState(() => _pressed = false) : null,
@@ -599,46 +664,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
             child: InkWell(
               onTap: widget.enabled ? widget.onPressed : null,
               customBorder: const CircleBorder(),
-              child: RefractiveGlass(
-                borderRadius: 999,
-                child: SizedBox(
-                  width: widget.size,
-                  height: widget.size,
-                  // 中心图标：待机色与脸色两层 250ms 交叉淡入淡出
-                  //（样图：待机弧按底色、已连接弧与脸都变脸色）。
-                  // Logo 占满盘（0.1.61 做法：size = 盘面直径，图内
-                  // 再放大 1.2 倍，脸高占盘面约 60%）；开的那层接呼吸
-                  // 控制器（弧逐圈亮起），减弱动态时不接、弧全亮。
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      AnimatedOpacity(
-                        opacity: widget.isOn ? 1.0 : 0.0,
-                        duration: AppMotion.state,
-                        child: PowerButtonIcon(
-                          icon: widget.icon,
-                          color: onColor,
-                          faceColor: onColor,
-                          size: widget.size,
-                          isOn: true,
-                          animation: reduceMotion ? null : _controller,
-                        ),
-                      ),
-                      AnimatedOpacity(
-                        opacity: widget.isOn ? 0.0 : 1.0,
-                        duration: AppMotion.state,
-                        child: PowerButtonIcon(
-                          icon: widget.icon,
-                          color: standbyArc,
-                          faceColor: standbyFace,
-                          size: widget.size,
-                          isOn: false,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              child: disc,
             ),
           ),
         ),

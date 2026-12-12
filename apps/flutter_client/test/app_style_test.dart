@@ -33,7 +33,7 @@ double _contrast(Color a, Color b) {
 
 void main() {
   group('主题注册表', () {
-    test('0.1.71：十套深色配色，默认墨蓝，id 不存在回落默认', () {
+    test('0.1.73：暗十亮十共二十套配色，默认墨蓝，id 不存在回落默认', () {
       expect(AppThemes.all.map((t) => t.id).toList(), [
         'night',
         'ink-green',
@@ -45,11 +45,23 @@ void main() {
         'rose',
         'mint',
         'milk-tea',
+        'cloud-white',
+        'mist-blue',
+        'celadon',
+        'silver-gray',
+        'peach-pink',
+        'oat',
+        'mint-white',
+        'goose-yellow',
+        'wisteria',
+        'coral',
       ]);
       expect(AppThemes.all.first.name, '墨蓝');
       expect(AppThemes.defaultId, 'night');
       expect(AppThemes.byId('night').name, '墨蓝');
       expect(AppThemes.byId('rose').name, '玫粉');
+      expect(AppThemes.byId('peach-pink').name, '桃粉');
+      expect(AppThemes.byId('peach-pink').brightness, Brightness.light);
       expect(AppThemes.byId('nope').id, 'night');
       expect(AppThemes.byId(null).id, 'night');
       // 已删的旧主题 id 一律落回墨蓝，不出现找不到主题的空白／报错。

@@ -136,10 +136,10 @@ class _AppShellState extends State<AppShell> {
     // 窄屏：恢复 0.1.61 的 BottomNavigationBar（固定在底部），只做
     // 玻璃蒙皮——RefractiveGlass 包一层（真折射），
     // 栏本身背景透明、elevation 0，位置尺寸与 0.1.61 一致。
-    // 选中态留在栏内：只换文字/图标色（样图值：浅色选中深蓝／未选
-    // #33506b，深色选中白／未选 #b9c9da），不用滑动白片，绝不盖到
-    // 页面内容上。0.1.61 的金色选中在玻璃面上可读性差（金在乳白玻璃
-    // 上对比度低），这里按样图走白/深蓝。
+    // 选中态留在栏内：只换文字/图标色，不用滑动白片，绝不盖到
+    // 页面内容上。暗色选中白／未选 #b9c9da（样图值，0.1.61 的
+    // 金色选中在玻璃面上可读性差）；亮色（0.1.73 样机）选中走
+    // 点缀色、未选走次要文字色。
     final tokens = appThemeTokensOf(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
@@ -153,10 +153,10 @@ class _AppShellState extends State<AppShell> {
           type: BottomNavigationBarType.fixed,
           backgroundColor: Colors.transparent,
           elevation: 0,
-          selectedItemColor: dark ? Colors.white : tokens.deepBlue,
+          selectedItemColor: dark ? Colors.white : tokens.gold,
           unselectedItemColor: dark
               ? const Color(0xFFB9C9DA)
-              : const Color(0xFF33506B),
+              : tokens.secondaryText,
           items: [
             for (final tab in _tabs)
               BottomNavigationBarItem(

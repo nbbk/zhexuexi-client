@@ -269,9 +269,14 @@ class LiquidGlass extends StatelessWidget {
     );
   }
 
-  /// 样图通用玻璃白面共享值（七套主题共用，不分亮度）：
+  /// 样图通用玻璃白面共享值（暗色主题共用）：
   /// 0.1.64 [.42, .15, .08]（0.1.63 样图值 [.62, .22, .12] 太奶）。
   static const List<double> sharedBarStops = [0.42, 0.15, 0.08];
+
+  /// 亮色主题通用玻璃白面档位（0.1.73）：浅底上白 .42/.15/.08
+  /// 卡片与底分不开，抬到白玻璃档（与折射面亮色档 .55/.40/.30
+  /// 同口径，blur 回退略实一点补没有折射的层次）。
+  static const List<double> sharedLightBarStops = [0.62, 0.45, 0.35];
 
   /// 样图弹窗玻璃白面共享值（七套主题共用）。
   static const List<double> sharedSolidStops = [0.94, 0.90];
@@ -365,9 +370,13 @@ class LiquidGlass extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     final radius = BorderRadius.circular(borderRadius ?? AppTokens.radiusLarge);
     final tokens = appThemeTokensOf(context);
-    // 玻璃面档位走主题 token（七套新主题显式给 0.1.64 值，
-    // 旧主题为空时回落共享值；长度不对时也回落共享值）。
-    final barStops = _resolveStops(tokens.glassBarStops, sharedBarStops);
+    // 玻璃面档位走主题 token（给了且长度对就用它）；为空时回落
+    // 共享值——暗色 [.42,.15,.08]、亮色 [.62,.45,.35]（0.1.73，
+    // 浅底上卡片要白玻璃才与底分得开）。
+    final barStops = _resolveStops(
+      tokens.glassBarStops,
+      brightness == Brightness.dark ? sharedBarStops : sharedLightBarStops,
+    );
     final solidStops = _resolveStops(tokens.glassSolidStops, sharedSolidStops);
     // 深色档的实面／加实面用当前主题深 navy 两档（见
     // [darkNavyFaceGradient]）；浅色档加实面用白面 .92/.88。
@@ -424,13 +433,22 @@ class LiquidGlass extends StatelessWidget {
                 ),
               ),
             ),
-            // 面：填满 Stack。
+            // 面：填满 Stack。边框暗色白边（现行值不动）；亮色
+            // （0.1.73）白边在浅底上看不见，改主文字色细边
+            // （solid .12、通用 .10，与折射面同口径）。
             Positioned.fill(
               child: Container(
                 decoration: BoxDecoration(
                   gradient: surfaceGradient,
                   borderRadius: radius,
-                  border: Border.all(color: borderColor, width: 1),
+                  border: Border.all(
+                    color: brightness == Brightness.dark
+                        ? borderColor
+                        : tokens.primaryText.withValues(
+                            alpha: solid ? 0.12 : 0.10,
+                          ),
+                    width: 1,
+                  ),
                 ),
               ),
             ),
@@ -498,7 +516,7 @@ bool liquidGlassPageOwnsAppBar(BuildContext context) =>
 /// 这个标准 AppBar 不再配 `extendBodyBehindAppBar`（0.1.62 的做法把
 /// AppBar 高 double-count，首卡顶被顶到 152、留出 72dp 空地，见
 /// `031-invest/063-changes.md`），内容从栏下开始、不从玻璃下经过。
-/// 标题与图标色按亮度走：浅色用主题深蓝、深色用白（玻璃面上可读）。
+/// 标题与图标色走主题主文字色：暗色白、亮色深墨（玻璃面上可读）。
 class LiquidGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   const LiquidGlassAppBar({
     super.key,
@@ -522,8 +540,8 @@ class LiquidGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = appThemeTokensOf(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final foreground = dark ? Colors.white : tokens.deepBlue;
+    // 标题/图标走主文字色：暗色白（现行值）、亮色深墨（0.1.73）。
+    final foreground = tokens.primaryText;
     return AppBar(
       title: title,
       actions: actions,
@@ -546,7 +564,7 @@ class LiquidGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
 /// 玻璃背景放 flexibleSpace（[LiquidGlass.bar]，圆角 0 盖满栏区），
 /// 内容在视口里从栏下滑过、被模糊（就是折射效果）；初始布局与 0.1.61
 /// 一致（首卡在栏下 16，不用再留顶部内边距——栏本身占着视口顶部）。
-/// 标题与图标色按亮度走：浅色用主题深蓝、深色用白（玻璃面上可读）。
+/// 标题与图标色走主题主文字色：暗色白、亮色深墨（玻璃面上可读）。
 /// 0.1.66：顶栏面改走加实面（dense，深 navy .92/.88＋强模糊）——
 /// 通用淡面（.10/.04/.02）盖不住滑过去的公告跑马灯，字透出来跟标题
 /// 叠在一起；加实只改顶栏这一处，标准 AppBar（内容不从栏下过）不动。
@@ -575,8 +593,8 @@ class LiquidGlassSliverAppBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = appThemeTokensOf(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final foreground = dark ? Colors.white : tokens.deepBlue;
+    // 标题/图标走主文字色：暗色白（现行值）、亮色深墨（0.1.73）。
+    final foreground = tokens.primaryText;
     return SliverAppBar(
       pinned: true,
       title: title,
@@ -657,6 +675,13 @@ class LiquidGlassSegmented<T> extends StatelessWidget {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(999),
                     color: Colors.white.withValues(alpha: 0.92),
+                    // 亮色（0.1.73）：白片在白玻璃条上靠阴影不够，
+                    // 加一圈主文字色细边分开；暗色不加（现行样子）。
+                    border: Theme.of(context).brightness == Brightness.light
+                        ? Border.all(
+                            color: tokens.primaryText.withValues(alpha: 0.10),
+                          )
+                        : null,
                     boxShadow: [
                       BoxShadow(
                         color: const Color(0x330A2850).withValues(alpha: 0.20),

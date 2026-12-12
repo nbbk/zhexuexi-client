@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mmkv/mmkv.dart';
@@ -217,17 +218,32 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       });
     });
     final brand = ref.watch(remoteConfigProvider).config.brand;
-    // 外观主题（0.1.69 只留墨蓝一个，可注册可扩展的架子还在）：
-    // 设置页切换，持久化在本地偏好里；主题定义见 AppThemes，页面只读 token。
+    // 外观主题（暗色十套＋亮色十套，默认墨蓝）：设置页切换，
+    // 持久化在本地偏好里；主题定义见 AppThemes，页面只读 token。
     final themeId = ref.watch(appThemeProvider);
     final themeDef = AppThemes.byId(themeId);
+    final darkTheme = themeDef.brightness == Brightness.dark;
     return MaterialApp(
       title: brand.appName,
       theme: themeDef.themeData,
       // 0.1.69 第 3(a) 项：点输入框以外的区域收起焦点／键盘（全端）；
       // builder 包在 Navigator 外层，页面与弹窗都覆盖。
-      builder: (context, child) =>
-          DismissKeyboard(child: child ?? const SizedBox.shrink()),
+      // 状态栏/导航栏图标亮暗随主题亮度走（0.1.73 亮色主题）：
+      // 暗色主题浅图标、亮色主题深图标，栏底透明露出主题渐变。
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: darkTheme
+              ? Brightness.light
+              : Brightness.dark,
+          statusBarBrightness: darkTheme ? Brightness.dark : Brightness.light,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarIconBrightness: darkTheme
+              ? Brightness.light
+              : Brightness.dark,
+        ),
+        child: DismissKeyboard(child: child ?? const SizedBox.shrink()),
+      ),
       home: AppShell(appName: brand.appName),
     );
   }

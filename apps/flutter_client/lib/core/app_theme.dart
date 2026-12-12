@@ -13,6 +13,12 @@ import 'package:material_ui/material_ui.dart';
 /// 玻璃白面档位与弹窗面全部走与墨蓝相同的回落（可选字段留空），
 /// 只换颜色不换质感。男性向：墨蓝（默认）／墨绿／石墨／绛红／冰蓝；
 /// 女性向：樱粉／玫粉／薄荷／奶茶；青色中性。
+/// 0.1.73 再加十套亮色主题（用户看样机逐套批准，暗十亮十共二十套）：
+/// 亮色底＋深色文字（Brightness.light），布局/玻璃/业务仍一字不动，
+/// 亮色适配全走 token 与共用组件的亮度分支（主文字 [primaryText]、
+/// 玻璃面/边框、大开关圆盘、状态栏图标），页面代码不散落亮度判断。
+/// 亮色男性向/中性：云白／雾蓝／青瓷／银灰／珊瑚；
+/// 女性向：桃粉／燕麦／薄荷白／鹅黄／紫藤。
 /// 气质：学术奢华感（深墨蓝＋香槟金＋象牙白），像烫金书封，
 /// 不要 corporate、不要亮金。金色要克制，只作细线点缀
 ///（选中态细边框、信号弧、细环），不要大面积铺金色。
@@ -28,6 +34,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     required this.goldHighlight,
     required this.background,
     required this.backgroundGradient,
+    this.primaryText = Colors.white,
     required this.secondaryText,
     required this.powerGradient,
     required this.powerOffGradient,
@@ -60,6 +67,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
 
   /// 页面背景渐变（毛玻璃卡片后面的底色）。
   final List<Color> backgroundGradient;
+
+  /// 主文字（0.1.73 亮色主题新增）：标题/正文/图标的主色。
+  /// 不给时是白——暗色十套不给值、样子一字不动（正文默认色仍走
+  /// colorScheme.onSurface 的种子派生，不被这个字段改动；这个字段
+  /// 在暗色下只供顶栏/底栏等显式取主文字色的地方，与现行写死的
+  /// 白逐像素一致）。亮色主题必须显式给带主题色调的深墨色：
+  /// ThemeData 把它灌进 textTheme 全部档位与 iconTheme，页面只读
+  /// 主题、不自己判断亮度。
+  final Color primaryText;
 
   /// 次要文字：蓝灰（跟蓝色系走，不要纯灰）。
   final Color secondaryText;
@@ -96,13 +112,15 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
   /// 为空时用 1，其他主题不受影响。
   final double? cardBorderWidth;
 
-  /// 大开关 Logo 的信号弧色（0.1.71：九套新主题显式给点缀高光，
-  /// Logo 整图跟点缀色走，与用户批准的样图一致）。
+  /// 大开关 Logo 的信号弧色（0.1.71：暗色九套显式给点缀高光，
+  /// Logo 整图跟点缀色走，与用户批准的样图一致；0.1.73：亮色
+  /// 十套显式给反白色，Logo 在主色圆盘上反白）。
   /// 为空时按亮度回落：深色冰白、浅色主题深蓝（见按钮里的解析）——
   /// 墨蓝走回落（冰白弧），样子一字不动。
   final Color? logoArc;
 
-  /// 大开关 Logo 的哲人脸色（0.1.71：九套新主题显式给点缀色）。
+  /// 大开关 Logo 的哲人脸色（0.1.71：暗色九套显式给点缀色；
+  /// 0.1.73：亮色十套显式给反白色，云白保留香槟金）。
   /// 为空时按亮度回落：深色主题金色、浅色深金——墨蓝走回落
   /// （香槟金脸），样子一字不动。
   final Color? logoFace;
@@ -126,6 +144,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     Color? goldHighlight,
     Color? background,
     List<Color>? backgroundGradient,
+    Color? primaryText,
     Color? secondaryText,
     List<Color>? powerGradient,
     List<Color>? powerOffGradient,
@@ -147,6 +166,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       goldHighlight: goldHighlight ?? this.goldHighlight,
       background: background ?? this.background,
       backgroundGradient: backgroundGradient ?? this.backgroundGradient,
+      primaryText: primaryText ?? this.primaryText,
       secondaryText: secondaryText ?? this.secondaryText,
       powerGradient: powerGradient ?? this.powerGradient,
       powerOffGradient: powerOffGradient ?? this.powerOffGradient,
@@ -179,6 +199,7 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
         for (var i = 0; i < backgroundGradient.length; i++)
           lerpColor(backgroundGradient[i], other.backgroundGradient[i]),
       ],
+      primaryText: lerpColor(primaryText, other.primaryText),
       secondaryText: lerpColor(secondaryText, other.secondaryText),
       powerGradient: [
         for (var i = 0; i < powerGradient.length; i++)
@@ -290,17 +311,43 @@ class AppThemeDefinition {
         foregroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
       ),
-      textTheme: TextTheme(bodySmall: TextStyle(color: tokens.secondaryText)),
+      // 文字色（0.1.73 亮色主题）：暗色只覆盖 bodySmall（次要文字），
+      // 其余档位走种子派生的 onSurface，与现行逐像素一致；亮色把
+      // 全部档位灌成主题深墨主文字（primaryText），bodySmall 仍是
+      // 次要文字——页面只读 textTheme，不自己判断亮度。
+      textTheme: brightness == Brightness.dark
+          ? TextTheme(bodySmall: TextStyle(color: tokens.secondaryText))
+          : TextTheme(
+              displayLarge: TextStyle(color: tokens.primaryText),
+              displayMedium: TextStyle(color: tokens.primaryText),
+              displaySmall: TextStyle(color: tokens.primaryText),
+              headlineLarge: TextStyle(color: tokens.primaryText),
+              headlineMedium: TextStyle(color: tokens.primaryText),
+              headlineSmall: TextStyle(color: tokens.primaryText),
+              titleLarge: TextStyle(color: tokens.primaryText),
+              titleMedium: TextStyle(color: tokens.primaryText),
+              titleSmall: TextStyle(color: tokens.primaryText),
+              bodyLarge: TextStyle(color: tokens.primaryText),
+              bodyMedium: TextStyle(color: tokens.primaryText),
+              bodySmall: TextStyle(color: tokens.secondaryText),
+              labelLarge: TextStyle(color: tokens.primaryText),
+              labelMedium: TextStyle(color: tokens.primaryText),
+              labelSmall: TextStyle(color: tokens.primaryText),
+            ),
+      // 图标默认色跟主文字走：暗色 primaryText 是白，与现行默认
+      // （白）逐像素一致；亮色是深墨，图标在浅底上看得清。
+      iconTheme: IconThemeData(color: tokens.primaryText),
       extensions: [tokens],
       useMaterial3: true,
     );
   }
 }
 
-/// 主题注册表：十套深色配色（0.1.71），默认墨蓝。
-/// 后面加更多风格主题时，只在这里加一个主题定义，不用改页面代码。
+/// 主题注册表：二十套配色（0.1.71 暗色十套＋0.1.73 亮色十套），
+/// 默认墨蓝。后面加更多风格主题时，只在这里加一个主题定义，
+/// 不用改页面代码。
 ///
-/// 九套新主题与墨蓝同一套派生规则（用户看样图批准的数值照用，
+/// 暗色九套新主题与墨蓝同一套派生规则（用户看样图批准的数值照用，
 /// 样图就是这个派生）：powerGradient＝[主色， 主色亮档]；
 /// powerOffGradient 与墨蓝相同（关态灰，不跟主题走）；
 /// segmentedSelectedBackground＝点缀色、segmentedSelectedForeground
@@ -313,8 +360,19 @@ class AppThemeDefinition {
 /// 底色）上、点缀在底色上、白字在主色上，九套全 ≥4.5:1；
 /// 选中字在选中底上只有玫粉原值 4.20:1，点缀 #FF7EB0 小幅提亮
 /// 到 #FF8FBC（同色相）后 4.69:1，其余八套 ≥5.80:1。
-/// 旧版本（0.1.69 之前）的白天档调柔和记录见 029-changes.md，
-/// 十套全是深色底，不再有白天档。
+///
+/// 亮色十套（0.1.73，用户看样机批准）：浅色底＋深色文字，派生规则
+/// 与暗色同款、两处不同——segmentedSelectedForeground＝白（点缀色
+/// 已压深到衬白字 ≥4.5:1）；Logo 在主色圆盘上反白
+/// （logoFace＝logoArc＝样机 logo 色，云白保留品牌金脸＋淡金弧）。
+/// primaryText 显式给带主题色调的深墨；玻璃可选字段同样全留空，
+/// 亮色玻璃面/边框由共用组件按亮度派生（白玻璃＋深色细边）。
+/// 对比度逐套实测（0.1.73）：主文字/底、主文字/卡面、次要/底、
+/// 次要/卡面、点缀/底、点缀/卡面、白字/主色、选中字/选中底
+/// 十套全 ≥4.5:1；两处样机值微调（同色相压深）：云白点缀
+/// #9C7C14→#86680F（点缀/底 3.70→4.91、白字/点缀 3.96→5.25）、
+/// 鹅黄主色 #96761C→#8F6F18（白字/主色 4.28→4.71）。
+/// 旧版本（0.1.69 之前）的白天档调柔和记录见 029-changes.md。
 class AppThemes {
   AppThemes._();
 
@@ -598,8 +656,287 @@ class AppThemes {
     ),
   );
 
+  /// 云白（0.1.73 亮色，中性）：象牙白底＋墨蓝主色＋深金点缀，
+  /// 亮色里最接近品牌原色的一套（深蓝盘＋香槟金 Logo）。
+  /// 样机点缀 #9C7C14 在浅底上只有 3.70:1、白字衬它 3.96:1，
+  /// 同色相压深到 #86680F（4.91／5.25:1）。
+  static const AppThemeDefinition cloudWhite = AppThemeDefinition(
+    id: 'cloud-white',
+    name: '云白',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF082E63),
+      deepBlueLight: Color(0xFF0B3D84),
+      gold: Color(0xFF86680F),
+      goldHighlight: Color(0xFFD9B84A),
+      background: Color(0xFFFAF7F0),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFFAF5EA),
+        Color(0xFFF1E7D3),
+      ],
+      primaryText: Color(0xFF1C2B3A),
+      secondaryText: Color(0xFF5C6B7A),
+      powerGradient: [Color(0xFF082E63), Color(0xFF0B3D84)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF86680F),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFF4D89A),
+      logoFace: Color(0xFFEEC362),
+    ),
+  );
+
+  /// 雾蓝（0.1.73 亮色，男性向）：雾蓝白底＋深海蓝主色＋海蓝点缀。
+  static const AppThemeDefinition mistBlue = AppThemeDefinition(
+    id: 'mist-blue',
+    name: '雾蓝',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF124E7E),
+      deepBlueLight: Color(0xFF1B6CA8),
+      gold: Color(0xFF1565A8),
+      goldHighlight: Color(0xFF7FB8E0),
+      background: Color(0xFFEDF3F9),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFEAF2FA),
+        Color(0xFFD9E8F5),
+      ],
+      primaryText: Color(0xFF16283A),
+      secondaryText: Color(0xFF50657A),
+      powerGradient: [Color(0xFF124E7E), Color(0xFF1B6CA8)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF1565A8),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFEAF4FF),
+      logoFace: Color(0xFFEAF4FF),
+    ),
+  );
+
+  /// 青瓷（0.1.73 亮色，男性向）：青瓷白底＋深青瓷主色＋青瓷点缀。
+  static const AppThemeDefinition celadon = AppThemeDefinition(
+    id: 'celadon',
+    name: '青瓷',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF0E5546),
+      deepBlueLight: Color(0xFF17755F),
+      gold: Color(0xFF0B6B57),
+      goldHighlight: Color(0xFF7FC4AC),
+      background: Color(0xFFEDF5F0),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFE9F3EC),
+        Color(0xFFD9EBDF),
+      ],
+      primaryText: Color(0xFF17302A),
+      secondaryText: Color(0xFF4E6459),
+      powerGradient: [Color(0xFF0E5546), Color(0xFF17755F)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF0B6B57),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFE6F5EC),
+      logoFace: Color(0xFFE6F5EC),
+    ),
+  );
+
+  /// 银灰（0.1.73 亮色，男性向）：银灰白底＋石墨主色＋蓝灰点缀，
+  /// 亮色里最克制的一套。
+  static const AppThemeDefinition silverGray = AppThemeDefinition(
+    id: 'silver-gray',
+    name: '银灰',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF2B3038),
+      deepBlueLight: Color(0xFF3D454F),
+      gold: Color(0xFF3D4754),
+      goldHighlight: Color(0xFF9AA6B2),
+      background: Color(0xFFF1F2F4),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFEEEFF2),
+        Color(0xFFDFE3E8),
+      ],
+      primaryText: Color(0xFF1E242C),
+      secondaryText: Color(0xFF5A636E),
+      powerGradient: [Color(0xFF2B3038), Color(0xFF3D454F)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF3D4754),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFF2F5F8),
+      logoFace: Color(0xFFF2F5F8),
+    ),
+  );
+
+  /// 桃粉（0.1.73 亮色，女性向）：桃粉白底＋深桃粉主色＋桃粉点缀。
+  static const AppThemeDefinition peachPink = AppThemeDefinition(
+    id: 'peach-pink',
+    name: '桃粉',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFFA83A63),
+      deepBlueLight: Color(0xFFC24E7C),
+      gold: Color(0xFFB03060),
+      goldHighlight: Color(0xFFE89AB4),
+      background: Color(0xFFFDF0F2),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFFCECF0),
+        Color(0xFFF8DCE3),
+      ],
+      primaryText: Color(0xFF38202A),
+      secondaryText: Color(0xFF7A5A64),
+      powerGradient: [Color(0xFFA83A63), Color(0xFFC24E7C)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFFB03060),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFFFF0F4),
+      logoFace: Color(0xFFFFF0F4),
+    ),
+  );
+
+  /// 燕麦（0.1.73 亮色，女性向）：燕麦白底＋深燕麦棕主色＋燕麦点缀，
+  /// 暖调一档。
+  static const AppThemeDefinition oat = AppThemeDefinition(
+    id: 'oat',
+    name: '燕麦',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF7A5222),
+      deepBlueLight: Color(0xFF99692E),
+      gold: Color(0xFF8A5A14),
+      goldHighlight: Color(0xFFD9B878),
+      background: Color(0xFFFAF3E7),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFFAF0DE),
+        Color(0xFFF1E0C4),
+      ],
+      primaryText: Color(0xFF332619),
+      secondaryText: Color(0xFF6E5F4C),
+      powerGradient: [Color(0xFF7A5222), Color(0xFF99692E)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF8A5A14),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFFFF6E6),
+      logoFace: Color(0xFFFFF6E6),
+    ),
+  );
+
+  /// 薄荷白（0.1.73 亮色，女性向）：薄荷白底＋深薄荷主色＋薄荷点缀，
+  /// 比青瓷更清透。
+  static const AppThemeDefinition mintWhite = AppThemeDefinition(
+    id: 'mint-white',
+    name: '薄荷白',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF0A6B5C),
+      deepBlueLight: Color(0xFF0E8A74),
+      gold: Color(0xFF07705E),
+      goldHighlight: Color(0xFF7FD8BE),
+      background: Color(0xFFEBFAF3),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFE7F8F0),
+        Color(0xFFD2F0E2),
+      ],
+      primaryText: Color(0xFF14332C),
+      secondaryText: Color(0xFF4C6A60),
+      powerGradient: [Color(0xFF0A6B5C), Color(0xFF0E8A74)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF07705E),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFE8FFF6),
+      logoFace: Color(0xFFE8FFF6),
+    ),
+  );
+
+  /// 鹅黄（0.1.73 亮色，女性向）：鹅黄白底＋深鹅黄主色＋鹅黄点缀。
+  /// 样机主色 #96761C 衬白字只有 4.28:1，同色相压深到 #8F6F18
+  /// （4.71:1）。
+  static const AppThemeDefinition gooseYellow = AppThemeDefinition(
+    id: 'goose-yellow',
+    name: '鹅黄',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF8F6F18),
+      deepBlueLight: Color(0xFFB08D24),
+      gold: Color(0xFF8A6D14),
+      goldHighlight: Color(0xFFE3C96A),
+      background: Color(0xFFFCF6E0),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFFBF3D9),
+        Color(0xFFF5E7BC),
+      ],
+      primaryText: Color(0xFF33300F),
+      secondaryText: Color(0xFF6E6448),
+      powerGradient: [Color(0xFF8F6F18), Color(0xFFB08D24)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF8A6D14),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFFFF8E0),
+      logoFace: Color(0xFFFFF8E0),
+    ),
+  );
+
+  /// 紫藤（0.1.73 亮色，女性向）：紫藤白底＋深紫藤主色＋紫藤点缀。
+  static const AppThemeDefinition wisteria = AppThemeDefinition(
+    id: 'wisteria',
+    name: '紫藤',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFF5B4A8A),
+      deepBlueLight: Color(0xFF7260A8),
+      gold: Color(0xFF5F4B9E),
+      goldHighlight: Color(0xFFB4A6DE),
+      background: Color(0xFFF3F0FA),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFF0EBF9),
+        Color(0xFFE2D9F3),
+      ],
+      primaryText: Color(0xFF282038),
+      secondaryText: Color(0xFF615A75),
+      powerGradient: [Color(0xFF5B4A8A), Color(0xFF7260A8)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFF5F4B9E),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFF2EEFF),
+      logoFace: Color(0xFFF2EEFF),
+    ),
+  );
+
+  /// 珊瑚（0.1.73 亮色，中性）：珊瑚白底＋深珊瑚主色＋珊瑚点缀，
+  /// 暖调一档。
+  static const AppThemeDefinition coral = AppThemeDefinition(
+    id: 'coral',
+    name: '珊瑚',
+    brightness: Brightness.light,
+    tokens: AppThemeTokens(
+      deepBlue: Color(0xFFB04A2E),
+      deepBlueLight: Color(0xFFC65F3E),
+      gold: Color(0xFFB84A2A),
+      goldHighlight: Color(0xFFF0A88E),
+      background: Color(0xFFFDF1EC),
+      backgroundGradient: [
+        Color(0xFFFFFFFF),
+        Color(0xFFFCEEE7),
+        Color(0xFFF8DCD0),
+      ],
+      primaryText: Color(0xFF3A211A),
+      secondaryText: Color(0xFF7A5E54),
+      powerGradient: [Color(0xFFB04A2E), Color(0xFFC65F3E)],
+      powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
+      segmentedSelectedBackground: Color(0xFFB84A2A),
+      segmentedSelectedForeground: Colors.white,
+      logoArc: Color(0xFFFFF2EC),
+      logoFace: Color(0xFFFFF2EC),
+    ),
+  );
+
   /// 全部已注册主题（设置页切换列表从这里出，顺序即弹窗顺序：
-  /// 墨蓝第一，男性向、青色、女性向依次排）。
+  /// 墨蓝第一，暗色十套在前、亮色十套在后）。
   static const List<AppThemeDefinition> all = [
     night,
     inkGreen,
@@ -611,6 +948,16 @@ class AppThemes {
     rose,
     mint,
     milkTea,
+    cloudWhite,
+    mistBlue,
+    celadon,
+    silverGray,
+    peachPink,
+    oat,
+    mintWhite,
+    gooseYellow,
+    wisteria,
+    coral,
   ];
 
   /// 默认主题 id（墨蓝，品牌默认；0.1.69 改名时 id 不动仍是 night）。

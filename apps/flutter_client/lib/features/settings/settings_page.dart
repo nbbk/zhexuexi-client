@@ -822,12 +822,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
             ),
           );
-          // 内容高度约 406（标题行＋三行圆圈网格＋上下边距）：屏够高
-          // 就直接排（下滑拖拽关框在整块面上都灵）；矮屏（横屏等）
-          // 内容超高时改滚动，不溢出。阈值留 24 余量给大字号。
+          // 内容高度约 596（标题行＋五行圆圈网格＋上下边距，二十套
+          // 一行四个）：屏够高就直接排（下滑拖拽关框在整块面上都
+          // 灵）；矮屏（横屏等）内容超高时改滚动，不溢出。
+          // 阈值留 24 余量给大字号。
           return LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxHeight >= 430) return content;
+              if (constraints.maxHeight >= 620) return content;
               return SingleChildScrollView(child: content);
             },
           );
@@ -1532,11 +1533,13 @@ class _SettingsSection extends StatelessWidget {
 /// 主题选择框里的一格（0.1.72 参照图做法）：圆形色块＋主题名，
 /// 选中项描边框圈住（点缀色边框＋淡淡的点缀底、名字加粗）。
 ///
-/// 圆圈用该主题的开关渐变（[AppThemeTokens.powerGradient]，主色→
-/// 主色亮档）填充——十套底色渐变都是深色、单看分不清，开关渐变
+/// 暗色主题圆圈用开关渐变（[AppThemeTokens.powerGradient]，主色→
+/// 主色亮档）填充——暗色底色渐变都是深色、单看分不清，开关渐变
 /// 亮一档；右下角再压一个点缀色小点（0.1.71 色点做法的延续），
-/// 墨绿/薄荷/青色这类近色靠点缀点一眼分清。点按反馈就是整端
-/// 立即换色，不再叠墨水波纹。
+/// 墨绿/薄荷/青色这类近色靠点缀点一眼分清。亮色主题（0.1.73）
+/// 圆圈改用底色渐变（浅色渐变，一眼分清亮暗；云白与墨蓝开关
+/// 渐变相同，靠这个分开）＋主色小点，边框走深色细边。
+/// 点按反馈就是整端立即换色，不再叠墨水波纹。
 class _ThemeSheetCell extends StatelessWidget {
   const _ThemeSheetCell({
     required this.theme,
@@ -1551,6 +1554,7 @@ class _ThemeSheetCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = appThemeTokensOf(context);
+    final lightTheme = theme.brightness == Brightness.light;
     return Padding(
       padding: const EdgeInsets.all(4),
       child: GestureDetector(
@@ -1581,12 +1585,16 @@ class _ThemeSheetCell extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       gradient: LinearGradient(
-                        colors: theme.tokens.powerGradient,
+                        colors: lightTheme
+                            ? theme.tokens.backgroundGradient
+                            : theme.tokens.powerGradient,
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
                       border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.28),
+                        color: lightTheme
+                            ? theme.tokens.primaryText.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.28),
                         width: 1,
                       ),
                     ),
@@ -1599,7 +1607,9 @@ class _ThemeSheetCell extends StatelessWidget {
                       height: 15,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: theme.tokens.gold,
+                        color: lightTheme
+                            ? theme.tokens.deepBlue
+                            : theme.tokens.gold,
                         border: Border.all(
                           color: Colors.white.withValues(alpha: 0.65),
                           width: 1.5,
