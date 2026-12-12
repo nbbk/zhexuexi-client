@@ -118,8 +118,15 @@ void main() {
       for (final theme in AppThemes.all) {
         final t = theme.tokens;
         expect(t.backgroundGradient.length, 3, reason: theme.id);
-        expect(t.powerGradient, [t.deepBlue, t.deepBlueLight],
-            reason: theme.id);
+        // 开关渐变=[主色,亮档]；鹅黄例外（0.1.74 金 Logo 在原盘上
+        // 发糊，圆盘单独压深一档）。
+        expect(
+          t.powerGradient,
+          theme.id == 'goose-yellow'
+              ? const [Color(0xFF7A5E12), Color(0xFF96761C)]
+              : [t.deepBlue, t.deepBlueLight],
+          reason: theme.id,
+        );
         // 关态灰不跟主题走，二十套相同。
         expect(t.powerOffGradient, [
           const Color(0xFF9CA3AF),
@@ -136,8 +143,11 @@ void main() {
         if (theme.brightness == Brightness.dark) {
           expect(t.primaryText, Colors.white, reason: theme.id);
         } else {
-          expect(_relativeLuminance(t.primaryText), lessThan(0.05),
-              reason: theme.id);
+          expect(
+            _relativeLuminance(t.primaryText),
+            lessThan(0.05),
+            reason: theme.id,
+          );
         }
         // 玻璃质感二十套共享回落，不给覆盖值。
         expect(t.surfaceGlass, isNull, reason: theme.id);
@@ -149,29 +159,19 @@ void main() {
       }
     });
 
-    test('Logo 染色：暗色九套脸=点缀、弧=点缀高光，墨蓝留空走回落；'
-        '亮色十套主色盘上反白（脸=弧，云白保留品牌金）', () {
-      expect(AppThemes.night.tokens.logoFace, isNull);
-      expect(AppThemes.night.tokens.logoArc, isNull);
-      for (final theme in AppThemes.all.skip(1).take(9)) {
-        expect(theme.tokens.logoFace, theme.tokens.gold, reason: theme.id);
-        expect(theme.tokens.logoArc, theme.tokens.goldHighlight,
-            reason: theme.id);
-      }
+    test('大开关 Logo 不跟主题走（0.1.74 状态语言）：token 里没有 '
+        'Logo 色字段，二十套开全原金、关全置灰；亮色主色盘与原金 '
+        '#F0C35C 的对比度逐套 ≥2.4（大图形辨识，鹅黄盘已压深）', () {
+      const logoGold = Color(0xFFF0C35C);
       for (final theme in AppThemes.all.skip(10)) {
-        expect(theme.tokens.logoFace, isNotNull, reason: theme.id);
-        expect(theme.tokens.logoArc, isNotNull, reason: theme.id);
-        // 反白色是浅色（主色圆盘上看得清）。
-        expect(_relativeLuminance(theme.tokens.logoFace!), greaterThan(0.5),
-            reason: theme.id);
-        if (theme.id != 'cloud-white') {
-          expect(theme.tokens.logoFace, theme.tokens.logoArc,
-              reason: theme.id);
+        for (final disc in theme.tokens.powerGradient) {
+          expect(
+            _contrast(logoGold, disc),
+            greaterThanOrEqualTo(2.4),
+            reason: '${theme.id} 金 Logo/圆盘',
+          );
         }
       }
-      final cloud = AppThemes.byId('cloud-white');
-      expect(cloud.tokens.logoFace, const Color(0xFFEEC362));
-      expect(cloud.tokens.logoArc, const Color(0xFFF4D89A));
     });
 
     test('对比度：暗色十套文字类全部 ≥4.5:1（次要/底、次要/玻璃面、'
@@ -183,14 +183,21 @@ void main() {
           Colors.white.withValues(alpha: 0.10),
           t.background,
         );
-        expect(_contrast(t.secondaryText, t.background),
-            greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 次要/底');
-        expect(_contrast(t.secondaryText, glass),
-            greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 次要/玻璃');
-        expect(_contrast(t.gold, t.background), greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 点缀/底');
+        expect(
+          _contrast(t.secondaryText, t.background),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 次要/底',
+        );
+        expect(
+          _contrast(t.secondaryText, glass),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 次要/玻璃',
+        );
+        expect(
+          _contrast(t.gold, t.background),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 点缀/底',
+        );
         expect(
           _contrast(
             t.segmentedSelectedForeground,
@@ -199,9 +206,11 @@ void main() {
           greaterThanOrEqualTo(4.5),
           reason: '${theme.id} 选中字/选中底',
         );
-        expect(_contrast(Colors.white, t.deepBlue),
-            greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 白字/主色');
+        expect(
+          _contrast(Colors.white, t.deepBlue),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 白字/主色',
+        );
       }
     });
 
@@ -219,26 +228,46 @@ void main() {
           Colors.white.withValues(alpha: 0.55),
           t.backgroundGradient[2],
         );
-        expect(_contrast(t.primaryText, t.background),
-            greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 主文字/底');
-        expect(_contrast(t.primaryText, card), greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 主文字/卡面');
-        expect(_contrast(t.secondaryText, t.background),
-            greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 次要/底');
-        expect(_contrast(t.secondaryText, card), greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 次要/卡面');
-        expect(_contrast(t.secondaryText, cardOnG3),
-            greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 次要/卡面叠渐变深档');
-        expect(_contrast(t.gold, t.background), greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 点缀/底');
-        expect(_contrast(t.gold, card), greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 点缀/卡面');
-        expect(_contrast(Colors.white, t.deepBlue),
-            greaterThanOrEqualTo(4.5),
-            reason: '${theme.id} 白字/主色');
+        expect(
+          _contrast(t.primaryText, t.background),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 主文字/底',
+        );
+        expect(
+          _contrast(t.primaryText, card),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 主文字/卡面',
+        );
+        expect(
+          _contrast(t.secondaryText, t.background),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 次要/底',
+        );
+        expect(
+          _contrast(t.secondaryText, card),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 次要/卡面',
+        );
+        expect(
+          _contrast(t.secondaryText, cardOnG3),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 次要/卡面叠渐变深档',
+        );
+        expect(
+          _contrast(t.gold, t.background),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 点缀/底',
+        );
+        expect(
+          _contrast(t.gold, card),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 点缀/卡面',
+        );
+        expect(
+          _contrast(Colors.white, t.deepBlue),
+          greaterThanOrEqualTo(4.5),
+          reason: '${theme.id} 白字/主色',
+        );
         expect(
           _contrast(
             t.segmentedSelectedForeground,
@@ -251,10 +280,14 @@ void main() {
     });
 
     test('亮色两处样机值微调钉死：云白点缀 #86680F、鹅黄主色 #8F6F18', () {
-      expect(AppThemes.byId('cloud-white').tokens.gold,
-          const Color(0xFF86680F));
-      expect(AppThemes.byId('goose-yellow').tokens.deepBlue,
-          const Color(0xFF8F6F18));
+      expect(
+        AppThemes.byId('cloud-white').tokens.gold,
+        const Color(0xFF86680F),
+      );
+      expect(
+        AppThemes.byId('goose-yellow').tokens.deepBlue,
+        const Color(0xFF8F6F18),
+      );
     });
 
     test('墨蓝 token 一字不动：底色与渐变是 0.1.65 打磨后的夜晚值', () {
@@ -336,8 +369,10 @@ void main() {
       expect(container.read(appThemeProvider), 'peach-pink');
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('app_theme_id'), 'peach-pink');
-      expect(container.read(appThemeProvider.notifier).current.brightness,
-          Brightness.light);
+      expect(
+        container.read(appThemeProvider.notifier).current.brightness,
+        Brightness.light,
+      );
 
       final container2 = ProviderContainer();
       addTearDown(container2.dispose);

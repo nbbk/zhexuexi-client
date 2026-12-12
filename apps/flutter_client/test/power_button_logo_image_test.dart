@@ -1,30 +1,22 @@
 // 0.1.63：大开关恢复 PNG 真实 Logo（[_PowerButtonLogo]，底图＋三道弧
-// 分层图，颜色跟随主题配置），0.1.62 的线稿版已撤。
+// 分层图），0.1.62 的线稿版已撤。
 // 0.1.64：关态恢复 0.1.61 的置灰——整个 Logo（脸＋三道弧）包
-// Opacity(0.45)＋Rec.709 去色矩阵（ColorFiltered），只剩淡灰轮廓；
-// 开态全彩亮金不动。尺寸比例不动（size 48、logoScale 1.2、
-// offArcAlpha 0.25）。
+// Opacity(0.45)＋Rec.709 去色矩阵（ColorFiltered），只剩淡灰轮廓。
+// 0.1.74 状态语言（用户拍板）：开态 Logo 全原金（资产原色不染色，
+// 二十套主题统一，不再跟点缀/反白走），关态全置灰；此前按主题
+// token srcIn 染色（暗色跟点缀、亮色反白、墨蓝冰白弧）已撤。
+// 尺寸比例不动（size 48、logoScale 1.2、offArcAlpha 0.25）。
 //
-// 断言 Image 图层的 asset 与着色（弧 color＝arcColor、底图 color＝
-// faceColor），关态弧层压暗 Opacity(0.25)、整层再包 Opacity(0.45)＋
-// ColorFiltered 去色，开态无压暗、无去色；
-// golden 是 48px 的待机／开态 × 白天／夜晚共 4 张。
-// 注意：0.1.64 改了关态渲染，关态两张 golden 须 --update-goldens 重拍
-// 后再人工对照验收（灰的、但认得出哲人侧脸＋三道弧），不得自动通过——
-// golden 只是防回归，不证明像 Logo。
-//
-// 注意：golden 首次生成（--update-goldens）后必须人工对照
-// assets/logo/logo.png 肉眼验收（金色哲人侧脸＋三道信号弧、
-// 弧与脸的颜色与着色档位对不对），不得自动通过——
-// golden 只是防回归，不证明像 Logo。
+// 断言 Image 图层的 asset 与不染色（color 为 null），关态弧层压暗
+// Opacity(0.25)、整层再包 Opacity(0.45)＋ColorFiltered 去色，
+// 开态无压暗、无去色；golden 是 48px 的关／开 × 浅底／深底共 4 张
+// （0.1.74 渲染变了须 --update-goldens 重拍后人工对照：开态全原金
+// 哲人侧脸＋三道弧、关态全灰但认得出轮廓，不得自动通过——
+// golden 只是防回归，不证明像 Logo）。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhexuexi_client/widgets/power_button.dart';
 
-const _dayArc = Color(0xFF082E63);
-const _dayFace = Color(0xFF9C7C14);
-const _nightArc = Color(0xFFF2F7FF);
-const _nightFace = Color(0xFFEEC362);
 const _dayBg = Color(0xFFFAF7F0);
 const _nightBg = Color(0xFF070F1C);
 
@@ -37,8 +29,6 @@ const _arcAssets = [
 
 Future<void> _pumpIcon(
   WidgetTester tester, {
-  required Color arcColor,
-  required Color faceColor,
   required bool isOn,
   double size = 48,
   Color background = _dayBg,
@@ -48,12 +38,7 @@ Future<void> _pumpIcon(
       home: Scaffold(
         backgroundColor: background,
         body: Center(
-          child: PowerButtonIcon(
-            color: arcColor,
-            faceColor: faceColor,
-            size: size,
-            isOn: isOn,
-          ),
+          child: PowerButtonIcon(size: size, isOn: isOn),
         ),
       ),
     ),
@@ -82,19 +67,13 @@ Finder _opacity045Finder() =>
 Finder _colorFilteredFinder() => find.byType(ColorFiltered);
 
 void main() {
-  group('PNG Logo 图层着色', () {
-    testWidgets('白天待机：深蓝弧＋深金脸，弧压暗 0.25', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _dayArc,
-        faceColor: _dayFace,
-        isOn: false,
-      );
+  group('PNG Logo 原金/置灰（0.1.74 不染色）', () {
+    testWidgets('浅底关态：全置灰，弧压暗 0.25', (tester) async {
+      await _pumpIcon(tester, isOn: false);
       final images = _imagesByAsset(tester);
       expect(images.keys.toSet(), {_baseAsset, ..._arcAssets});
-      expect(images[_baseAsset]!.color, _dayFace);
-      for (final asset in _arcAssets) {
-        expect(images[asset]!.color, _dayArc);
+      for (final image in images.values) {
+        expect(image.color, isNull);
       }
       // 弧层包在 Opacity(0.25) 里；整个 Logo（底图＋弧）再包一层
       // Opacity(0.45)＋ColorFiltered 去色（0.1.64 恢复 0.1.61 置灰）。
@@ -145,17 +124,12 @@ void main() {
       );
     });
 
-    testWidgets('白天开态：弧与脸都变深金，无 0.25 压暗', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _dayFace,
-        faceColor: _dayFace,
-        isOn: true,
-      );
+    testWidgets('浅底开态：全原金不染色，无 0.25 压暗', (tester) async {
+      await _pumpIcon(tester, isOn: true);
       final images = _imagesByAsset(tester);
       expect(images.keys.toSet(), {_baseAsset, ..._arcAssets});
       for (final image in images.values) {
-        expect(image.color, _dayFace);
+        expect(image.color, isNull);
       }
       expect(
         find.ancestor(of: find.byType(Image), matching: _opacity025Finder()),
@@ -181,19 +155,12 @@ void main() {
       );
     });
 
-    testWidgets('夜晚待机：冰白弧＋香槟金脸，弧压暗 0.25', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _nightArc,
-        faceColor: _nightFace,
-        isOn: false,
-        background: _nightBg,
-      );
+    testWidgets('深底关态：全置灰，弧压暗 0.25', (tester) async {
+      await _pumpIcon(tester, isOn: false, background: _nightBg);
       final images = _imagesByAsset(tester);
       expect(images.keys.toSet(), {_baseAsset, ..._arcAssets});
-      expect(images[_baseAsset]!.color, _nightFace);
-      for (final asset in _arcAssets) {
-        expect(images[asset]!.color, _nightArc);
+      for (final image in images.values) {
+        expect(image.color, isNull);
       }
       final arcFinder = find.byWidgetPredicate(
         (w) =>
@@ -236,18 +203,12 @@ void main() {
       );
     });
 
-    testWidgets('夜晚开态：弧与脸都变香槟金，无 0.25 压暗', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _nightFace,
-        faceColor: _nightFace,
-        isOn: true,
-        background: _nightBg,
-      );
+    testWidgets('深底开态：全原金不染色，无 0.25 压暗', (tester) async {
+      await _pumpIcon(tester, isOn: true, background: _nightBg);
       final images = _imagesByAsset(tester);
       expect(images.keys.toSet(), {_baseAsset, ..._arcAssets});
       for (final image in images.values) {
-        expect(image.color, _nightFace);
+        expect(image.color, isNull);
       }
       expect(
         find.ancestor(of: find.byType(Image), matching: _opacity025Finder()),
@@ -276,12 +237,7 @@ void main() {
 
   group('PNG Logo golden（48px）', () {
     testWidgets('白天待机', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _dayArc,
-        faceColor: _dayFace,
-        isOn: false,
-      );
+      await _pumpIcon(tester, isOn: false);
       await expectLater(
         find.byType(PowerButtonIcon),
         matchesGoldenFile('goldens/power_button_logo_image_48_day_off.png'),
@@ -289,12 +245,7 @@ void main() {
     });
 
     testWidgets('白天开态', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _dayFace,
-        faceColor: _dayFace,
-        isOn: true,
-      );
+      await _pumpIcon(tester, isOn: true);
       await expectLater(
         find.byType(PowerButtonIcon),
         matchesGoldenFile('goldens/power_button_logo_image_48_day_on.png'),
@@ -302,13 +253,7 @@ void main() {
     });
 
     testWidgets('夜晚待机', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _nightArc,
-        faceColor: _nightFace,
-        isOn: false,
-        background: _nightBg,
-      );
+      await _pumpIcon(tester, isOn: false, background: _nightBg);
       await expectLater(
         find.byType(PowerButtonIcon),
         matchesGoldenFile('goldens/power_button_logo_image_48_night_off.png'),
@@ -316,13 +261,7 @@ void main() {
     });
 
     testWidgets('夜晚开态', (tester) async {
-      await _pumpIcon(
-        tester,
-        arcColor: _nightFace,
-        faceColor: _nightFace,
-        isOn: true,
-        background: _nightBg,
-      );
+      await _pumpIcon(tester, isOn: true, background: _nightBg);
       await expectLater(
         find.byType(PowerButtonIcon),
         matchesGoldenFile('goldens/power_button_logo_image_48_night_on.png'),

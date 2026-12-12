@@ -44,8 +44,6 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     this.dialogSurface,
     this.cardRadius,
     this.cardBorderWidth,
-    this.logoArc,
-    this.logoFace,
     this.glassBarStops,
     this.glassSolidStops,
   });
@@ -112,19 +110,6 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
   /// 为空时用 1，其他主题不受影响。
   final double? cardBorderWidth;
 
-  /// 大开关 Logo 的信号弧色（0.1.71：暗色九套显式给点缀高光，
-  /// Logo 整图跟点缀色走，与用户批准的样图一致；0.1.73：亮色
-  /// 十套显式给反白色，Logo 在主色圆盘上反白）。
-  /// 为空时按亮度回落：深色冰白、浅色主题深蓝（见按钮里的解析）——
-  /// 墨蓝走回落（冰白弧），样子一字不动。
-  final Color? logoArc;
-
-  /// 大开关 Logo 的哲人脸色（0.1.71：暗色九套显式给点缀色；
-  /// 0.1.73：亮色十套显式给反白色，云白保留香槟金）。
-  /// 为空时按亮度回落：深色主题金色、浅色深金——墨蓝走回落
-  /// （香槟金脸），样子一字不动。
-  final Color? logoFace;
-
   /// 通用玻璃面白面三档（0.1.63：样图共享值 [.62, .22, .12]，
   /// 0.1.64 往回收到 [.42, .15, .08]——0.1.63 的奶白太冲、不像苹果
   /// 液态玻璃；0.1.71 十套主题都不给值、共享同一档，只换颜色
@@ -154,8 +139,6 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
     Color? dialogSurface,
     double? cardRadius,
     double? cardBorderWidth,
-    Color? logoArc,
-    Color? logoFace,
     List<double>? glassBarStops,
     List<double>? glassSolidStops,
   }) {
@@ -178,8 +161,6 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
       dialogSurface: dialogSurface ?? this.dialogSurface,
       cardRadius: cardRadius ?? this.cardRadius,
       cardBorderWidth: cardBorderWidth ?? this.cardBorderWidth,
-      logoArc: logoArc ?? this.logoArc,
-      logoFace: logoFace ?? this.logoFace,
       glassBarStops: glassBarStops ?? this.glassBarStops,
       glassSolidStops: glassSolidStops ?? this.glassSolidStops,
     );
@@ -230,12 +211,6 @@ class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
           (cardBorderWidth == null || other.cardBorderWidth == null)
           ? (other.cardBorderWidth ?? cardBorderWidth)
           : cardBorderWidth! + (other.cardBorderWidth! - cardBorderWidth!) * t,
-      logoArc: (logoArc == null || other.logoArc == null)
-          ? (other.logoArc ?? logoArc)
-          : lerpColor(logoArc!, other.logoArc!),
-      logoFace: (logoFace == null || other.logoFace == null)
-          ? (other.logoFace ?? logoFace)
-          : lerpColor(logoFace!, other.logoFace!),
       glassBarStops: _lerpStops(glassBarStops, other.glassBarStops, t),
       glassSolidStops: _lerpStops(glassSolidStops, other.glassSolidStops, t),
     );
@@ -351,8 +326,8 @@ class AppThemeDefinition {
 /// 样图就是这个派生）：powerGradient＝[主色， 主色亮档]；
 /// powerOffGradient 与墨蓝相同（关态灰，不跟主题走）；
 /// segmentedSelectedBackground＝点缀色、segmentedSelectedForeground
-/// ＝主色；Logo 颜色跟点缀走（logoFace＝点缀、logoArc＝点缀高光，
-/// 样图里整图跟点缀色，墨蓝保持回落的冰白弧＋香槟金脸不动）；
+/// ＝主色；大开关 Logo 不跟主题走（0.1.74 状态语言：开全原金、
+/// 关全置灰，二十套统一，见 BreathingPowerButton）；
 /// surfaceGlass／dialogSurface／cardRadius／cardBorderWidth／
 /// glassBarStops／glassSolidStops 全留空，与墨蓝同走回落
 /// （弹窗底自动跟主色、玻璃白面档位共享），只换颜色不换质感。
@@ -362,9 +337,9 @@ class AppThemeDefinition {
 /// 到 #FF8FBC（同色相）后 4.69:1，其余八套 ≥5.80:1。
 ///
 /// 亮色十套（0.1.73，用户看样机批准）：浅色底＋深色文字，派生规则
-/// 与暗色同款、两处不同——segmentedSelectedForeground＝白（点缀色
-/// 已压深到衬白字 ≥4.5:1）；Logo 在主色圆盘上反白
-/// （logoFace＝logoArc＝样机 logo 色，云白保留品牌金脸＋淡金弧）。
+/// 与暗色同款、一处不同——segmentedSelectedForeground＝白（点缀色
+/// 已压深到衬白字 ≥4.5:1）；大开关主色圆盘上 Logo 同样开全原金、
+/// 关全置灰（0.1.74，样机反白口径已撤）。
 /// primaryText 显式给带主题色调的深墨；玻璃可选字段同样全留空，
 /// 亮色玻璃面/边框由共用组件按亮度派生（白玻璃＋深色细边）。
 /// 对比度逐套实测（0.1.73）：主文字/底、主文字/卡面、次要/底、
@@ -434,8 +409,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFE3C878),
       segmentedSelectedForeground: Color(0xFF0B3D2E),
-      logoArc: Color(0xFFF0DCA0),
-      logoFace: Color(0xFFE3C878),
     ),
   );
 
@@ -461,8 +434,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFC9D6E4),
       segmentedSelectedForeground: Color(0xFF23272E),
-      logoArc: Color(0xFFE8EFF6),
-      logoFace: Color(0xFFC9D6E4),
     ),
   );
 
@@ -488,8 +459,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFE8C37A),
       segmentedSelectedForeground: Color(0xFF4A0E18),
-      logoArc: Color(0xFFF4DCA6),
-      logoFace: Color(0xFFE8C37A),
     ),
   );
 
@@ -515,8 +484,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF7FD4FF),
       segmentedSelectedForeground: Color(0xFF0E3A5C),
-      logoArc: Color(0xFFC4ECFF),
-      logoFace: Color(0xFF7FD4FF),
     ),
   );
 
@@ -542,8 +509,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF2EE6D6),
       segmentedSelectedForeground: Color(0xFF07505C),
-      logoArc: Color(0xFF8FF5E9),
-      logoFace: Color(0xFF2EE6D6),
     ),
   );
 
@@ -569,8 +534,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFF2B8C6),
       segmentedSelectedForeground: Color(0xFF5C1F3A),
-      logoArc: Color(0xFFFADCE4),
-      logoFace: Color(0xFFF2B8C6),
     ),
   );
 
@@ -597,8 +560,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFFF8FBC),
       segmentedSelectedForeground: Color(0xFF7A1E4A),
-      logoArc: Color(0xFFFFB3D1),
-      logoFace: Color(0xFFFF8FBC),
     ),
   );
 
@@ -624,8 +585,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF8FE3C8),
       segmentedSelectedForeground: Color(0xFF0B453C),
-      logoArc: Color(0xFFC4F2E0),
-      logoFace: Color(0xFF8FE3C8),
     ),
   );
 
@@ -651,8 +610,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFEBCB9A),
       segmentedSelectedForeground: Color(0xFF4A3319),
-      logoArc: Color(0xFFF7E3C2),
-      logoFace: Color(0xFFEBCB9A),
     ),
   );
 
@@ -681,8 +638,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF86680F),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFF4D89A),
-      logoFace: Color(0xFFEEC362),
     ),
   );
 
@@ -708,8 +663,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF1565A8),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFEAF4FF),
-      logoFace: Color(0xFFEAF4FF),
     ),
   );
 
@@ -735,8 +688,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF0B6B57),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFE6F5EC),
-      logoFace: Color(0xFFE6F5EC),
     ),
   );
 
@@ -763,8 +714,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF3D4754),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFF2F5F8),
-      logoFace: Color(0xFFF2F5F8),
     ),
   );
 
@@ -790,8 +739,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFB03060),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFFFF0F4),
-      logoFace: Color(0xFFFFF0F4),
     ),
   );
 
@@ -818,8 +765,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF8A5A14),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFFFF6E6),
-      logoFace: Color(0xFFFFF6E6),
     ),
   );
 
@@ -846,14 +791,16 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF07705E),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFE8FFF6),
-      logoFace: Color(0xFFE8FFF6),
     ),
   );
 
   /// 鹅黄（0.1.73 亮色，女性向）：鹅黄白底＋深鹅黄主色＋鹅黄点缀。
   /// 样机主色 #96761C 衬白字只有 4.28:1，同色相压深到 #8F6F18
-  /// （4.71:1）。
+  /// （4.71:1）。0.1.74 大开关 Logo 改全原金后，金对原圆盘渐变
+  /// [#8F6F18,#B08D24] 对比只有 2.84/1.90、截图看弧发糊，圆盘
+  /// 渐变单独压深一档 [#7A5E12,#96761C]（对比 3.69/2.58），
+  /// 底色/主色/点缀不动——二十套里唯一 powerGradient 不等于
+  /// [主色,亮档] 的一套。
   static const AppThemeDefinition gooseYellow = AppThemeDefinition(
     id: 'goose-yellow',
     name: '鹅黄',
@@ -871,12 +818,10 @@ class AppThemes {
       ],
       primaryText: Color(0xFF33300F),
       secondaryText: Color(0xFF6E6448),
-      powerGradient: [Color(0xFF8F6F18), Color(0xFFB08D24)],
+      powerGradient: [Color(0xFF7A5E12), Color(0xFF96761C)],
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF8A6D14),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFFFF8E0),
-      logoFace: Color(0xFFFFF8E0),
     ),
   );
 
@@ -902,8 +847,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFF5F4B9E),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFF2EEFF),
-      logoFace: Color(0xFFF2EEFF),
     ),
   );
 
@@ -930,8 +873,6 @@ class AppThemes {
       powerOffGradient: [Color(0xFF9CA3AF), Color(0xFF6B7280)],
       segmentedSelectedBackground: Color(0xFFB84A2A),
       segmentedSelectedForeground: Colors.white,
-      logoArc: Color(0xFFFFF2EC),
-      logoFace: Color(0xFFFFF2EC),
     ),
   );
 

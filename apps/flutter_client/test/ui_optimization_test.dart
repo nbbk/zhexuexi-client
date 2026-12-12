@@ -363,15 +363,7 @@ void main() {
         'assets/logo/logo_arc_2.png',
       ];
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: PowerButtonIcon(
-              color: Color(0xFF0B3D84),
-              faceColor: Color(0xFF9C7C14),
-              size: 48,
-            ),
-          ),
-        ),
+        const MaterialApp(home: Scaffold(body: PowerButtonIcon(size: 48))),
       );
       // 0.1.63 起默认是真实 Logo 图（底图 logo_no_arcs＋三道弧
       // logo_arc_0/1/2 叠加），0.1.62 的细线稿 PowerMarkPainter 已撤，
@@ -386,46 +378,19 @@ void main() {
         ),
         findsNothing,
       );
-      // 两色按传入值走：弧线深蓝、侧脸深金。
+      // 0.1.74 状态语言：Logo 不染色，底图与三道弧 color 都是 null，
+      // 用资产原金（开全金、关置灰，二十套统一）。
       expect(
         tester.widget<Image>(logoImage('assets/logo/logo_no_arcs.png')).color,
-        const Color(0xFF9C7C14),
+        isNull,
       );
       for (final asset in arcs) {
-        expect(
-          tester.widget<Image>(logoImage(asset)).color,
-          const Color(0xFF0B3D84),
-        );
-      }
-      // faceColor 不传时跟 color。
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: PowerButtonIcon(color: Color(0xFFF2F7FF), size: 48),
-          ),
-        ),
-      );
-      expect(
-        tester.widget<Image>(logoImage('assets/logo/logo_no_arcs.png')).color,
-        const Color(0xFFF2F7FF),
-      );
-      for (final asset in arcs) {
-        expect(
-          tester.widget<Image>(logoImage(asset)).color,
-          const Color(0xFFF2F7FF),
-        );
+        expect(tester.widget<Image>(logoImage(asset)).color, isNull);
       }
       // 关态：每道弧包 Opacity(0.25) 压暗，底图不压。
       await tester.pumpWidget(
         const MaterialApp(
-          home: Scaffold(
-            body: PowerButtonIcon(
-              color: Color(0xFF0B3D84),
-              faceColor: Color(0xFF9C7C14),
-              size: 48,
-              isOn: false,
-            ),
-          ),
+          home: Scaffold(body: PowerButtonIcon(size: 48, isOn: false)),
         ),
       );
       expect(logoImage('assets/logo/logo_no_arcs.png'), findsOneWidget);

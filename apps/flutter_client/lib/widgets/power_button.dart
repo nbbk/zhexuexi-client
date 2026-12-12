@@ -13,19 +13,17 @@ import 'refractive_glass.dart';
 /// 去弧底图＋三道弧分层，哲人脸＋月桂＋三道信号弧都在，
 /// 弧跟呼吸走、逐圈亮起），不再用手绘近似版；定稿图标以后由 [icon]
 /// 传入替换即可，按钮实现不用改。
-/// 开/关只换 Logo 的呈现：开是全彩高亮（弧与脸都描脸色），关是去色变暗
+/// 开/关只换 Logo 的呈现（0.1.74 状态语言，用户拍板）：开是 Logo
+/// 原始金色（资产原色，脸＋三道弧全金，二十套主题统一，不再跟
+/// 主题点缀/反白走——颜色本身就是状态信号）；关是去色变暗
 /// （整个 Logo 包 `Opacity(0.45)`＋Rec.709 去色矩阵，只剩淡灰轮廓，
-/// 0.1.61 的做法，0.1.64 按用户指令恢复；0.1.63 曾撤掉去色改走主题
-/// muted 色，用户 0.1.64 真机反馈要改回置灰）。
-/// 颜色由调用方按主题配置传：[color] 是弧线色、[faceColor] 是侧脸色
-/// （样图两档，见按钮里按 token 的解析）；已连接时两色都变脸色
-/// （调用方传脸色，样图 `.orb.on` 同款）。
+/// 0.1.61 的做法，0.1.64 恢复）。
+/// [color] 只给传 [icon] 时的图标用，Logo 本身不染色。
 class PowerButtonIcon extends StatelessWidget {
   const PowerButtonIcon({
     super.key,
     this.icon,
-    required this.color,
-    this.faceColor,
+    this.color,
     this.size = 48,
     this.isOn = true,
     this.animation,
@@ -34,11 +32,8 @@ class PowerButtonIcon extends StatelessWidget {
   /// 定稿图标（以后传）；null 时显示真实 Logo。
   final IconData? icon;
 
-  /// 传 [icon] 时的图标颜色；Logo 本身是全彩图时是弧线色。
-  final Color color;
-
-  /// Logo 时的哲人脸色；不传时跟 [color]。
-  final Color? faceColor;
+  /// 传 [icon] 时的图标颜色；显示 Logo 时不用（Logo 用资产原金）。
+  final Color? color;
 
   final double size;
 
@@ -65,13 +60,7 @@ class PowerButtonIcon extends StatelessWidget {
     if (icon != null) {
       return Icon(icon, size: size, color: color);
     }
-    return _PowerButtonLogo(
-      size: size,
-      isOn: isOn,
-      animation: animation,
-      arcColor: color,
-      faceColor: faceColor ?? color,
-    );
+    return _PowerButtonLogo(size: size, isOn: isOn, animation: animation);
   }
 }
 
@@ -86,9 +75,10 @@ class PowerButtonIcon extends StatelessWidget {
 /// 本身没法变暗，叠一层只会更亮，只有拆开才能做明暗、恢复以前的
 /// 逐圈亮起。
 ///
-/// 颜色跟随主题配置：底图按 [faceColor]、三道弧按 [arcColor] 着色
-/// （Image `color` 用 srcIn 混合，只换色、不改透明度，造型不变；
-/// 样图两档：浅色纯色深蓝弧＋深金脸，其余冰白弧＋香槟金脸）。
+/// 颜色用资产原金（0.1.74）：底图与三道弧本身就是金色像素
+/// （主色 #F0C35C），不传 Image `color`、不染色，二十套主题
+/// 开态全是同一套原金；此前按主题 token srcIn 染色（暗色跟
+/// 点缀、亮色反白、墨蓝冰白弧）已撤，状态语言统一金/灰。
 ///
 /// - 放大：图在 clip 内放大 [logoScale] 倍（脸高占图 50%，1.2 倍后占
 ///   按钮约 60%）；实测全部金色像素离图心 ≤0.31，1.2 倍后离钮心
@@ -104,8 +94,6 @@ class _PowerButtonLogo extends StatelessWidget {
     required this.size,
     required this.isOn,
     this.animation,
-    required this.arcColor,
-    required this.faceColor,
   });
 
   static const String baseAsset = 'assets/logo/logo_no_arcs.png';
@@ -151,19 +139,8 @@ class _PowerButtonLogo extends StatelessWidget {
 
   final Animation<double>? animation;
 
-  /// 三道信号弧色（主题配置）。
-  final Color arcColor;
-
-  /// 哲人脸＋月桂底图色（主题配置）。
-  final Color faceColor;
-
-  Widget _layerImage(String asset, Color color) => Image.asset(
-    asset,
-    width: size,
-    height: size,
-    fit: BoxFit.cover,
-    color: color,
-  );
+  Widget _layerImage(String asset) =>
+      Image.asset(asset, width: size, height: size, fit: BoxFit.cover);
 
   /// 三道弧层：开且有呼吸控制器时各跟呼吸走；开且无控制器时全亮；
   /// 关时统一压到 [offArcAlpha]（再由外层去色＋变暗）。
@@ -171,12 +148,12 @@ class _PowerButtonLogo extends StatelessWidget {
     if (!isOn) {
       return [
         for (final asset in arcAssets)
-          Opacity(opacity: offArcAlpha, child: _layerImage(asset, arcColor)),
+          Opacity(opacity: offArcAlpha, child: _layerImage(asset)),
       ];
     }
     final anim = animation;
     if (anim == null) {
-      return [for (final asset in arcAssets) _layerImage(asset, arcColor)];
+      return [for (final asset in arcAssets) _layerImage(asset)];
     }
     return [
       for (var i = 0; i < arcAssets.length; i++)
@@ -186,7 +163,7 @@ class _PowerButtonLogo extends StatelessWidget {
             opacity: PowerButtonIcon.arcAlpha(anim.value, i),
             child: child,
           ),
-          child: _layerImage(arcAssets[i], arcColor),
+          child: _layerImage(arcAssets[i]),
         ),
     ];
   }
@@ -196,9 +173,7 @@ class _PowerButtonLogo extends StatelessWidget {
     final logo = ClipOval(
       child: Transform.scale(
         scale: logoScale,
-        child: Stack(
-          children: [_layerImage(baseAsset, faceColor), ..._arcLayers()],
-        ),
+        child: Stack(children: [_layerImage(baseAsset), ..._arcLayers()]),
       ),
     );
     // 关：整个 Logo（脸＋三道弧）去色＋变暗，只剩淡灰轮廓
@@ -406,25 +381,25 @@ class SignalPhilosopherPainter extends CustomPainter {
 
 /// 液态玻璃大开关（全端共用）：圆形玻璃盘＋真实 Logo，开关状态一眼分清。
 /// 0.1.63：中心恢复真实 Logo（[_PowerButtonLogo]，金色哲人侧脸＋人脸前
-///   三道动态信号弧，造型保留、颜色跟随主题配置）——0.1.62 的细线稿
-///   已撤（看着像通用 WiFi 标志、不是 Logo，用户 0.1.62 真机差评）。
-/// 待机时弧线与侧脸按底色（浅色深蓝弧＋深金脸、深色冰白弧＋香槟金脸），
-/// 已连接时两色都变脸色（浅色用深金、深色用香槟金，保证玻璃面上的
-/// 可读性），两层 250ms 交叉淡入淡出；开时弧跟呼吸走、逐圈亮起，
-/// 关时整个 Logo 去色变暗（`Opacity(0.45)`＋Rec.709 去色矩阵，
-/// 0.1.64 恢复 0.1.61 的置灰，弧另压到 0.25）。
-/// - 盘周围常驻两圈呼吸光圈（待机、连接中、已连接都在）：内圈
-///   inset -15px、1.5px 边框，外圈 inset -26px、1px 边框；待机 2.8s
-///   正弦（scale .93↔1.07、opacity .35↔.95，外圈反向），已连接转金色
-///   2.4s，连接中 1s 脉冲（两圈同步 scale 1→1.045）；待机/连接中
-///   深色用白圈、浅色用深蓝圈（白圈在浅色底上看不见），已连接用金圈；
+///   三道动态信号弧）——0.1.62 的细线稿已撤（看着像通用 WiFi 标志、
+///   不是 Logo，用户 0.1.62 真机差评）。
+/// 状态语言（0.1.74，用户拍板）：颜色与动效本身就是状态信号——
+/// 已连接 Logo 全原金（资产原色，二十套主题统一，不再跟点缀/反白
+/// 走）、外圈动态；关闭 Logo 全置灰（`Opacity(0.45)`＋Rec.709 去色
+/// 矩阵，弧另压到 0.25）、外圈静止。两层 250ms 交叉淡入淡出，
+/// 开时弧跟呼吸走、逐圈亮起。
+/// - 盘周围两圈呼吸光圈：内圈 inset -15px、1.5px 边框，外圈
+///   inset -26px、1px 边框。已连接金圈 2.4s 正弦（scale .93↔1.07、
+///   opacity .35↔.95，外圈反向）；连接中 1s 脉冲（两圈同步
+///   scale 1→1.045，深色白圈、浅色深蓝圈）；断开中保持动态到
+///   真正关闭，再顺滑收尾停到中间态；关闭静止在中间态
+///   （scale 1、opacity .65），控制器停转不空转耗电。
 /// - 按下整盘缩到 .94（.6s 主弹簧，见 [AppMotion.pressSpring]）。
 ///
 /// 用 Flutter 跨端动画 API 实现，不写端专属样式。
-/// 注意：呼吸控制器常驻循环（待机也在转）——测试里不要对含本按钮的
-/// 画面用 `pumpAndSettle`（无限动画永远等不到 settle），改用
-/// `pump(Duration)` 定步进；系统减弱动态时停住并归零，光圈静止在
-/// 中间态（scale 1、opacity .65）。
+/// 注意：已连接/连接中呼吸控制器循环——测试里对开态画面不要用
+/// `pumpAndSettle`，改用 `pump(Duration)` 定步进；关态静止，
+/// 可以 settle。系统减弱动态时停住并归零，光圈静止在中间态。
 class BreathingPowerButton extends StatefulWidget {
   const BreathingPowerButton({
     super.key,
@@ -455,11 +430,14 @@ class BreathingPowerButton extends StatefulWidget {
 
 class _BreathingPowerButtonState extends State<BreathingPowerButton>
     with SingleTickerProviderStateMixin {
-  /// 呼吸周期按状态走：待机 2.8s、已连接 2.4s、连接中 1s；常驻循环。
+  /// 呼吸周期按状态走：已连接 2.4s、连接中 1s；关闭静止不循环。
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2800),
+    duration: const Duration(milliseconds: 2400),
   );
+
+  /// 收尾动画进行中（关时把光圈顺滑停到中间态），防重复触发。
+  bool _settling = false;
 
   /// 按下态（按压缩放 .94 用）。
   bool _pressed = false;
@@ -480,20 +458,44 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
     }
   }
 
-  /// 呼吸常驻循环（减弱动态时停住并归零）；周期按状态切
-  /// （待机 2.8s／已连接 2.4s／连接中 1s），切周期时重起。
+  /// 动态只在开时（0.1.74）：已连接 2.4s 呼吸、连接中 1s 脉冲、
+  /// 断开中（isOn 仍 true、enabled false）保持呼吸到真正关闭；
+  /// 关闭后顺滑收尾停到中间态（value 0，scale 1、opacity .65），
+  /// 控制器停转。减弱动态时停住并归零。
   void _syncAnimation() {
     if (AppMotion.animationsDisabled(context)) {
+      _settling = false;
       _controller.stop();
       _controller.reset();
       return;
     }
     final connecting = !widget.isOn && !widget.enabled;
+    final animated = widget.isOn || connecting;
+    if (!animated) {
+      // 关：从当前相位顺滑走到最近的中间态（value 0 或 0.5，
+      // sin 都是 0）再停，不跳切、不停在半透明怪位置。
+      if (_controller.isAnimating && !_settling) {
+        _settling = true;
+        final target = _controller.value < 0.5 ? 0.5 : 1.0;
+        _controller
+            .animateTo(
+              target,
+              duration: const Duration(milliseconds: 600),
+              curve: Curves.easeOut,
+            )
+            .whenComplete(() {
+              _settling = false;
+              if (mounted && !widget.isOn && widget.enabled) {
+                _controller.reset();
+              }
+            });
+      }
+      return;
+    }
+    _settling = false;
     final target = connecting
         ? const Duration(milliseconds: 1000)
-        : widget.isOn
-        ? const Duration(milliseconds: 2400)
-        : const Duration(milliseconds: 2800);
+        : const Duration(milliseconds: 2400);
     final needsRestart =
         _controller.duration != target || !_controller.isAnimating;
     if (_controller.duration != target) {
@@ -515,36 +517,26 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
     final dark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = AppMotion.animationsDisabled(context);
     final connecting = !widget.isOn && !widget.enabled;
-    // 图标两色（样图 orb 配色；待机弧用弧色、脸用脸色，已连接时
-    // 弧与脸都用脸色，浅色用深金、深色用香槟金，保证玻璃面上的可读性）。
-    // 主题给了 Logo 色就用主题的（0.1.71 九套新主题显式给点缀／
-    // 点缀高光），旧主题为空时按亮度回落（墨蓝冰白弧＋香槟金脸）。
-    final arcColor =
-        tokens.logoArc ?? (dark ? const Color(0xFFF2F7FF) : tokens.deepBlue);
-    final faceColor =
-        tokens.logoFace ?? (dark ? tokens.gold : const Color(0xFF9C7C14));
-    final standbyArc = arcColor;
-    final standbyFace = faceColor;
-    final onColor = faceColor;
-    // 呼吸圈底色：待机/连接中深色用白、浅色用主色（白圈在浅色底上
-    // 看不见）；已连接暗色转脸色（点缀色）、亮色转点缀色——亮色
-    // 脸色是反白色，拿它画圈在浅底上看不见（0.1.73）。
+    // 呼吸圈底色（0.1.74 状态语言）：已连接金圈（Logo 资产原金
+    // #F0C35C，二十套统一）；关闭/连接中深色用白、浅色用主色
+    // （白圈在浅色底上看不见）。
+    const logoGold = Color(0xFFF0C35C);
     final ringBase = widget.isOn
-        ? (dark ? onColor : tokens.gold)
+        ? logoGold
         : dark
         ? Colors.white
         : tokens.deepBlue;
     final ringInnerAlpha = widget.isOn ? 0.90 : 0.75;
     final ringOuterAlpha = widget.isOn ? 0.90 : 0.38;
     // 圆盘面：暗色是折射玻璃盘（现行样子）；亮色（0.1.73 样机）
-    // 是主色渐变实盘、Logo 反白——白玻璃盘在浅底上立不住，
-    // 反白 Logo 也没处放。几何与玻璃盘一致（直径 size、1px 边、
+    // 是主色渐变实盘——白玻璃盘在浅底上立不住。几何与玻璃盘
+    // 一致（直径 size、1px 边、
     // 内容同尺寸），呼吸圈与按压缩放不动。
     final discContent = SizedBox(
       width: widget.size,
       height: widget.size,
-      // 中心图标：待机色与脸色两层 250ms 交叉淡入淡出
-      //（样图：待机弧按底色、已连接弧与脸都变脸色）。
+      // 中心图标：原金层与置灰层两层 250ms 交叉淡入淡出
+      //（0.1.74：开全原金、关全置灰）。
       // Logo 占满盘（0.1.61 做法：size = 盘面直径，图内
       // 再放大 1.2 倍，脸高占盘面约 60%）；开的那层接呼吸
       // 控制器（弧逐圈亮起），减弱动态时不接、弧全亮。
@@ -556,8 +548,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
             duration: AppMotion.state,
             child: PowerButtonIcon(
               icon: widget.icon,
-              color: onColor,
-              faceColor: onColor,
+              color: logoGold,
               size: widget.size,
               isOn: true,
               animation: reduceMotion ? null : _controller,
@@ -568,8 +559,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
             duration: AppMotion.state,
             child: PowerButtonIcon(
               icon: widget.icon,
-              color: standbyArc,
-              faceColor: standbyFace,
+              color: logoGold,
               size: widget.size,
               isOn: false,
             ),
@@ -587,9 +577,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
                 end: Alignment.bottomRight,
                 colors: tokens.powerGradient,
               ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.35),
-              ),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
               boxShadow: [
                 BoxShadow(
                   color: tokens.deepBlue.withValues(alpha: 0.28),
@@ -673,10 +661,11 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
   }
 }
 
-/// 一圈呼吸光圈（0.1.62，样图 `.orb` 周围两圈）：常驻，待机/连接中/
-/// 已连接都在；内圈 inset -15px、1.5px 边框，外圈 inset -26px、1px 边框。
-/// scale 与 opacity 由按钮的呼吸控制器算好传进来（见
-/// [_BreathingPowerButtonState]）。
+/// 一圈呼吸光圈（0.1.62，样图 `.orb` 周围两圈）：内圈 inset -15px、
+/// 1.5px 边框，外圈 inset -26px、1px 边框；开时动态、关时静止
+/// 在中间态（0.1.74）。scale 与 opacity 由按钮的呼吸控制器算好
+/// 传进来（见 [_BreathingPowerButtonState]）；边框色切换 250ms
+/// 平滑过渡（金圈↔待机圈不跳切）。
 class _BreathingRing extends StatelessWidget {
   const _BreathingRing({
     required this.size,
@@ -706,7 +695,8 @@ class _BreathingRing extends StatelessWidget {
       opacity: opacity,
       child: Transform.scale(
         scale: scale,
-        child: Container(
+        child: AnimatedContainer(
+          duration: AppMotion.state,
           width: size + inset * 2,
           height: size + inset * 2,
           decoration: BoxDecoration(

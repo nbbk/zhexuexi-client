@@ -131,10 +131,7 @@ void main() {
       expect(_contrast(t.gold, bg), greaterThanOrEqualTo(4.5));
       expect(_contrast(t.secondaryText, bg), greaterThanOrEqualTo(4.5));
       expect(
-        _contrast(
-          t.segmentedSelectedForeground,
-          t.segmentedSelectedBackground,
-        ),
+        _contrast(t.segmentedSelectedForeground, t.segmentedSelectedBackground),
         greaterThanOrEqualTo(4.5),
       );
       // 开关上的白色信号弧是非文字图形，3:1 即可。
@@ -377,8 +374,8 @@ void main() {
   });
 
   group('呼吸电源开关', () {
-    // 0.1.62：呼吸常驻循环，pumpAndSettle 永远等不到 settle，
-    // 本组一律用 pump(Duration) 定步进。
+    // 0.1.74：动态只在开时——关态静止可以 settle，开态呼吸循环
+    // 仍用 pump(Duration) 定步进。
     testWidgets('关态：点一下回调、不写死电源图标、显示 PNG Logo', (tester) async {
       var taps = 0;
       await tester.pumpWidget(
@@ -424,23 +421,21 @@ void main() {
         find.descendant(of: iconFinder, matching: find.byType(CustomPaint)),
         findsNothing,
       );
-      // 关态（待机色层可见）：墨蓝弧线冰白、侧脸香槟金（深色档回落值）。
+      // 关态全置灰（0.1.74）：两层 Logo 都不染色（color 为 null，
+      // 资产原金经去色矩阵变灰），不再有冰白弧/主题色。
       final arcFinder = find.descendant(
         of: iconFinder,
         matching: find.byWidgetPredicate(
-          (w) => w is Image && w.color == const Color(0xFFF2F7FF),
+          (w) =>
+              w is Image &&
+              w.image is AssetImage &&
+              (w.image as AssetImage).assetName.contains('logo_arc'),
         ),
       );
       expect(arcFinder, findsWidgets);
-      expect(
-        find.descendant(
-          of: iconFinder,
-          matching: find.byWidgetPredicate(
-            (w) => w is Image && w.color == const Color(0xFFEEC362),
-          ),
-        ),
-        findsWidgets,
-      );
+      for (final image in tester.widgetList<Image>(imageFinder)) {
+        expect(image.color, isNull);
+      }
       // 关态弧层包在 Opacity(0.25) 里（压暗）。
       expect(
         find.ancestor(
@@ -492,10 +487,11 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 100));
-      // 盘面是液态玻璃（不再是深蓝渐变 AnimatedContainer）。
+      // 盘面是液态玻璃（不再是深蓝渐变容器）；AnimatedContainer
+      // 只有两圈光圈（0.1.74 边框色平滑过渡用）。
       expect(find.byType(LiquidGlass), findsOneWidget);
-      expect(find.byType(AnimatedContainer), findsNothing);
-      // 开态图标两色都变金色（墨蓝用香槟金）：开态层 4 张图全是香槟金。
+      expect(find.byType(AnimatedContainer), findsNWidgets(2));
+      // 开态 Logo 全原金不染色（0.1.74）：开态层 4 张图 color 全 null。
       final onIcon = find.byWidgetPredicate(
         (w) => w is PowerButtonIcon && w.isOn,
       );
@@ -508,10 +504,69 @@ void main() {
       );
       expect(onImages, findsNWidgets(4));
       for (final image in tester.widgetList<Image>(onImages)) {
-        expect(image.color, const Color(0xFFEEC362));
+        expect(image.color, isNull);
       }
-      // 两圈呼吸光圈常驻（内圈 1.5px、外圈 1px 描边）。
+      // 两圈呼吸光圈（内圈 1.5px、外圈 1px 描边），开态金圈动态。
       expect(find.byType(Opacity), findsWidgets);
+    });
+
+    // 0.1.74 状态语言：外圈动态只在开时。关态静止（光圈 opacity
+    // 恒定、能 settle），开态呼吸（opacity 随时间变），连接中脉冲，
+    // 开→关顺滑收尾后静止。
+    List<double> ringOpacities(WidgetTester tester) => tester
+        .widgetList<Opacity>(
+          find.descendant(
+            of: find.byType(BreathingPowerButton),
+            matching: find.byType(Opacity),
+          ),
+        )
+        .map((w) => w.opacity)
+        .toList();
+
+    Widget button({required bool isOn, required bool enabled}) => MaterialApp(
+      theme: AppThemes.night.themeData,
+      home: Scaffold(
+        body: BreathingPowerButton(
+          isOn: isOn,
+          enabled: enabled,
+          onPressed: () {},
+        ),
+      ),
+    );
+
+    testWidgets('关态外圈静止：opacity 恒定且能 settle', (tester) async {
+      await tester.pumpWidget(button(isOn: false, enabled: true));
+      await tester.pumpAndSettle();
+      final first = ringOpacities(tester);
+      await tester.pump(const Duration(seconds: 3));
+      expect(ringOpacities(tester), first);
+    });
+
+    testWidgets('开态外圈动态：opacity 随呼吸变化', (tester) async {
+      await tester.pumpWidget(button(isOn: true, enabled: true));
+      await tester.pump(const Duration(milliseconds: 300));
+      final first = ringOpacities(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(ringOpacities(tester), isNot(first));
+    });
+
+    testWidgets('连接中外圈脉冲动态', (tester) async {
+      await tester.pumpWidget(button(isOn: false, enabled: false));
+      await tester.pump(const Duration(milliseconds: 250));
+      final first = ringOpacities(tester);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(ringOpacities(tester), isNot(first));
+    });
+
+    testWidgets('开→关顺滑收尾后静止', (tester) async {
+      await tester.pumpWidget(button(isOn: true, enabled: true));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpWidget(button(isOn: false, enabled: true));
+      // 收尾 600ms＋交叉淡入淡出 250ms 内完成，之后能 settle。
+      await tester.pumpAndSettle();
+      final first = ringOpacities(tester);
+      await tester.pump(const Duration(seconds: 3));
+      expect(ringOpacities(tester), first);
     });
 
     testWidgets('PowerButtonIcon：传图标就用图标，不传显示 PNG Logo', (tester) async {
