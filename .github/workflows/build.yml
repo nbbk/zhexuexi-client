@@ -671,10 +671,10 @@ jobs:
         include:
           - arch: arm64
             goarch: arm64
-            target: darwin-arm64
+            xarch: arm64
           - arch: x64
             goarch: amd64
-            target: darwin-x64
+            xarch: x86_64
     defaults:
       run:
         shell: bash
@@ -755,7 +755,16 @@ jobs:
           echo "sing-box 1.14.4-patched darwin/${{ matrix.goarch }} 已编好"
 
       - name: 编 macOS
-        run: flutter build macos --release --target-platform=${{ matrix.target }}
+        # flutter build macos 没有 --target-platform（3.50.1 实测 exit 64）；
+        # 先 --config-only 生成 Xcode 构建文件，再 xcodebuild 用 ARCHS
+        # 钉单架构（runner 是 arm64，x64 包靠 ARCHS=x86_64 交叉编，
+        # Flutter 的 xcode_backend 按 ARCHS 编对应 Dart AOT）。
+        run: |
+          set -euo pipefail
+          flutter build macos --release --config-only
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
+            -configuration Release -derivedDataPath build/macos \
+            ARCHS=${{ matrix.xarch }} ONLY_ACTIVE_ARCH=NO build
 
       - name: ad-hoc 签名并打 DMG
         # 未签名分发（不要付费开发者账号）：ad-hoc 签名（--sign -）
@@ -773,6 +782,8 @@ jobs:
           app="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)"
           if [ -z "$app" ]; then echo "没找到构建产物 .app" >&2; exit 1; fi
           echo "app: $app"
+          echo "app 架构: $(lipo -archs "$app/Contents/MacOS/zhexuexi")"
+          lipo -archs "$app/Contents/MacOS/zhexuexi" | grep -qw "${{ matrix.xarch }}"
           codesign --force --deep --sign - "$app"
           codesign -dv "$app" 2>&1 | head -5
           mkdir -p dmg-staging dmg-out
