@@ -399,7 +399,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
             children: [
               Expanded(
                 child: Text(
-                  entry.name,
+                  entry.displayName,
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -418,7 +418,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                     borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
                   ),
                   child: Text(
-                    '主订阅',
+                    tr('主订阅'),
                     style: TextStyle(
                       fontSize: 12,
                       // 夜晚主色在深色底上只有 1.45:1 看不清，夜晚改走
@@ -499,7 +499,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(tr('停用这个订阅？')),
-          content: Text(trf('停用后暂时不拉取「{0}」，它的节点会从列表里消失，随时可以再打开。', [entry.name])),
+          content: Text(trf('停用后暂时不拉取「{0}」，它的节点会从列表里消失，随时可以再打开。', [entry.displayName])),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -524,7 +524,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         .refreshOne(entry.id);
     if (!mounted) return;
     setState(() => _refreshingIds.remove(entry.id));
-    if (!ok) _showSnack(trf('「{0}」刷新失败，原因见列表', [entry.name]));
+    if (!ok) _showSnack(trf('「{0}」刷新失败，原因见列表', [entry.displayName]));
   }
 
   /// 每条订阅的操作菜单（0.1.23）：原来一排的改名／删除收进“编辑”
@@ -687,7 +687,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tr('删除这个订阅？')),
-        content: Text(trf('删除后「{0}」的节点不再显示，订阅链接也会一起删掉。', [entry.name])),
+        content: Text(trf('删除后「{0}」的节点不再显示，订阅链接也会一起删掉。', [entry.displayName])),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),

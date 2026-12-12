@@ -50,6 +50,11 @@ class SubscriptionEntry {
   /// 是否主订阅。
   final bool isPrimary;
 
+  /// 界面显示名（0.1.78）：系统默认名走翻译（主订阅默认名英文
+  /// Main subscription），用户改过的名字原样。存储值 [name] 不动。
+  String get displayName =>
+      subscriptionDisplayName(name, isPrimary: isPrimary);
+
   /// 地址的 host（管理页显示用；解析不出时回落完整地址）。
   String get host {
     final uri = Uri.tryParse(url);
@@ -73,6 +78,20 @@ class SubscriptionEntry {
       isPrimary: false,
     );
   }
+}
+
+/// 订阅显示名（0.1.78）：系统默认名是界面文案、走翻译——
+/// 主订阅默认名（及 0.1.23 前旧默认名）英文显示 Main
+/// subscription，手动添加组名英文 Added manually；用户自己
+/// 改过/起的名字原样显示。存储值不改，只在显示时换。
+String subscriptionDisplayName(String name, {required bool isPrimary}) {
+  if (isPrimary &&
+      (name == SubscriptionEntry.primaryDefaultName ||
+          name == SubscriptionEntry.primaryLegacyDefaultName)) {
+    return tr(SubscriptionEntry.primaryDefaultName);
+  }
+  if (name == '手动添加') return tr('手动添加');
+  return name;
 }
 
 /// 多订阅的存储（主订阅＋手动加的订阅）。

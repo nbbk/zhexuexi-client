@@ -26,6 +26,7 @@ import '../../services/egress_check.dart';
 import '../../services/lan_address.dart';
 import '../../services/lan_proxy_notifier.dart';
 import '../../services/nodes_notifier.dart';
+import '../../services/subscription_store.dart';
 import '../../services/speed_result_store.dart';
 import '../../services/remote_config_notifier.dart';
 import '../../services/routing_mode_notifier.dart';
@@ -1036,11 +1037,24 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
   ({String key, String title}) _groupOf(Node node) {
     final id = node.subscriptionId;
     if (id == SingleNodeStore.singleNodesId) {
-      return (key: id!, title: SingleNodeStore.singleNodesName);
+      return (
+        key: id!,
+        title: subscriptionDisplayName(
+          SingleNodeStore.singleNodesName,
+          isPrimary: false,
+        ),
+      );
     }
     final name = node.subscriptionName?.trim();
     if (name != null && name.isNotEmpty) {
-      return (key: id ?? name, title: name);
+      // 系统默认名走翻译（0.1.78），用户改过的名字原样。
+      return (
+        key: id ?? name,
+        title: subscriptionDisplayName(
+          name,
+          isPrimary: id == SubscriptionEntry.primaryId,
+        ),
+      );
     }
     if (id != null && id.isNotEmpty) {
       return (key: id, title: id);

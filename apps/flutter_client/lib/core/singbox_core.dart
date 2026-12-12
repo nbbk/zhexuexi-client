@@ -24,6 +24,16 @@ import '../l10n/l10n.dart';
 /// 核心状态（界面只认这个枚举，不直接认插件的 [ProxyState]）。
 enum CoreStatus { stopped, starting, started, stopping, error }
 
+/// 剥掉 ANSI 颜色/控制转义序列（0.1.78）：核心日志带颜色码
+/// （ESC[31m、ESC[38;5;84m 等），日志页显示与复制、诊断包
+/// 里都是乱码。入缓冲前剥干净，下游全干净。
+final _ansiEscapePattern = RegExp(
+  r'\x1B(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_])',
+);
+
+String stripAnsiEscapes(String text) =>
+    text.replaceAll(_ansiEscapePattern, '');
+
 /// 一行核心日志（0.1.75 运行日志页）。
 ///
 /// 插件 `ClientLog` 只有 level/message；Dart 侧收到时补本机时间与
@@ -401,7 +411,7 @@ class CoreService {
             final entry = CoreLogEntry(
               sequence: _nextCoreLogSequence++,
               level: log.level,
-              message: log.message,
+              message: stripAnsiEscapes(log.message),
               at: now,
             );
             entries.add(entry);

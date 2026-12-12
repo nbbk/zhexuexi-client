@@ -110,7 +110,7 @@ class _StubNodesNotifier extends NodesNotifier {
     return refreshSubResult;
   }
 
-  /// autoSelect 最后一次传的组 key（0.1.49：null＝全部自动选择）。
+  /// autoSelect 最后一次传的组 key（0.1.49：null＝顶部自动选择）。
   String? lastAutoSelectGroupKey;
 
   @override
@@ -502,7 +502,7 @@ void main() {
     expect(find.text('重新拉取'), findsOneWidget);
   });
 
-  testWidgets('一键测速与全部自动选择按钮可用，点了调对应方法', (tester) async {
+  testWidgets('一键测速与自动选择按钮可用，点了调对应方法', (tester) async {
     final stub = await _pumpPage(
       tester,
       NodesState(
@@ -513,7 +513,7 @@ void main() {
     await tester.tap(find.text('一键测速'));
     await tester.pumpAndSettle();
     expect(stub.calls, contains('test'));
-    await tester.tap(find.text('全部自动选择'));
+    await tester.tap(find.text('自动选择').first);
     await tester.pumpAndSettle();
     expect(stub.calls, contains('auto'));
     // 顶部是全局：组 key 传 null。
@@ -529,7 +529,7 @@ void main() {
       ),
     );
     // 组头一直可见（折叠时也显示），不用先展开。
-    await tester.tap(find.text('自动选择'));
+    await tester.tap(find.text('自动选择').last);
     await tester.pumpAndSettle();
     expect(stub.calls, contains('auto'));
     // 该节点没订阅 id/名，分组键是 ''。
@@ -859,7 +859,7 @@ void main() {
     expect(find.text('已删除「手动节点-A」'), findsOneWidget);
   });
 
-  testWidgets('测速中：一键测速按钮变“取消测速”且可用，点了取消测速', (tester) async {
+  testWidgets('测速中：一键测速按钮变“取消 x/y”且可用，点了取消测速', (tester) async {
     final stub = await _pumpPage(
       tester,
       NodesState(
@@ -870,15 +870,15 @@ void main() {
         speedTestTotal: 3,
       ),
     );
-    expect(find.text('取消测速 1/3'), findsOneWidget);
+    expect(find.text('取消 1/3'), findsOneWidget);
     final cancelButton = tester.widget<OutlinedButton>(
       find.ancestor(
-        of: find.text('取消测速 1/3'),
+        of: find.text('取消 1/3'),
         matching: find.byType(OutlinedButton),
       ),
     );
     expect(cancelButton.onPressed, isNotNull);
-    await tester.tap(find.text('取消测速 1/3'));
+    await tester.tap(find.text('取消 1/3'));
     await tester.pumpAndSettle();
     expect(stub.calls, contains('cancel'));
   });

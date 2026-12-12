@@ -17,6 +17,7 @@ import '../../services/content_intake.dart';
 import '../../services/node_link_builder.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/single_node_store.dart';
+import '../../services/subscription_store.dart';
 import '../../services/speed_result_store.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
@@ -221,7 +222,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         onChanged: (value) => setState(() => _query = value.trim()),
       ),
     );
-    // 顶部一行（0.1.70）：一键测速／全部自动选择改小，放在搜索图标
+    // 顶部一行（0.1.70）：一键测速／自动选择改小，放在搜索图标
     // 左边同一行（窄屏进 SliverAppBar actions、宽屏是内容首行），
     // 原来按钮行占的高度还给节点列表。按钮功能一字不动。
     final compactButtonStyle = OutlinedButton.styleFrom(
@@ -239,7 +240,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           // 一键测速：开关开着走核心的真实端到端拨测（代理延迟）；
           // 开关关着时 Windows 起测量核心、移动端走直连拨测
           // （直连延迟，仅供参考），不动主开关；测速中禁用防重复点。
-          // 测速中时这按钮变“取消测速”（0.1.49）：点一下停掉本轮
+          // 测速中时这按钮变“取消 x/y”（0.1.49，0.1.78 缩短）：点一下停掉本轮
           // （在途的单次拨测等它回来，不硬杀），已测出的结果保留，
           // 没测到的还是“未测速”；进度还显示在按钮文案里。
           // 长按是“全部重测”（0.1.53）：不读组扫测 history，现拨
@@ -274,7 +275,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           icon: AppIcon(icon: AppIcons.gauge, size: AppIconSize.xs),
           label: Text(
             structure.testing
-                ? trf('取消测速 {0}/{1}', [structure.tested, structure.total])
+                ? trf('取消 {0}/{1}', [structure.tested, structure.total])
                 : tr('一键测速'),
             maxLines: 1,
             softWrap: false,
@@ -283,10 +284,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         SizedBox(width: 6),
         OutlinedButton.icon(
           style: compactButtonStyle,
-          // 全部自动选择：延迟最低的可用节点；没测过先测一轮再选。
-          // 0.1.49 改名（原来叫“自动选择”）：作用是全局挑最快，
-          // 名字写清范围，免得误点；只在某一组里挑用组头的
-          // “自动选择”。
+          // 自动选择：延迟最低的可用节点；没测过先测一轮再选。
+          // 0.1.49 曾改名“全部自动选择”写清全局范围，0.1.78
+          // 用户拍板缩回“自动选择”（英文按钮太宽挤掉顶栏标题）；
+          // 顶部这个全局挑最快，只在某一组里挑用组头的“自动选择”。
           onPressed: !hasNodes || structure.testing
               ? null
               : () async {
@@ -296,7 +297,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                   if (mounted) _afterAutoSelect(ok);
                 },
           icon: AppIcon(icon: AppIcons.sparkles, size: AppIconSize.xs),
-          label: Text(tr('全部自动选择'), maxLines: 1, softWrap: false),
+          label: Text(tr('自动选择'), maxLines: 1, softWrap: false),
         ),
       ],
     );
@@ -492,12 +493,26 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               ),
               slivers: [
                 LiquidGlassSliverAppBar(
-                  title: Text(widget.appName),
+                  title: Text(widget.appName, maxLines: 1, softWrap: false),
                   actions: [
-                    // 0.1.70：一键测速／全部自动选择改小，与搜索图标
+                    // 0.1.70：一键测速／自动选择改小，与搜索图标
                     // 同一行（按钮在图标左边）；原来按钮行占的栏底
-                    // 高度还给节点列表。
-                    topButtons,
+                    // 高度还给节点列表。0.1.78：按钮区限宽＋等比
+                    // 缩放，给标题留保底宽度——英文按钮宽、测速中
+                    // 文案变长时标题不许被挤没（用户真机报）。
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: math.max(
+                          0,
+                          MediaQuery.sizeOf(context).width - 148,
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: topButtons,
+                      ),
+                    ),
                     const SizedBox(width: 2),
                     searchIconButton,
                   ],
@@ -569,7 +584,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     _afterAutoSelect(ok);
   }
 
-  /// 自动选择之后（顶部“全部自动选择”与组头“自动选择”共用）：
+  /// 自动选择之后（顶部与组头“自动选择”共用）：
   /// 选上了就显示原因，没选上（失败/取消）也把原因或错误弹出来。
   void _afterAutoSelect(bool ok) {
     final state = ref.read(nodesProvider);
@@ -646,14 +661,17 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     LatencyKind? speedKind, {
     required bool directFallback,
   }) {
-    final modes =
-        tr('测速走核心的真实端到端拨测（代理延迟）；开关关着时 Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。');
+    final modes = tr('测速走核心的真实端到端拨测（代理延迟）；开关关着时 Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。');
     if (testedAt == null) return modes;
     final kind = speedKind ?? LatencyKind.proxy;
     var text = kind == LatencyKind.direct
         ? directFallback
-              ? trf('上次测速 {0} · 直连延迟（核心未启动，本次为直连测量，仅供参考；开开关、等核心启动后再测为代理延迟）。', [_formatTime(testedAt)])
-              : trf('上次测速 {0} · 直连延迟（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。', [_formatTime(testedAt)])
+              ? trf('上次测速 {0} · 直连延迟（核心未启动，本次为直连测量，仅供参考；开开关、等核心启动后再测为代理延迟）。', [
+                  _formatTime(testedAt),
+                ])
+              : trf('上次测速 {0} · 直连延迟（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。', [
+                  _formatTime(testedAt),
+                ])
         : trf('上次测速 {0} · 代理延迟（走核心的真实端到端拨测）。', [_formatTime(testedAt)]);
     // 0.1.53：复用的组扫测结果要写明——几个是组扫测的、最老是
     // 多久前测的（口径 http，比现拨的 https 低约一个往返）。
@@ -668,8 +686,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           oldest = at;
         }
       }
-      text +=
-          trf('其中 {0} 个为核心后台组扫测结果（最老 {1}测的，口径是 http，比现拨低约一个往返）。', [reused.length, _staleAgoText(oldest)]);
+      text += trf('其中 {0} 个为核心后台组扫测结果（最老 {1}测的，口径是 http，比现拨低约一个往返）。', [
+        reused.length,
+        _staleAgoText(oldest),
+      ]);
     }
     final failed = nodes.where((n) => n.latencyFailed).toList();
     if (failed.isNotEmpty) {
@@ -868,7 +888,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 实测值（白天主题、文字缩放 1.0；见 nodes_page_test 布局测试，
   /// 栏底实测高度与本常量不一致时测试即红）。
   /// 搜索展开时栏底高度（0.1.70）：只剩搜索框 88（16＋56＋16）；
-  /// 一键测速／全部自动选择已改小进工具栏同一行，收起时无栏底。
+  /// 一键测速／自动选择已改小进工具栏同一行，收起时无栏底。
   static const double _nodesSearchBottomHeight = 88.0;
 
   /// 窄屏的 body sliver（与 [_buildBody] 同状态、sliver 版）：
@@ -949,6 +969,14 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 底行：共 N 个节点＋刷新／添加节点／管理订阅（宽窄两路共用；
   /// 窄屏时固定在 CustomScrollView 下面，只在 loaded 态出现）。
   Widget _buildBottomRow(List<Node> nodes, DateTime? lastUpdated) {
+    // 0.1.78：英文按钮文案缩短（Add/Manage），摘要一行省略号
+    // 保护——英文按钮太宽时摘要曾被挤成一词一行撑高整行
+    // （用户真机报）；保持一行，不改两行（用户拍板）。
+    final compactStyle = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      minimumSize: const Size(0, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: AppTokens.spacingMd,
@@ -958,7 +986,14 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         children: [
           Expanded(
             child: Text(
-              trf('共 {0} 个节点{1}', [nodes.length, lastUpdated != null ? trf(' · 上次更新 {0}', [_formatTime(lastUpdated)]) : '']),
+              trf('共 {0} 个节点{1}', [
+                nodes.length,
+                lastUpdated != null
+                    ? trf(' · 上次更新 {0}', [_formatTime(lastUpdated)])
+                    : '',
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 color: appThemeTokensOf(context).secondaryText,
@@ -966,11 +1001,28 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             ),
           ),
           TextButton(
+            style: compactStyle,
             onPressed: () => ref.read(nodesProvider.notifier).refresh(),
-            child: Text(tr('刷新')),
+            child: Text(tr('刷新'), maxLines: 1, softWrap: false),
           ),
-          TextButton(onPressed: _showAddNodeDialog, child: Text(tr('添加节点'))),
-          TextButton(onPressed: _openSubscriptions, child: Text(tr('管理订阅'))),
+          TextButton(
+            style: compactStyle,
+            onPressed: _showAddNodeDialog,
+            child: Text(
+              appLocale == AppLocale.en ? 'Add' : tr('添加节点'),
+              maxLines: 1,
+              softWrap: false,
+            ),
+          ),
+          TextButton(
+            style: compactStyle,
+            onPressed: _openSubscriptions,
+            child: Text(
+              appLocale == AppLocale.en ? 'Manage' : tr('管理订阅'),
+              maxLines: 1,
+              softWrap: false,
+            ),
+          ),
         ],
       ),
     );
@@ -1191,7 +1243,15 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     // 标题要取订阅名而不是 id：先从组内节点里找订阅名，
     // 找不到（只有 id）时回落 id 本身。
     final name = _groupNames[groupKey];
-    if (name != null && name.isNotEmpty) return name;
+    if (name != null && name.isNotEmpty) {
+      // 系统默认名走翻译（0.1.78）：主订阅默认名英文显示
+      // Main subscription、手动添加组 Added manually；
+      // 用户改过的名字原样显示。
+      return subscriptionDisplayName(
+        name,
+        isPrimary: groupKey == SubscriptionEntry.primaryId,
+      );
+    }
     return groupKey;
   }
 
@@ -1360,10 +1420,7 @@ class _GroupHeader extends ConsumerWidget {
             // 折叠时箭头朝右，展开时朝下（chevronRight 转 90°）。
             Transform.rotate(
               angle: expanded ? math.pi / 2 : 0,
-              child: AppIcon(
-                icon: AppIcons.chevronRight,
-                size: AppIconSize.sm,
-              ),
+              child: AppIcon(icon: AppIcons.chevronRight, size: AppIconSize.sm),
             ),
             SizedBox(width: 4),
             Expanded(
@@ -1374,38 +1431,65 @@ class _GroupHeader extends ConsumerWidget {
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
-            if (refreshable)
-              TextButton(
-                onPressed: (refreshing || testingAny) ? null : onRefreshGroup,
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
+            // 0.1.78：英文组头按钮宽，限宽等比缩放，标题不被挤没、
+            // 整行不溢出（与顶栏同一口径）。
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * 0.66,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AppIcon(icon: AppIcons.refresh, size: AppIconSize.sm),
-                    SizedBox(width: 4),
-                    Text(refreshing ? tr('更新中…') : tr('更新')),
+                    if (refreshable)
+                      TextButton(
+                        onPressed: (refreshing || testingAny)
+                            ? null
+                            : onRefreshGroup,
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.symmetric(horizontal: 8),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AppIcon(
+                              icon: AppIcons.refresh,
+                              size: AppIconSize.sm,
+                            ),
+                            SizedBox(width: 4),
+                            Text(refreshing ? tr('更新中…') : tr('更新')),
+                          ],
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: (testingAny || refreshing)
+                          ? null
+                          : onTestGroup,
+                      onLongPress: (testingAny || refreshing)
+                          ? null
+                          : onRetestGroup,
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(testingGroup ? tr('测速中…') : tr('测速')),
+                    ),
+                    TextButton(
+                      onPressed: (testingAny || refreshing)
+                          ? null
+                          : onAutoSelectGroup,
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(autoSelectingGroup ? tr('选择中…') : tr('自动选择')),
+                    ),
                   ],
                 ),
               ),
-            TextButton(
-              onPressed: (testingAny || refreshing) ? null : onTestGroup,
-              onLongPress: (testingAny || refreshing) ? null : onRetestGroup,
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.symmetric(horizontal: 8),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(testingGroup ? tr('测速中…') : tr('测速')),
-            ),
-            TextButton(
-              onPressed: (testingAny || refreshing) ? null : onAutoSelectGroup,
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.symmetric(horizontal: 8),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(autoSelectingGroup ? tr('选择中…') : tr('自动选择')),
             ),
           ],
         ),
@@ -1601,10 +1685,7 @@ class _NodeRow extends ConsumerWidget {
                   // `-v6-`）在名字后挂一个小标记，v4 节点没有。
                   if (isIPv6Node(node))
                     Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
+                      padding: EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(4),
                         border: Border.all(
@@ -1753,7 +1834,9 @@ Future<void> _deleteNode(BuildContext context, WidgetRef ref, Node node) async {
   final removed = await ref.read(nodesProvider.notifier).removeSingleNode(node);
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(removed ? trf('已删除「{0}」', [node.name]) : tr('删除失败'))),
+    SnackBar(
+      content: Text(removed ? trf('已删除「{0}」', [node.name]) : tr('删除失败')),
+    ),
   );
 }
 
@@ -1885,7 +1968,8 @@ class _LatencyChip extends ConsumerWidget {
         ? stale
               ? trf('{0}测的延迟（已过期），点一下重测', [_staleAgoText(latencyAt)])
               : latencyFromGroupHistory
-              ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点', [_staleAgoText(latencyAt)])
+              ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点',
+                  [_staleAgoText(latencyAt)])
               : latencyKind == LatencyKind.direct
               ? tr('直连延迟：开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟')
               : tr('代理延迟：走核心的真实端到端拨测')

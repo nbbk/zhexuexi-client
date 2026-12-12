@@ -10,6 +10,7 @@ import '../services/egress_check.dart';
 import '../services/node_address_resolver.dart';
 import '../services/nodes_notifier.dart';
 import '../services/single_node_store.dart';
+import '../services/subscription_store.dart';
 import 'app_icon.dart';
 import 'ip_copy_row.dart';
 import '../l10n/l10n.dart';
@@ -100,9 +101,18 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
   /// 订阅 id／未命名订阅）。
   static String _subscriptionSource(Node node) {
     final name = node.subscriptionName?.trim();
-    if (name != null && name.isNotEmpty) return name;
+    if (name != null && name.isNotEmpty) {
+      // 系统默认名走翻译（0.1.78），用户改过的名字原样。
+      return subscriptionDisplayName(
+        name,
+        isPrimary: node.subscriptionId == SubscriptionEntry.primaryId,
+      );
+    }
     if (node.subscriptionId == SingleNodeStore.singleNodesId) {
-      return SingleNodeStore.singleNodesName;
+      return subscriptionDisplayName(
+        SingleNodeStore.singleNodesName,
+        isPrimary: false,
+      );
     }
     if (node.subscriptionId != null && node.subscriptionId!.isNotEmpty) {
       return node.subscriptionId!;

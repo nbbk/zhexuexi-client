@@ -7,6 +7,7 @@ import '../../core/node_model.dart';
 import '../../services/node_override_store.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/speed_result_store.dart';
+import '../../services/subscription_store.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
@@ -356,7 +357,12 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                         _InfoRow(
                           icon: AppIcons.layers,
                           label: tr('来源订阅'),
-                          value: display.subscriptionName!,
+                          // 系统默认名走翻译（0.1.78），改过的名字原样。
+                          value: subscriptionDisplayName(
+                            display.subscriptionName!,
+                            isPrimary: display.subscriptionId ==
+                                SubscriptionEntry.primaryId,
+                          ),
                         ),
                       ],
                       if (display.isPlainText) ...[

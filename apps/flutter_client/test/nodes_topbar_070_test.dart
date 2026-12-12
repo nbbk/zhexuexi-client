@@ -1,5 +1,5 @@
 // 0.1.70 节点页顶部两项：
-// 1. 一键测速／全部自动选择改小，与搜索图标同一行（按钮在图标左边），
+// 1. 一键测速／自动选择改小，与搜索图标同一行（按钮在图标左边），
 //    原来按钮行占的高度还给节点列表（窄屏收起时无栏底、展开栏底 88）。
 // 2. 测试信息段（测速口径/上次测速那段）平时不显示、不占高度；
 //    测速时显示，测完 6 秒后顺滑收起；6 秒内重测保持显示、计时重置。
@@ -84,9 +84,9 @@ void main() {
     await _pump(tester, _state());
     expect(tester.takeException(), isNull);
     final speed = tester.getCenter(find.text('一键测速'));
-    final auto = tester.getCenter(find.text('全部自动选择'));
+    final auto = tester.getCenter(find.text('自动选择').first);
     final search = tester.getCenter(find.byTooltip('搜索节点'));
-    // 同一行：三者中心 y 一致；顺序：一键测速 < 全部自动选择 < 搜索图标。
+    // 同一行：三者中心 y 一致；顺序：一键测速 < 自动选择 < 搜索图标。
     expect(speed.dy, closeTo(search.dy, 2));
     expect(auto.dy, closeTo(search.dy, 2));
     expect(speed.dx, lessThan(auto.dx));
@@ -122,7 +122,7 @@ void main() {
     await _pump(tester, _state(), size: const Size(1024, 768));
     expect(tester.takeException(), isNull);
     final speed = tester.getCenter(find.text('一键测速'));
-    final auto = tester.getCenter(find.text('全部自动选择'));
+    final auto = tester.getCenter(find.text('自动选择').first);
     final search = tester.getCenter(find.byTooltip('搜索节点'));
     expect(speed.dy, closeTo(search.dy, 2));
     expect(auto.dy, closeTo(search.dy, 2));

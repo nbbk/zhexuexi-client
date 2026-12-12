@@ -136,7 +136,7 @@ class NodesState {
 
   /// 自动选择的作用范围（0.1.49）：订阅分组键（见
   /// [NodesNotifier.subscriptionGroupKey]）；null＝全部组。
-  /// 组头“自动选择”点哪个组就记哪个组，顶部“全部自动选择”
+  /// 组头“自动选择”点哪个组就记哪个组，顶部“自动选择”
   /// 记 null；后台重测只重测这个范围。手动点节点时清掉
   /// （跟 [autoSelectEnabled] 一起关）。只放内存里：自动选择
   /// 本身重启后就不保持（见 [autoSelectEnabled]），光存范围
@@ -376,7 +376,13 @@ class NodesNotifier extends Notifier<NodesState> {
     for (final node in nodes) {
       if (subscriptionGroupKey(node) != groupKey) continue;
       final name = node.subscriptionName?.trim();
-      if (name != null && name.isNotEmpty) return name;
+      if (name != null && name.isNotEmpty) {
+        // 系统默认名走翻译（0.1.78，与节点页组头同口径）。
+        return subscriptionDisplayName(
+          name,
+          isPrimary: groupKey == SubscriptionEntry.primaryId,
+        );
+      }
     }
     return groupKey;
   }
@@ -466,7 +472,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 后台重测的一次（定时器 tick 的本体；测试直接调它，不用等 5 分钟）。
   ///
   /// 只重测自动选择的作用范围（0.1.49）：组头“自动选择”点哪个组，
-  /// 就只重测那个组、在组里挑；顶部“全部自动选择”才全量重测
+  /// 就只重测那个组、在组里挑；顶部“自动选择”才全量重测
   /// （[NodesState.autoSelectGroupKey] 为 null）。范围里没节点
   /// （组被删了、订阅停用了）时不测、不切。
   /// 有明显更快的节点（快 50ms 以上）才自动切换，抖动不折腾。
@@ -2237,7 +2243,7 @@ class NodesNotifier extends Notifier<NodesState> {
 
   /// 自动选择：延迟最低的可用节点。
   ///
-  /// [groupKey] 为 null 时是顶部“全部自动选择”（全局挑最快）；
+  /// [groupKey] 为 null 时是顶部“自动选择”（全局挑最快）；
   /// 传组 key 时是组头“自动选择”（0.1.49）：只测那个组、
   /// 只在那个组里挑。组内节点用 [subscriptionGroupKey] 从
   /// state.nodes 里算（组头只传 key，不传列表）。
