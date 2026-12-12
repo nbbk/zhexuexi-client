@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zhexuexi_client/brand/remote_config.dart';
+import 'package:zhexuexi_client/core/app_theme.dart';
 import 'package:zhexuexi_client/core/clash_api_client.dart';
 import 'package:zhexuexi_client/core/config_validator.dart';
 import 'package:zhexuexi_client/core/geoip_database.dart';
@@ -207,11 +208,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> expandAdvanced(WidgetTester tester) async {
-    await tester.tap(find.text('高级设置'));
-    await tester.pumpAndSettle();
-  }
-
   /// 读回写盘的配置：真实文件 IO，必须包在 runAsync 里（测试体是
   /// fake-async 区，裸 await 真实 IO 会死锁，见本片模式切换测试
   /// 的定位过程）。
@@ -223,27 +219,45 @@ void main() {
     return jsonDecode(content) as Map<String, dynamic>;
   }
 
-  testWidgets('两层结构：常用在上、高级默认折叠、关于在下', (tester) async {
+  testWidgets('分区结构（0.1.72）：外观/代理/通用/高级/关于五区摊平，项一项不丢', (tester) async {
     await pumpSettings(tester);
-    expect(find.text('常用设置'), findsOneWidget);
-    expect(find.text('高级设置'), findsOneWidget);
-    expect(find.text('关于'), findsOneWidget);
+    // 分区标题都在（测试机非安卓，「应用」区整区不显示）。
+    for (final title in ['外观', '代理', '通用', '高级', '关于']) {
+      expect(find.text(title), findsOneWidget, reason: title);
+    }
+    expect(find.text('应用'), findsNothing);
+    expect(find.text('分应用代理'), findsNothing);
+    // 旧两层结构已撤：没有「常用设置」「高级设置」折叠头。
+    expect(find.text('常用设置'), findsNothing);
+    expect(find.text('高级设置'), findsNothing);
+    // 各区代表项进页直接可见（不再藏折叠里）。
+    expect(find.text('界面主题'), findsOneWidget);
     expect(find.text('规则模式'), findsOneWidget);
+    expect(find.text('局域网代理'), findsOneWidget);
     expect(find.text('订阅自动更新'), findsOneWidget);
-    expect(find.text('客户端版本'), findsOneWidget);
-    // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.71'), findsOneWidget);
-    // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
-    expect(find.text('TUN 模式'), findsNothing);
-    expect(find.text('导出诊断包'), findsNothing);
-
-    await expandAdvanced(tester);
     expect(find.text('TUN 模式'), findsOneWidget);
     expect(find.text('DNS 配置'), findsOneWidget);
     expect(find.text('自定义规则'), findsOneWidget);
     expect(find.text('导出诊断包'), findsOneWidget);
     expect(find.text('连接检测'), findsOneWidget);
     expect(find.text('清除缓存'), findsOneWidget);
+    expect(find.text('客户端版本'), findsOneWidget);
+    // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
+    expect(find.text('0.1.72'), findsOneWidget);
+    // 分区顺序自上而下：外观 < 代理 < 通用 < 高级 < 关于。
+    final tops = [
+      for (final title in ['外观', '代理', '通用', '高级', '关于'])
+        tester.getTopLeft(find.text(title)).dy,
+    ];
+    for (var i = 1; i < tops.length; i++) {
+      expect(tops[i], greaterThan(tops[i - 1]), reason: '分区顺序 $i');
+    }
+    // 分区标题在玻璃卡外，必须有 Material 祖先，否则 debug 给文字
+    // 加黄下划线（072 Impeller 截图发现后包了透明 Material）。
+    expect(
+      find.ancestor(of: find.text('外观'), matching: find.byType(Material)),
+      findsWidgets,
+    );
   });
 
   testWidgets('模式切换入口：点全局模式，配置写盘 final 指 Proxy', (tester) async {
@@ -273,9 +287,8 @@ void main() {
 
   testWidgets('DNS 配置查看：DoH 双路可见，写明不可关闭', (tester) async {
     await pumpSettings(tester);
-    await expandAdvanced(tester);
-    await tester.tap(find.text('DNS 配置'));
-    await tester.pumpAndSettle();
+    // 0.1.72：DNS 摊平进高级区，进页直接可见，不用再点开折叠。
+    expect(find.text('DNS 配置'), findsOneWidget);
     expect(find.text('DoH https://223.5.5.5/dns-query'), findsOneWidget);
     expect(find.text('DoH https://8.8.8.8/dns-query（经代理出站）'), findsOneWidget);
     expect(find.text('规则模式默认走代理 DNS；.cn 始终直连解析'), findsOneWidget);
@@ -286,7 +299,6 @@ void main() {
 
   testWidgets('自定义规则：添加成功进列表；重复添加提示且不重复', (tester) async {
     await pumpSettings(tester);
-    await expandAdvanced(tester);
     expect(find.text('暂无自定义规则，默认按内置规则分流'), findsOneWidget);
 
     await tester.tap(find.text('添加规则'));
@@ -309,7 +321,6 @@ void main() {
 
   testWidgets('自定义规则：不合格域名不添加', (tester) async {
     await pumpSettings(tester);
-    await expandAdvanced(tester);
     await tester.tap(find.text('添加规则'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'not a domain');
@@ -321,7 +332,6 @@ void main() {
 
   testWidgets('TUN 开关：默认开启，关掉后 tun 入站消失、再打开又出现', (tester) async {
     await pumpSettings(tester, nodes: [_node('日本-直连')], selected: '日本-直连');
-    await expandAdvanced(tester);
     // 默认开：点一次关掉，配置里只剩 mixed 入站。
     await tapAsync(tester, find.text('TUN 模式'));
     var config = await readWrittenConfig(tester);
@@ -338,7 +348,6 @@ void main() {
 
   testWidgets('局域网代理开关：默认关闭，打开后 mixed 监听 0.0.0.0＋写 users、再关回去', (tester) async {
     await pumpSettings(tester, nodes: [_node('日本-直连')], selected: '日本-直连');
-    await expandAdvanced(tester);
     // 默认关：点一次打开，mixed 改听 0.0.0.0。
     await tapAsync(tester, find.text('局域网代理'));
     var config = await readWrittenConfig(tester);
@@ -371,7 +380,6 @@ void main() {
         lanIpProvider.overrideWith((ref) async => '192.168.1.5'),
       ],
     );
-    await expandAdvanced(tester);
     await tester.tap(find.byTooltip('局域网代理使用教程'));
     await tester.pumpAndSettle();
     expect(find.text('局域网代理怎么用'), findsOneWidget);
@@ -395,7 +403,6 @@ void main() {
   testWidgets('导出诊断包：弹窗显示报告，不含节点地址', (tester) async {
     final node = _node('日本-直连');
     await pumpSettings(tester, nodes: [node], selected: '日本-直连');
-    await expandAdvanced(tester);
     await tester.tap(find.text('导出诊断包'));
     await tester.pumpAndSettle();
     expect(find.text('诊断包'), findsOneWidget);
@@ -406,7 +413,6 @@ void main() {
 
   testWidgets('连接检测：核心未启动时直接报未启动', (tester) async {
     await pumpSettings(tester);
-    await expandAdvanced(tester);
     await tester.tap(find.text('连接检测'));
     await tester.pumpAndSettle();
     // 弹窗标题与设置行标题都是“连接检测”，断言弹窗里的结论文案。
@@ -419,7 +425,6 @@ void main() {
     // 0.1.25：夹具模拟“刚测到”的结果，时间一起写。
     node.latencyAt = DateTime.now();
     await pumpSettings(tester, nodes: [node], selected: '日本-直连');
-    await expandAdvanced(tester);
     await tester.tap(find.text('清除缓存'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('清除'));
@@ -436,7 +441,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.71'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.72'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -469,7 +474,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.71'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.72'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -507,7 +512,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.71'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.72'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 
@@ -540,10 +545,24 @@ void main() {
     expect(find.text('已配置'), findsNWidgets(2));
     expect(find.text('可用'), findsOneWidget);
     expect(find.text('未配置'), findsNothing);
-    // 找不到任何 URL/域名。
-    expect(find.textContaining('http'), findsNothing);
-    expect(find.textContaining('oss-cn-'), findsNothing);
-    expect(find.textContaining('example.com'), findsNothing);
+    // 弹窗里找不到任何 URL/域名（0.1.72 起 DNS 摊平进高级区，
+    // 页内 DoH 地址常驻可见，断言只圈更新通道弹窗本身）。
+    final dialog = find.byType(AlertDialog);
+    expect(
+      find.descendant(of: dialog, matching: find.textContaining('http')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.textContaining('oss-cn-')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.textContaining('example.com'),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('更新通道选择器（0.1.40）：全没配时 OSS 与自家服务器显示未配置', (tester) async {
@@ -561,7 +580,14 @@ void main() {
     expect(find.text('未配置'), findsNWidgets(2));
     expect(find.text('已配置'), findsNothing);
     expect(find.text('可用'), findsOneWidget);
-    expect(find.textContaining('http'), findsNothing);
+    // 同上：只圈弹窗，页内 DoH 地址不算（0.1.72 DNS 摊平）。
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.textContaining('http'),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('更新通道选择器（0.1.40）：只缺 version_path 时自家服务器仍未配置', (tester) async {
@@ -635,17 +661,16 @@ void main() {
     expect(state.speedTestAt, isNull);
   });
 
-  testWidgets('主题切换（0.1.71：十套配色）：点行弹弹窗列十套，点玫粉即换即关并持久化，副标题跟随', (tester) async {
+  testWidgets('主题切换（0.1.72：底部滑出圆圈网格）：一行四个、点玫粉即换不关并持久化，行右侧名跟随', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pumpSettings(tester);
-    expect(find.text('主题'), findsOneWidget);
-    expect(find.text('当前：墨蓝'), findsOneWidget);
-    // 0.1.29：主题区不再页内展开，默认看不到主题行。
-    expect(find.text('墨蓝'), findsNothing);
-    await tapAsync(tester, find.text('主题'));
-    // 弹窗打开：十套都在，打勾落在当前主题（默认墨蓝）。
+    expect(find.text('界面主题'), findsOneWidget);
+    // 行右侧显示当前主题名（默认墨蓝）；选择框没开时只有这一处。
+    expect(find.text('墨蓝'), findsOneWidget);
+    await tapAsync(tester, find.text('界面主题'));
+    // 选择框打开：标题＋十套都在（墨蓝在行右侧与格子里各一处）。
+    expect(find.text('界面主题'), findsNWidgets(2));
     for (final name in [
-      '墨蓝',
       '墨绿',
       '石墨',
       '绛红',
@@ -658,83 +683,106 @@ void main() {
     ]) {
       expect(find.text(name), findsOneWidget, reason: name);
     }
-    // 当前选中只有对应那行打勾（分流模式那组 SegmentedButton 选中段
-    // 也自带一个 check 图标，所以只在主题行里找，不全局数）。
-    Finder themeRowCheck(String name) => find.descendant(
-      of: find.widgetWithText(ListTile, name),
-      matching: find.byIcon(Icons.check),
-    );
-    expect(themeRowCheck('墨蓝'), findsOneWidget);
-    expect(themeRowCheck('玫粉'), findsNothing);
+    expect(find.text('墨蓝'), findsNWidgets(2));
+    // 一行四个：前四格同高、第五格换行；十格齐全。
+    Finder cell(String id) => find.byKey(ValueKey('theme-cell-$id'));
+    for (final id in [
+      'night',
+      'ink-green',
+      'graphite',
+      'crimson',
+      'ice-blue',
+      'cyan',
+      'sakura',
+      'rose',
+      'mint',
+      'milk-tea',
+    ]) {
+      expect(cell(id), findsOneWidget, reason: id);
+    }
+    final row1Y = tester.getTopLeft(cell('night')).dy;
+    expect(tester.getTopLeft(cell('ink-green')).dy, closeTo(row1Y, 0.5));
+    expect(tester.getTopLeft(cell('graphite')).dy, closeTo(row1Y, 0.5));
+    expect(tester.getTopLeft(cell('crimson')).dy, closeTo(row1Y, 0.5));
+    expect(tester.getTopLeft(cell('ice-blue')).dy, greaterThan(row1Y));
+    // 选中描边框落在当前主题（默认墨蓝）：边框是点缀色，
+    // 未选格边框透明。
+    Color cellBorder(String id) {
+      final container = tester.widget<Container>(cell(id));
+      return ((container.decoration as BoxDecoration).border as Border)
+          .top
+          .color;
+    }
 
-    // 0.1.65 样图做法：点一行立即切换并自动关弹窗（不再留着等“关闭”）。
+    expect(cellBorder('night'), AppThemes.night.tokens.gold);
+    expect(cellBorder('rose'), Colors.transparent);
+
+    // 点玫粉：立即切换并持久化，选择框不关（连着对比十套），
+    // 选中框跟到玫粉、框本身颜色跟新主题走。
     await tapAsync(tester, find.text('玫粉'));
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('app_theme_id'), 'rose');
-    expect(find.text('玫粉'), findsNothing);
-    // 设置行副标题跟随当前主题名。
-    expect(find.text('当前：玫粉'), findsOneWidget);
-    // 再打开，打勾落在玫粉上。
-    await tapAsync(tester, find.text('主题'));
-    expect(themeRowCheck('玫粉'), findsOneWidget);
-    expect(themeRowCheck('墨蓝'), findsNothing);
-    // “关闭”按钮仍在，点它只关弹窗、不换主题。
-    await tapAsync(tester, find.text('关闭'));
-    expect(find.text('玫粉'), findsNothing);
+    expect(find.text('界面主题'), findsNWidgets(2));
+    // 选中框跟到玫粉格。边框色读当前 token——测试台的 MaterialApp
+    // 没接主题 provider、token 恒为墨蓝，所以这里仍是墨蓝金；
+    // 真机上框色跟新主题走（Impeller 玫粉截图验）。
+    expect(cellBorder('rose'), AppThemes.night.tokens.gold);
+    expect(cellBorder('night'), Colors.transparent);
+    // 点右上角关闭：框关掉，主题保持玫粉，行右侧名跟随。
+    await tapAsync(tester, find.byTooltip('关闭'));
+    expect(find.text('界面主题'), findsOneWidget);
+    expect(find.text('玫粉'), findsOneWidget);
     expect(prefs.getString('app_theme_id'), 'rose');
   });
 
-  testWidgets('主题区：默认不弹，点行弹弹窗、点外面关掉', (tester) async {
+  testWidgets('主题选择框：默认不弹，点行滑出、点外面关掉', (tester) async {
     await pumpSettings(tester);
-    expect(find.text('墨蓝'), findsNothing);
-    await tapAsync(tester, find.text('主题'));
-    expect(find.text('墨蓝'), findsOneWidget);
-    // 点外面（遮罩）关弹窗，不换主题。
+    expect(find.byKey(const ValueKey('theme-cell-night')), findsNothing);
+    await tapAsync(tester, find.text('界面主题'));
+    expect(find.byKey(const ValueKey('theme-cell-night')), findsOneWidget);
+    // 点外面（遮罩）关框，不换主题。
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
-    expect(find.text('墨蓝'), findsNothing);
+    expect(find.byKey(const ValueKey('theme-cell-night')), findsNothing);
   });
 
-  testWidgets('主题弹窗（0.1.65，样图做法）：每行带预览色块，墨蓝渐变三色、尺寸 36×36', (tester) async {
+  testWidgets('主题圆圈（0.1.72）：开关渐变填充、直径 52，玫粉带点缀色点', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pumpSettings(tester);
-    await tapAsync(tester, find.text('主题'));
-    // 行首色块是 36×36 的 Container（_ThemePreviewSwatch）：墨蓝带
-    // 三色 LinearGradient（底色渐变三档）。
-    BoxDecoration swatchDecoration(String name) {
-      final tile = find.widgetWithText(ListTile, name);
-      final container = find.descendant(
-        of: tile,
-        matching: find.byType(Container),
-      );
-      final widget = tester.widget<Container>(container.first);
-      return widget.decoration as BoxDecoration;
-    }
-
-    final night = swatchDecoration('墨蓝');
-    expect(night.gradient, isNotNull);
-    expect((night.gradient as LinearGradient).colors.length, 3);
-    // 色块尺寸钉死 36×36。
-    final nightTile = find.widgetWithText(ListTile, '墨蓝');
-    final nightContainer = find.descendant(
-      of: nightTile,
+    await tapAsync(tester, find.text('界面主题'));
+    // 墨蓝圆圈：powerGradient 两色渐变、直径钉死 52。
+    final nightCell = find.byKey(const ValueKey('theme-cell-night'));
+    final nightCircles = find.descendant(
+      of: nightCell,
       matching: find.byType(Container),
     );
-    expect(tester.getSize(nightContainer.first), const Size(36, 36));
-    // 0.1.71：色块右下角主色／点缀两个色点，玫粉行点缀点是
-    // 提亮后的 #FF8FBC、主色点是 #7A1E4A。
-    final roseTile = find.widgetWithText(ListTile, '玫粉');
+    BoxDecoration? circleDecoration;
+    for (final element in nightCircles.evaluate()) {
+      final decoration =
+          (element.widget as Container).decoration as BoxDecoration?;
+      if (decoration?.shape == BoxShape.circle &&
+          decoration?.gradient != null) {
+        circleDecoration = decoration;
+        expect(tester.getSize(find.byWidget(element.widget)),
+            const Size(52, 52));
+      }
+    }
+    expect(circleDecoration, isNotNull);
+    expect(
+      (circleDecoration!.gradient as LinearGradient).colors,
+      AppThemes.night.tokens.powerGradient,
+    );
+    // 玫粉格右下角点缀色点是提亮后的 #FF8FBC。
+    final roseCell = find.byKey(const ValueKey('theme-cell-rose'));
     final roseContainers = find.descendant(
-      of: roseTile,
+      of: roseCell,
       matching: find.byType(Container),
     );
     final dotColors = <Color?>[
       for (final element in roseContainers.evaluate())
-        ((element.widget as Container).decoration as BoxDecoration?)
-            ?.color,
+        ((element.widget as Container).decoration as BoxDecoration?)?.color,
     ];
     expect(dotColors, contains(const Color(0xFFFF8FBC)));
-    expect(dotColors, contains(const Color(0xFF7A1E4A)));
   });
 
   testWidgets('检查应用更新：已是最新时报当前版本，不弹更新弹窗', (tester) async {

@@ -508,8 +508,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // 栏 56＋SliverPadding 16 → 首行“常用设置”顶 72。
-      expect(tester.getTopLeft(find.text('常用设置')).dy, closeTo(72, 1));
+      // 栏 56＋SliverPadding 16 → 首行分区标题“外观”顶 72。
+      expect(tester.getTopLeft(find.text('外观')).dy, closeTo(72, 1));
       // 分流分段与首页同款：0.1.61 高 48。
       final segmentedSize = tester.getSize(
         find.byType(LiquidGlassSegmented<String>),

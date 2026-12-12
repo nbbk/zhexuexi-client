@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/refractive_glass.dart';
+import 'app_tokens.dart';
 
 /// 全端共用的动效规范：时长统一 200–300ms，别有的快有的慢。
 ///
@@ -27,6 +28,12 @@ class AppMotion {
 
   /// 液态玻璃主弹簧（0.1.62）：样图 `--spring`，带回弹的过冲曲线。
   static const Cubic spring = Cubic(0.34, 1.56, 0.64, 1.0);
+
+  /// 底部 sheet 滑入弹簧（0.1.72）：主弹簧的收敛版——过冲从 1.56
+  /// 收到 1.25。sheet 是整块平移，行程有几百 dp，主弹簧的过冲量
+  /// 换算成位移太夸张（冲过头几十 dp 再落回）；收敛版只轻轻过冲
+  /// 一点点，还是弹簧手感，不跳。
+  static const Cubic sheetSpring = Cubic(0.34, 1.25, 0.64, 1.0);
 
   /// 主弹簧时长：0.5s（样图手感）。
   static const Duration springDuration = Duration(milliseconds: 500);
@@ -274,6 +281,68 @@ Future<T?> showAppDialog<T>({
   );
 }
 
+/// 底部 sheet（统一入口，0.1.72）：从屏幕底部滑出，玻璃实面。
+///
+/// 用户 2026-12-12 给的参照图：点「界面主题」，选择框从下面滑出、
+/// 贴底、四周留小边距、圆角，底下内容糊成色块。与 [showAppDialog]
+/// 同一套玻璃实面（[RefractiveGlass] solid 面，半透磨砂、底下内容
+/// 糊到不干扰阅读），只是进场方式不同：居中缩放换成底部滑入
+/// （[AppMotion.sheetSpring]，减弱动态时归零）。
+/// 关法三种：点遮罩、下滑拖拽、内容自己的关闭入口；下滑靠
+/// [showModalBottomSheet] 自带的拖拽（内容可滚动时先滚内容，
+/// 抓标题区/非滚动区下滑即关，与系统 sheet 一致）。
+/// 高度贴内容（不撑满屏），上限屏高减顶部安全区再减 48，
+/// 内容超高时由内容自己滚动；宽屏时宽度封顶
+/// [AppTokens.desktopContentMaxWidth] 并居中，不横贯整个窗口。
+/// [builder] 返回 sheet 的内容（标题＋正文），玻璃面与边距由
+/// 这里统一包，内容不要再自己包卡片。
+Future<T?> showAppBottomSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) {
+  final duration = AppMotion.effective(context, AppMotion.springDuration);
+  return showModalBottomSheet<T>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black54,
+    isScrollControlled: true,
+    sheetAnimationStyle: AnimationStyle(
+      duration: duration,
+      reverseDuration: duration,
+      curve: AppMotion.sheetSpring,
+      reverseCurve: Curves.easeInCubic,
+    ),
+    builder: (sheetContext) {
+      final media = MediaQuery.of(sheetContext);
+      final maxHeight = media.size.height - media.padding.top - 48;
+      return Padding(
+        // 参照图：左右与底部各留一圈小边距，sheet 像一块浮在
+        // 底部的玻璃卡；底部再叠安全区（手势条不压内容）。
+        padding: EdgeInsets.fromLTRB(
+          12,
+          0,
+          12,
+          12 + media.padding.bottom,
+        ),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: AppTokens.desktopContentMaxWidth,
+              maxHeight: maxHeight,
+            ),
+            child: RefractiveGlass(
+              solid: true,
+              borderRadius: AppTokens.radiusXLarge,
+              child: builder(sheetContext),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// 把玻璃面做成跟看得见的卡片一样大的一块、盖在卡片位置上（见 [showAppDialog]）。
 ///
 /// [AlertDialog] 的外框（Dialog 的 Align）是满约束尺寸，玻璃若包在它外面、
@@ -374,7 +443,7 @@ class _DialogGlassState extends State<_DialogGlass> {
       // 没有卡片可量：退回 0.1.65（满屏玻璃包着弹窗）。
       return RefractiveGlass(
         solid: true,
-        borderRadius: 28,
+        borderRadius: AppTokens.radiusXLarge,
         child: dialog,
       );
     }
@@ -388,7 +457,7 @@ class _DialogGlassState extends State<_DialogGlass> {
           height: _cardSize!.height,
           child: RefractiveGlass(
             solid: true,
-            borderRadius: 28,
+            borderRadius: AppTokens.radiusXLarge,
             // 玻璃面里没有内容（内容在弹窗那一边画在它上面），
             // 只要一块撑满的面。
             child: const SizedBox.expand(),
