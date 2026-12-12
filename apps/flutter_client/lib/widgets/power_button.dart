@@ -517,8 +517,8 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
     final connecting = !widget.isOn && !widget.enabled;
     // 图标两色（样图 orb 配色；待机弧用弧色、脸用脸色，已连接时
     // 弧与脸都用脸色，浅色用深金、深色用香槟金，保证玻璃面上的可读性）。
-    // 主题给了 Logo 色就用主题的（七套新主题显式给样图两档），
-    // 旧主题为空时按亮度回落（与样图两档一致）。
+    // 主题给了 Logo 色就用主题的（0.1.71 九套新主题显式给点缀／
+    // 点缀高光），旧主题为空时按亮度回落（墨蓝冰白弧＋香槟金脸）。
     final arcColor =
         tokens.logoArc ?? (dark ? const Color(0xFFF2F7FF) : tokens.deepBlue);
     final faceColor =

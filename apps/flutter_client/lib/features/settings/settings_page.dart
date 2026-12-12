@@ -763,8 +763,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   /// 主题选择弹窗（0.1.29 弹窗选，0.1.65 改成样图做法）。
   ///
-  /// - 每行带主题自己的底色预览：渐变主题（backgroundGradient 多色）
-  ///   显示渐变块，纯色主题显示纯色块（样图设置页同款）；
+  /// - 每行带主题自己的配色预览：底色渐变块＋主色／点缀色点
+  ///   （0.1.71 十套主题底色都是深色、单看渐变分不清，色点把
+  ///   主色与点缀摆出来；样图设置页同款行样式）；
   /// - 打开时打勾落在当前主题；点某一行立即切换到那个主题（实时
   ///   生效）并持久化，同时关闭弹窗（0.1.65：点选即关，0.1.29 的
   ///   “选完不关”改掉）；选就是换，没有“确认/取消”；
@@ -1001,8 +1002,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       // 外观主题：可切换的注册表（加风格主题时只在 AppThemes 里
       // 加定义，不用改页面）；切换后全端生效，存在本地偏好里，
       // 重启后还保持。0.1.29：页内不再展开，改成点行弹弹窗选
-      // （见 [_showThemeDialog]）。0.1.69：只剩墨蓝一个主题，
-      // 弹窗里照常显示墨蓝，以后再加主题还走这个入口。
+      // （见 [_showThemeDialog]）。0.1.71：十套配色主题，副标题
+      // 跟随当前主题名。
       ListTile(
         title: const Text('主题'),
         subtitle: Text(
@@ -1429,6 +1430,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 /// 渐变主题（`backgroundGradient` 多色）显示渐变，纯色主题
 /// （`backgroundGradient` 只有底色本身）显示纯色；边框按主题亮度走
 /// （深色底白边、浅色底黑边），色块本身不响应点按（点按在行上）。
+/// 0.1.71 十套主题底色都是深色、单看渐变分不清，右下角加主色／
+/// 点缀两个色点（主色在左、点缀在右，点缀压在主色上），
+/// 一眼分清每套的配色。
 class _ThemePreviewSwatch extends StatelessWidget {
   const _ThemePreviewSwatch({required this.theme});
 
@@ -1438,6 +1442,18 @@ class _ThemePreviewSwatch extends StatelessWidget {
   Widget build(BuildContext context) {
     final gradient = theme.tokens.backgroundGradient;
     final isGradient = gradient.length > 1;
+    Widget dot(Color color) => Container(
+      width: 11,
+      height: 11,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: color,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.65),
+          width: 1,
+        ),
+      ),
+    );
     return Container(
       width: 36,
       height: 36,
@@ -1457,6 +1473,12 @@ class _ThemePreviewSwatch extends StatelessWidget {
               : Colors.black.withValues(alpha: 0.12),
           width: 1,
         ),
+      ),
+      child: Stack(
+        children: [
+          Positioned(right: 11, bottom: 4, child: dot(theme.tokens.deepBlue)),
+          Positioned(right: 4, bottom: 4, child: dot(theme.tokens.gold)),
+        ],
       ),
     );
   }

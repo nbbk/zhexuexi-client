@@ -9,8 +9,10 @@ import 'liquid_glass.dart';
 ///
 /// 0.1.65 范围（用户 2026-12-11 定）：折射只打磨默认的夜晚主题，其它
 /// 主题保持 0.1.64 的 blur 玻璃不动（见 [refractiveEnabledFor]），等用户
-/// 真机验过夜晚主题再往其它主题铺。测试光栅器不支持 shader filter，
-/// 测试里所有主题都走 blur 回退，门控只影响真机（Impeller）。
+/// 真机验过夜晚主题再往其它主题铺。0.1.71 十套配色主题全部做进去，
+/// 折射同步铺到十套（主题只改配色，玻璃质感十套一致；面色由 token
+/// 派生、跟主题走）。测试光栅器不支持 shader filter，测试里所有主题
+/// 都走 blur 回退，门控只影响真机（Impeller）。
 ///
 /// 原理：`BackdropFilter`＋`ui.ImageFilter.shader`——引擎把玻璃下已画好
 /// 的内容拷成纹理，自动绑到 shader 的第 0 个 sampler（见
@@ -100,15 +102,15 @@ class RefractiveGlass extends StatefulWidget {
   @visibleForTesting
   static ui.FragmentProgram? get debugProgram => _program;
 
-  /// 折射只在哪些主题上启用（0.1.65：只打磨夜晚主题）。
+  /// 折射只在哪些主题上启用（0.1.65：只打磨夜晚主题；0.1.71：
+  /// 十套配色主题全部启用，主题只改配色、玻璃质感十套一致）。
   ///
-  /// 其它主题返回 false，build 里走 0.1.64 的 blur 玻璃，真机外观与
-  /// 0.1.64 一字不动。等用户真机验过夜晚主题，再把这里放开往其它
-  /// 主题铺。纯函数，方便单测锁住范围（不要在 build 里散落 id 比较）。
+  /// 注册表外的 id 返回 false，build 里走 blur 玻璃。纯函数，
+  /// 方便单测锁住范围（不要在 build 里散落 id 比较）。
   /// 注意：build 里实际用的是 token 同一性（identical）判断——与这里
   /// 是同一条规则的两种表达（id 层面／token 层面），不要只改一处。
   static bool refractiveEnabledFor(String themeId) =>
-      themeId == AppThemes.night.id;
+      AppThemes.all.any((t) => t.id == themeId);
 
   @override
   State<RefractiveGlass> createState() => _RefractiveGlassState();
@@ -203,9 +205,10 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
   Widget build(BuildContext context) {
     final program = RefractiveGlass._program;
     final tokens = appThemeTokensOf(context);
-    // 0.1.65 范围：折射只在夜晚主题上启用；其它主题直接退回 0.1.64 的
-    // blur 玻璃（外观与 0.1.64 一字不动）。门控用 token 同一性判断
-    // （identical）：token 是注册表里的 const 对象，ThemeData 的 extension
+    // 0.1.65 范围：折射只在夜晚主题上启用；0.1.71 十套配色主题
+    // 全部启用（主题只改配色，玻璃质感十套一致；面色由 token
+    // 派生跟主题走）。门控用 token 同一性判断（identical）：
+    // token 是注册表里的 const 对象，ThemeData 的 extension
     // 原样持有它。只读 Theme、不读 provider——裸 pump 的测试不用包
     // ProviderScope，也不会触发 ThemeNotifier 的异步读（provider 版门控
     // 当场踩过：裸 pump 的测试要么抛错、要么挂 pending timer）。
@@ -213,7 +216,7 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     // solid 面必须退回 LiquidGlass.solid（白面 .94/.90），不能退回
     // bar（白面 .42）——0.1.65 全量初版这里漏了分支，弹窗／菜单在
     // 不支持折射的设备上会透成 .42，liquid_glass_test 当场红。
-    if (!identical(tokens, AppThemes.night.tokens) ||
+    if (!AppThemes.all.any((t) => identical(t.tokens, tokens)) ||
         program == null ||
         !ui.ImageFilter.isShaderFilterSupported) {
       _shader?.dispose();

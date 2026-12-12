@@ -232,7 +232,7 @@ void main() {
     expect(find.text('订阅自动更新'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.70'), findsOneWidget);
+    expect(find.text('0.1.71'), findsOneWidget);
     // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
     expect(find.text('TUN 模式'), findsNothing);
     expect(find.text('导出诊断包'), findsNothing);
@@ -436,7 +436,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.70'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.71'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -469,7 +469,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.70'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.71'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -507,7 +507,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.70'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.71'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 
@@ -635,15 +635,29 @@ void main() {
     expect(state.speedTestAt, isNull);
   });
 
-  testWidgets('主题切换（0.1.69：只剩墨蓝）：点行弹弹窗，只有一行墨蓝，点它即换即关并持久化', (tester) async {
+  testWidgets('主题切换（0.1.71：十套配色）：点行弹弹窗列十套，点玫粉即换即关并持久化，副标题跟随', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pumpSettings(tester);
     expect(find.text('主题'), findsOneWidget);
+    expect(find.text('当前：墨蓝'), findsOneWidget);
     // 0.1.29：主题区不再页内展开，默认看不到主题行。
     expect(find.text('墨蓝'), findsNothing);
     await tapAsync(tester, find.text('主题'));
-    // 弹窗打开：只剩一行墨蓝，打勾落在当前主题（默认墨蓝）。
-    expect(find.text('墨蓝'), findsOneWidget);
+    // 弹窗打开：十套都在，打勾落在当前主题（默认墨蓝）。
+    for (final name in [
+      '墨蓝',
+      '墨绿',
+      '石墨',
+      '绛红',
+      '冰蓝',
+      '青色',
+      '樱粉',
+      '玫粉',
+      '薄荷',
+      '奶茶',
+    ]) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
     // 当前选中只有对应那行打勾（分流模式那组 SegmentedButton 选中段
     // 也自带一个 check 图标，所以只在主题行里找，不全局数）。
     Finder themeRowCheck(String name) => find.descendant(
@@ -651,19 +665,23 @@ void main() {
       matching: find.byIcon(Icons.check),
     );
     expect(themeRowCheck('墨蓝'), findsOneWidget);
+    expect(themeRowCheck('玫粉'), findsNothing);
 
     // 0.1.65 样图做法：点一行立即切换并自动关弹窗（不再留着等“关闭”）。
-    await tapAsync(tester, find.text('墨蓝'));
+    await tapAsync(tester, find.text('玫粉'));
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('app_theme_id'), 'night');
-    expect(find.text('墨蓝'), findsNothing);
-    // 再打开，打勾仍落在墨蓝上。
+    expect(prefs.getString('app_theme_id'), 'rose');
+    expect(find.text('玫粉'), findsNothing);
+    // 设置行副标题跟随当前主题名。
+    expect(find.text('当前：玫粉'), findsOneWidget);
+    // 再打开，打勾落在玫粉上。
     await tapAsync(tester, find.text('主题'));
-    expect(themeRowCheck('墨蓝'), findsOneWidget);
+    expect(themeRowCheck('玫粉'), findsOneWidget);
+    expect(themeRowCheck('墨蓝'), findsNothing);
     // “关闭”按钮仍在，点它只关弹窗、不换主题。
     await tapAsync(tester, find.text('关闭'));
-    expect(find.text('墨蓝'), findsNothing);
-    expect(prefs.getString('app_theme_id'), 'night');
+    expect(find.text('玫粉'), findsNothing);
+    expect(prefs.getString('app_theme_id'), 'rose');
   });
 
   testWidgets('主题区：默认不弹，点行弹弹窗、点外面关掉', (tester) async {
@@ -703,6 +721,20 @@ void main() {
       matching: find.byType(Container),
     );
     expect(tester.getSize(nightContainer.first), const Size(36, 36));
+    // 0.1.71：色块右下角主色／点缀两个色点，玫粉行点缀点是
+    // 提亮后的 #FF8FBC、主色点是 #7A1E4A。
+    final roseTile = find.widgetWithText(ListTile, '玫粉');
+    final roseContainers = find.descendant(
+      of: roseTile,
+      matching: find.byType(Container),
+    );
+    final dotColors = <Color?>[
+      for (final element in roseContainers.evaluate())
+        ((element.widget as Container).decoration as BoxDecoration?)
+            ?.color,
+    ];
+    expect(dotColors, contains(const Color(0xFFFF8FBC)));
+    expect(dotColors, contains(const Color(0xFF7A1E4A)));
   });
 
   testWidgets('检查应用更新：已是最新时报当前版本，不弹更新弹窗', (tester) async {
