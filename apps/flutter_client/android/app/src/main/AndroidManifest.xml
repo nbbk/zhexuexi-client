@@ -32,6 +32,27 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- 安卓桌面小组件（0.1.75）：约 4x2，可缩放；点按开关代理。 -->
+        <receiver
+            android:name=".ProxyWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_proxy_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.zhexuexi.client.WIDGET_TOGGLE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_proxy_info" />
+        </receiver>
+        <!-- 核心服务进程状态广播（显式包内广播，不导出）。 -->
+        <receiver
+            android:name=".ProxyWidgetStatusReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.zhexuexi.client.WIDGET_STATUS" />
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

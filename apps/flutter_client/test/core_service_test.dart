@@ -339,6 +339,7 @@ void main() {
     NodeIPv6EgressStore? ipv6EgressStore,
     Duration delayGateTimeout = const Duration(seconds: 15),
     Duration delayGateSettleCap = const Duration(seconds: 3),
+    int coreLogMaxLines = 1000,
   }) => CoreService(
     plugin: plugin,
     validator: validator,
@@ -357,6 +358,7 @@ void main() {
     ipv6EgressStore: ipv6EgressStore,
     delayGateTimeout: delayGateTimeout,
     delayGateSettleCap: delayGateSettleCap,
+    coreLogMaxLines: coreLogMaxLines,
   );
 
   group('applyNodes', () {
@@ -1557,22 +1559,34 @@ void main() {
       service.dispose();
     });
 
-    test('核心日志尾巴：logStream 的行进内存环，核心停即清空', () async {
-      final service = makeService();
+    test('核心日志：logStream 进结构化环形缓冲，诊断尾巴只取最近 50 行', () async {
+      final service = makeService(coreLogMaxLines: 3);
       await service.init();
+      final batches = <List<CoreLogEntry>>[];
+      final sub = service.coreLogStream.listen(batches.add);
       plugin.emitLogs(const [
-        ClientLog(level: 4, message: 'inbound connection to 203.0.113.1:443'),
-        ClientLog(level: 2, message: 'blocked packet connection'),
+        ClientLog(level: 4, message: 'first'),
+        ClientLog(level: 3, message: 'second'),
+        ClientLog(level: 2, message: 'third'),
+        ClientLog(level: 4, message: 'fourth'),
       ]);
       await _pumpEvents();
-      expect(service.coreLogTail, [
-        '[Info] inbound connection to 203.0.113.1:443',
-        '[Error] blocked packet connection',
+      // 环形缓冲上限 3：最旧一行被截掉，序号仍单调。
+      expect(service.coreLogEntries.map((e) => e.message), [
+        'second',
+        'third',
+        'fourth',
       ]);
+      expect(service.coreLogEntries.map((e) => e.sequence), [1, 2, 3]);
+      expect(batches.single.length, 4);
+      expect(service.coreLogTail.first, contains('[Warn] second'));
+      expect(service.coreLogTail.last, contains('[Info] fourth'));
       plugin.emit(const ProxyStarted());
       await _pumpEvents();
-      // 新一轮启动清掉上一轮的日志尾巴（与时序同规则）。
+      // 新一轮启动清掉上一轮日志（与采样时序同规则）。
+      expect(service.coreLogEntries, isEmpty);
       expect(service.coreLogTail, isEmpty);
+      await sub.cancel();
       service.dispose();
     });
   });

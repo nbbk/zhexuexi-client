@@ -122,6 +122,18 @@ class AppIcons {
   /// 隐藏密码（Icons.visibility_off）。
   static const IconData eyeOff = LucideIcons.eye_closed;
 
+  /// 运行日志（0.1.75）。
+  static const IconData scrollText = LucideIcons.scroll_text;
+
+  /// 暂停日志滚动（0.1.75）。
+  static const IconData pause = LucideIcons.pause;
+
+  /// 继续日志滚动（0.1.75）。
+  static const IconData play = LucideIcons.play;
+
+  /// 桌面小组件（0.1.75）。
+  static const IconData layoutGrid = LucideIcons.layout_grid;
+
   /// 帮助 / 说明（Icons.help_outline）：圆圈感叹号（0.1.28 局域网
   /// 代理教程按钮用；Lucide 1.79 里叫 circle_exclamation_point）。
   static const IconData help = LucideIcons.circle_exclamation_point;

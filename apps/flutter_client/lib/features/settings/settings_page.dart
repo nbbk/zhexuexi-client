@@ -23,6 +23,7 @@ import '../../core/singbox_config.dart';
 import '../../core/singbox_core.dart';
 import '../../features/update/app_update_dialog.dart';
 import '../../features/per_app_proxy/per_app_proxy_page.dart';
+import 'core_log_page.dart';
 import '../../services/app_update/app_update_provider.dart';
 import '../../services/app_update/app_updater.dart';
 import '../../services/app_update/oss_update_source.dart';
@@ -50,10 +51,11 @@ import '../../services/theme_notifier.dart';
 ///   局域网代理（开关＋端口＋鉴权＋风险提示，与首页格子同一份状态）；
 /// - 通用：订阅自动更新、通知、开机自启（Windows 才显示）/ 后台保活
 ///   （Android 才显示）、TUN 开关；
-/// - 应用：分应用代理（Android 专属，仅选中应用走代理；非安卓整区
+/// - 应用：分应用代理、桌面小组件说明（Android 专属；非安卓整区
 ///   不显示）；
 /// - 高级：DNS 配置（防泄漏已开启、不可关闭，出口优先与解析策略
-///   摊平排）、自定义规则、诊断（导出诊断包、连接检测）、清除缓存；
+///   摊平排）、自定义规则、运行日志、诊断（导出诊断包、连接检测）、
+///   清除缓存；
 /// - 关于：客户端版本、sing-box 核心版本、面板版本要求、远程配置版本、
 ///   检查更新（切片 7 接远程配置中心：拉到新版就换品牌与订阅地址）。
 ///
@@ -540,6 +542,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       showGenerate: true,
       validator: (value) => value.isEmpty ? '密码不能为空' : null,
       onSave: _saveLanPassword,
+    );
+  }
+
+  /// 桌面小组件添加说明（0.1.75，仅安卓应用区显示）。
+  Future<void> _showHomeWidgetHelpDialog() async {
+    await showAppDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('添加桌面小组件'),
+        content: const Text(
+          '回到桌面，长按空白处，选择“小组件”，找到“哲学系”后拖到桌面。\n\n'
+          '小组件会显示当前节点与连接状态，点一下即可开关代理。'
+          '首次使用或需要系统授权时，会打开应用并自动继续开关。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1195,6 +1218,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   title: '应用',
                   children: [
                     ListTile(
+                      title: const Text('桌面小组件'),
+                      subtitle: const Text('长按桌面空白处添加，点一下开关代理'),
+                      leading: const AppIcon(icon: AppIcons.layoutGrid),
+                      onTap: _showHomeWidgetHelpDialog,
+                    ),
+                    ListTile(
                       title: const Text('分应用代理'),
                       subtitle: Text(
                         _perAppProxySubtitleText(
@@ -1299,6 +1328,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     title: const Text('添加规则'),
                     leading: const AppIcon(icon: AppIcons.plus),
                     onTap: () => _showAddRuleDialog(),
+                  ),
+                  ListTile(
+                    title: const Text('运行日志'),
+                    subtitle: const Text('实时查看核心日志，可暂停、筛选与复制'),
+                    leading: const AppIcon(icon: AppIcons.scrollText),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const CoreLogPage(),
+                      ),
+                    ),
                   ),
                   ListTile(
                     title: const Text('导出诊断包'),

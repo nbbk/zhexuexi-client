@@ -10,10 +10,14 @@ import 'core/app_motion.dart';
 import 'core/app_theme.dart';
 import 'core/core_provider.dart';
 import 'features/update/app_update_dialog.dart';
+import 'core/singbox_core.dart';
+import 'services/android_widget_service.dart';
 import 'services/app_update/app_update_provider.dart';
 import 'services/app_update/app_updater.dart';
 import 'services/app_update/semver.dart';
+import 'services/nodes_notifier.dart';
 import 'services/remote_config_notifier.dart';
+import 'services/settings_notifier.dart';
 import 'services/subscription_auto_refresh.dart';
 import 'services/theme_notifier.dart';
 import 'services/windows_single_instance.dart';
@@ -89,6 +93,9 @@ class ZhexuexiApp extends ConsumerStatefulWidget {
 }
 
 class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
+  StreamSubscription<CoreStatus>? _widgetStatusSub;
+  bool _coreReadyForWidget = false;
+
   /// 启动安静查已为哪个版本弹过新版提示（同一版本只弹一次，
   /// 避免状态重建时重复弹）。
   String? _updatePromptedVersion;
@@ -96,6 +103,19 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   @override
   void initState() {
     super.initState();
+    // 安卓桌面小组件状态同步（0.1.75）：核心状态流一变就刷新小组件；
+    // 节点/设置/远程配置变化在 build 的 ref.listen 里同步元数据。
+    if (Platform.isAndroid) {
+      _widgetStatusSub = ref
+          .read(coreServiceProvider)
+          .statusStream
+          .listen((_) => _syncAndroidWidget(includeStatus: true));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        // 冷启动先只同步节点名/可直启标志，不拿 Dart 默认 stopped
+        // 覆盖原生侧已知的运行状态；核心 init 完成后再同步状态。
+        _syncAndroidWidget(includeStatus: false);
+      });
+    }
     // 托盘“完全退出”前先停核心（0.1.31）：停代理＋杀残留测速核心，
     // 不留孤儿占 2080（0.1.30 真机教训）；点 × 藏托盘不走这里，
     // 代理保持运行。
@@ -142,6 +162,35 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     } catch (_) {
       // 初始化失败不抛到界面上：start() 时按“没有可用配置”再报错。
     }
+    _coreReadyForWidget = true;
+    _syncAndroidWidget(includeStatus: true);
+  }
+
+  void _syncAndroidWidget({required bool includeStatus}) {
+    if (!Platform.isAndroid) return;
+    final nodes = ref.read(nodesProvider);
+    final settings = ref.read(settingsProvider);
+    final remote = ref.read(remoteConfigProvider);
+    unawaited(
+      ref
+          .read(androidWidgetServiceProvider)
+          .update(
+            deriveAndroidWidgetState(
+              status: ref.read(coreServiceProvider).status,
+              selectedNodeName: nodes.selectedNode?.name,
+              hasNodes: nodes.nodes.isNotEmpty,
+              tunEnabled: settings.tun,
+              forceUpdateRequired: remote.forceUpdateRequired,
+            ),
+            includeStatus: includeStatus,
+          ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _widgetStatusSub?.cancel();
+    super.dispose();
   }
 
   /// 上次 Windows 自更新失败时把原因弹出来（0.1.31）。
@@ -217,6 +266,17 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         );
       });
     });
+    if (Platform.isAndroid) {
+      ref.listen(nodesProvider, (_, _) {
+        _syncAndroidWidget(includeStatus: _coreReadyForWidget);
+      });
+      ref.listen(settingsProvider, (_, _) {
+        _syncAndroidWidget(includeStatus: _coreReadyForWidget);
+      });
+      ref.listen(remoteConfigProvider, (_, _) {
+        _syncAndroidWidget(includeStatus: _coreReadyForWidget);
+      });
+    }
     final brand = ref.watch(remoteConfigProvider).config.brand;
     // 外观主题（暗色十套＋亮色十套，默认墨蓝）：设置页切换，
     // 持久化在本地偏好里；主题定义见 AppThemes，页面只读 token。

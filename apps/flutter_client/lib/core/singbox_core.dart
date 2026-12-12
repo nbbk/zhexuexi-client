@@ -23,6 +23,49 @@ import 'windows_port_owner.dart';
 /// 核心状态（界面只认这个枚举，不直接认插件的 [ProxyState]）。
 enum CoreStatus { stopped, starting, started, stopping, error }
 
+/// 一行核心日志（0.1.75 运行日志页）。
+///
+/// 插件 `ClientLog` 只有 level/message；Dart 侧收到时补本机时间与
+/// 单调序号。序号让日志页在暂停、清空显示后仍能分清新旧行，也避免
+/// 同一毫秒多行时 key 撞车。level 沿用 sing-box/libbox 口径：
+/// 0 Panic、1 Fatal、2 Error、3 Warn、4 Info、5 Debug、6 Trace。
+class CoreLogEntry {
+  const CoreLogEntry({
+    required this.sequence,
+    required this.level,
+    required this.message,
+    required this.at,
+  });
+
+  final int sequence;
+  final int level;
+  final String message;
+  final DateTime at;
+
+  String get levelName => switch (level) {
+    0 => 'Panic',
+    1 => 'Fatal',
+    2 => 'Error',
+    3 => 'Warn',
+    4 => 'Info',
+    5 => 'Debug',
+    6 => 'Trace',
+    _ => 'L$level',
+  };
+
+  bool get isError => level <= 2;
+  bool get isWarningOrAbove => level <= 3;
+
+  /// 诊断包与复制共用的一行文本。诊断包仍只取最近 50 行，见
+  /// [CoreService.coreLogTail]；日志页复制的是当前可见行。
+  String get formatted {
+    String two(int value) => value.toString().padLeft(2, '0');
+    final time =
+        '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
+    return '$time [$levelName] $message';
+  }
+}
+
 /// 一次启动探活的结果（独立于 [CoreStatus]，见 [CoreService]）。
 ///
 /// 2026-11-26 二轮修复（方案 A）：拨测失败不再翻 [CoreStatus.error]——
@@ -134,8 +177,9 @@ class CoreService {
     // 采一次、环形缓冲只留最近 90 条（≈30 分钟），测试可传短间隔。
     this.sampleInterval = const Duration(seconds: 20),
     this.sampleMaxEntries = 90,
-    // 核心日志尾巴：内存里只留最近 50 行，不写盘。
-    this.coreLogMaxLines = 50,
+    // 核心日志环形缓冲：内存里只留最近 1000 行，不写盘。运行日志页
+    // 用全量缓冲；诊断包仍只取最近 50 行，避免报告被日志淹没。
+    this.coreLogMaxLines = 1000,
     // 端口归属诊断（0.1.31：bind 失败时查谁占了端口；测试可注入 fake）。
     WindowsPortOwner? portOwner,
     // 规则模式 geoip 规则集（0.1.36）：默认走真实现（资产拷到应用支持目录）；
@@ -349,11 +393,27 @@ class CoreService {
     runZonedGuarded(() {
       _logSubscription = _plugin.logStream.listen(
         (batch) {
+          if (batch.isEmpty) return;
+          final now = DateTime.now();
+          final entries = <CoreLogEntry>[];
           for (final log in batch) {
-            _coreLogTail.add('[${_logLevelName(log.level)}] ${log.message}');
-            while (_coreLogTail.length > coreLogMaxLines) {
-              _coreLogTail.removeAt(0);
-            }
+            final entry = CoreLogEntry(
+              sequence: _nextCoreLogSequence++,
+              level: log.level,
+              message: log.message,
+              at: now,
+            );
+            entries.add(entry);
+            _coreLogEntries.add(entry);
+          }
+          if (_coreLogEntries.length > coreLogMaxLines) {
+            _coreLogEntries.removeRange(
+              0,
+              _coreLogEntries.length - coreLogMaxLines,
+            );
+          }
+          if (!_coreLogController.isClosed) {
+            _coreLogController.add(List.unmodifiable(entries));
           }
         },
         onError: (_) {},
@@ -1182,7 +1242,7 @@ class CoreService {
   /// 采样环形缓冲上限（默认 90 条 ≈ 30 分钟）。
   final int sampleMaxEntries;
 
-  /// 核心日志尾巴上限（默认最近 50 行）。
+  /// 核心日志环形缓冲上限（默认最近 1000 行）。
   final int coreLogMaxLines;
 
   /// 采样时序环形缓冲（内存，核心停即清空，不写盘）。
@@ -1204,8 +1264,11 @@ class CoreService {
   /// 本轮采样是否正在跑（上一轮没跑完时跳过本轮，不重叠、不排队）。
   bool _sampling = false;
 
-  /// 核心日志尾巴（内存，核心停即清空，不写盘）。
-  final List<String> _coreLogTail = [];
+  /// 核心日志环形缓冲（内存，不写盘；新一轮成功启动时清空上一轮）。
+  final List<CoreLogEntry> _coreLogEntries = [];
+  int _nextCoreLogSequence = 0;
+  final _coreLogController =
+      StreamController<List<CoreLogEntry>>.broadcast();
 
   /// 核心日志流的订阅（init 时建，dispose 时取消）。
   StreamSubscription<List<ClientLog>>? _logSubscription;
@@ -1216,8 +1279,22 @@ class CoreService {
   /// 疑似黑断时刻；没标过时为 null。
   DateTime? get blackoutAt => _blackoutAt;
 
-  /// 核心日志尾巴（最近若干行；没有时为空列表）。
-  List<String> get coreLogTail => List.unmodifiable(_coreLogTail);
+  /// 核心日志全量缓冲快照（最近 [coreLogMaxLines] 行）。
+  List<CoreLogEntry> get coreLogEntries =>
+      List.unmodifiable(_coreLogEntries);
+
+  /// 核心日志增量流（每批只推新行，日志页增量追加，不全量重建）。
+  Stream<List<CoreLogEntry>> get coreLogStream => _coreLogController.stream;
+
+  /// 诊断包用的核心日志尾巴：只取最近 50 行并格式化。
+  List<String> get coreLogTail {
+    final start = _coreLogEntries.length > 50
+        ? _coreLogEntries.length - 50
+        : 0;
+    return List.unmodifiable(
+      _coreLogEntries.skip(start).map((entry) => entry.formatted),
+    );
+  }
 
   /// 拨测失败原因的人话（界面直接显示这句）。
   ///
@@ -1419,6 +1496,7 @@ class CoreService {
     _pluginSubscription?.cancel();
     _statusController.close();
     _probeController.close();
+    _coreLogController.close();
   }
 
   /// 0.1.9 采样时序：核心成功启动后起 `Timer.periodic`，核心停即停。
@@ -1441,7 +1519,7 @@ class CoreService {
     _blackoutAt = null;
     _proxyDnsEverOk = false;
     _timeline.clear();
-    _coreLogTail.clear();
+    _coreLogEntries.clear();
     _sampleTimer = Timer.periodic(sampleInterval, (_) {
       unawaited(_sampleOnce());
     });
@@ -1568,17 +1646,6 @@ class CoreService {
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)}KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
   }
-
-  static String _logLevelName(int level) => switch (level) {
-    0 => 'Panic',
-    1 => 'Fatal',
-    2 => 'Error',
-    3 => 'Warn',
-    4 => 'Info',
-    5 => 'Debug',
-    6 => 'Trace',
-    _ => 'L$level',
-  };
 
   /// 原子写盘：先写同目录临时文件，再改名覆盖（Windows 上改名覆盖会
   /// 失败，失败时删旧文件再改名）。

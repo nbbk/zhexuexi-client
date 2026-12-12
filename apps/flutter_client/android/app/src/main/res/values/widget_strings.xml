@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_proxy_name">哲学系开关</string>
+    <string name="widget_proxy_description">显示当前节点与连接状态，点一下开关代理</string>
+</resources>

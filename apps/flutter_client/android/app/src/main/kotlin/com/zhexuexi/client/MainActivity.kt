@@ -12,11 +12,18 @@ import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterActivity() {
 
+    companion object {
+        const val EXTRA_WIDGET_TOGGLE = "widget_toggle"
+    }
+
     // sing-box 插件实例（configureFlutterEngine 里拿到，供 onDestroy 清兜底引用）。
     private var singBoxPlugin: FlutterSingBoxPlugin? = null
 
     // 分应用代理：已装应用列表通道（0.1.14）。
     private var installedAppsChannel: MethodChannel? = null
+
+    // 安卓桌面小组件同步通道（0.1.75）。
+    private var homeWidgetChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -46,6 +53,44 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        homeWidgetChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.zhexuexi.client/home_widget",
+        )
+        homeWidgetChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "updateWidget" -> {
+                    ProxyWidgetStore.updateFromDart(
+                        applicationContext,
+                        call.arguments as? Map<*, *>,
+                    )
+                    result.success(null)
+                }
+                "consumePendingToggle" -> {
+                    result.success(
+                        ProxyWidgetStore.consumePendingToggle(applicationContext),
+                    )
+                }
+                else -> result.notImplemented()
+            }
+        }
+        handleWidgetToggleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetToggleIntent(intent)
+    }
+
+    // 小组件点按需要打开 app 才能开关时带 widget_toggle 进来：
+    // 冷启动先记 pending，Dart 首页就绪后消费；热启动直接通知 Dart。
+    private fun handleWidgetToggleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_WIDGET_TOGGLE, false) != true) return
+        intent.removeExtra(EXTRA_WIDGET_TOGGLE)
+        ProxyWidgetStore.setPendingToggle(applicationContext, true)
+        homeWidgetChannel?.invokeMethod("widgetToggleRequested", null)
     }
 
     // 列出全部可启动应用（包名＋名称＋图标）。
@@ -90,6 +135,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         installedAppsChannel?.setMethodCallHandler(null)
         installedAppsChannel = null
+        homeWidgetChannel?.setMethodCallHandler(null)
+        homeWidgetChannel = null
         // 只清掉属于本实例的兜底引用，别误清重建后新实例设好的
         // （clearFallbackActivity 内部有 identity 比对）。
         singBoxPlugin?.clearFallbackActivity(this)

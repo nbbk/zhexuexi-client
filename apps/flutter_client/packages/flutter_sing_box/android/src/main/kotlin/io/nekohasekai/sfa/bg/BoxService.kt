@@ -75,6 +75,36 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     var fileDescriptor: ParcelFileDescriptor? = null
 
     private val status = MutableLiveData(Status.Stopped)
+
+    // PATCH(zhexuexi 0.1.75)：桌面小组件状态同步。核心跑在 :remote
+    // 进程，app UI 进程可能不在；状态一变就发显式包内广播给 app 的
+    // ProxyWidgetStatusReceiver，写 SharedPreferences 并刷新小组件，
+    // 避免核心意外停止后小组件还显示假运行。广播不导出、只发本包。
+    private fun publishWidgetStatus(value: Status) {
+        val code = when (value) {
+            Status.Started -> "started"
+            Status.Starting -> "starting"
+            Status.Stopping -> "stopping"
+            Status.Stopped -> "stopped"
+        }
+        runCatching {
+            service.sendBroadcast(
+                Intent("com.zhexuexi.client.WIDGET_STATUS")
+                    .setPackage(service.packageName)
+                    .putExtra("status", code),
+            )
+        }.onFailure { Log.e("BoxService", "publish widget status failed", it) }
+    }
+
+    private fun setStatus(value: Status) {
+        status.value = value
+        publishWidgetStatus(value)
+    }
+
+    private fun postStatus(value: Status) {
+        status.postValue(value)
+        publishWidgetStatus(value)
+    }
     private val binder = ServiceBinder(status)
     private val notification = ServiceNotification(status, service)
     private lateinit var commandServer: CommandServer
@@ -196,7 +226,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
                 }
             }
 
-            status.postValue(Status.Started)
+            postStatus(Status.Started)
             withContext(Dispatchers.Main) {
                 notification.show(lastProfileName, R.string.status_started)
             }
@@ -215,7 +245,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
 
     override fun serviceStop() {
         notification.close()
-        status.postValue(Status.Starting)
+        postStatus(Status.Starting)
         val pfd = fileDescriptor
         if (pfd != null) {
             pfd.close()
@@ -326,7 +356,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     @OptIn(DelicateCoroutinesApi::class)
     private fun stopService(isRestart: Boolean = false) {
         if (status.value != Status.Started) return
-        status.value = Status.Stopping
+        setStatus(Status.Stopping)
         if (receiverRegistered) {
             service.unregisterReceiver(receiver)
             receiverRegistered = false
@@ -347,7 +377,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             }
             SettingsManager.startedByUser = false
             withContext(Dispatchers.Main) {
-                status.value = Status.Stopped
+                setStatus(Status.Stopped)
                 service.stopSelf()
 //                修复 ‘serviceReload’
                 if (isRestart) {
@@ -392,7 +422,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
             binder.broadcast { callback ->
                 callback.onServiceAlert(type.ordinal, message)
             }
-            status.value = Status.Stopped
+            setStatus(Status.Stopped)
             service.stopSelf()
         }
     }
@@ -401,7 +431,7 @@ class BoxService(private val service: Service, private val platformInterface: Pl
     @Suppress("SameReturnValue")
     internal fun onStartCommand(): Int {
         if (status.value != Status.Stopped) return Service.START_NOT_STICKY
-        status.value = Status.Starting
+        setStatus(Status.Starting)
 
         if (!receiverRegistered) {
             ContextCompat.registerReceiver(

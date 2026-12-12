@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,7 @@ import '../../core/routing_mode.dart';
 import '../../core/singbox_core.dart';
 import '../../core/singbox_config.dart';
 import '../../core/userinfo.dart';
+import '../../services/android_widget_service.dart';
 import '../../services/announcement_service.dart';
 import '../../services/config_rebuild.dart';
 import '../../services/custom_rules_notifier.dart';
@@ -79,6 +81,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   late CoreStatus _status;
   TrafficSample? _sample;
   bool _busy = false;
+  bool _widgetToggleHandling = false;
   StreamSubscription<CoreStatus>? _statusSub;
   StreamSubscription<TrafficSample>? _trafficSub;
 
@@ -146,10 +149,45 @@ class _HomePageState extends ConsumerState<HomePage> {
       }
     });
     _syncTraffic();
+    // 安卓桌面小组件需要打开 app 才能开关时（未授权/无节点/TUN 关/
+    // 强制更新），原生侧回调到这里，走与大开关完全相同的逻辑。
+    if (Platform.isAndroid) {
+      final widgetService = ref.read(androidWidgetServiceProvider);
+      widgetService.setToggleCallback(_handleWidgetToggleRequest);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (await widgetService.consumePendingToggle()) {
+          _handleWidgetToggleRequest();
+        }
+      });
+    }
+  }
+
+  void _handleWidgetToggleRequest() {
+    if (_widgetToggleHandling) return;
+    _widgetToggleHandling = true;
+    unawaited(() async {
+      try {
+        // 冷启动时节点可能还在加载：等它落定再开关，避免误报没节点。
+        for (var i = 0; i < 50 && mounted; i++) {
+          final nodes = ref.read(nodesProvider);
+          final switching =
+              _status == CoreStatus.starting ||
+              _status == CoreStatus.stopping;
+          if (nodes.status != NodesStatus.loading && !switching) break;
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        if (mounted) await _onToggle();
+      } finally {
+        _widgetToggleHandling = false;
+      }
+    }());
   }
 
   @override
   void dispose() {
+    if (Platform.isAndroid) {
+      ref.read(androidWidgetServiceProvider).setToggleCallback(null);
+    }
     _statusSub?.cancel();
     _probeSub?.cancel();
     _trafficSub?.cancel();
