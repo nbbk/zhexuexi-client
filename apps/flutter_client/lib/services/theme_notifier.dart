@@ -3,14 +3,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_theme.dart';
 
-/// 当前主题（主题注册表里的 id，如 `day` / `night`）。
+/// 当前主题（主题注册表里的 id，如 `night`）。
 ///
-/// 主题系统做成可切换的架子：现在先注册白天/夜晚两档，后面再加
+/// 主题系统做成可切换的架子：现在只注册墨蓝一个主题，后面再加
 /// 更多风格主题时只在 [AppThemes] 里加一个主题定义，不用改页面代码。
 /// 选择存在 shared_preferences（`app_theme_id`），重启后还保持；
 /// 默认主题是定好的那套（墨蓝＋香槟金＋象牙白）。
 /// 切换后全端生效：入口 [MaterialApp] 读这个 provider，
 /// 按 id 取 [AppThemeDefinition.themeData]。
+/// 0.1.69：只剩墨蓝一个主题，两档切换的快捷方式 [toggle] 已删；
+/// 存了旧主题 id 的用户由 [AppThemes.byId] 平滑落回墨蓝。
 class ThemeNotifier extends Notifier<String> {
   static const String _themeIdKey = 'app_theme_id';
 
@@ -28,11 +30,6 @@ class ThemeNotifier extends Notifier<String> {
 
   /// 是否夜晚主题。
   bool get isNight => state == AppThemes.night.id;
-
-  /// 切换白天 / 夜晚（两档切换的快捷方式）。
-  Future<void> toggle() async {
-    await setTheme(isNight ? AppThemes.day.id : AppThemes.night.id);
-  }
 
   /// 切到指定主题（id 必须在注册表里，不在的忽略、不写坏偏好）。
   Future<void> setTheme(String id) async {

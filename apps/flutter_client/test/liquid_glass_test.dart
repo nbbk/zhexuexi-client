@@ -26,10 +26,10 @@ BoxDecoration? _glassDecoration(WidgetTester tester) {
 
 void main() {
   group('玻璃面参数（样图实测值）', () {
-    testWidgets('通用面：白面三档 .42/.15/.08＋1px 白边 .45（浅色）', (tester) async {
+    testWidgets('通用面：白面三档 .42/.15/.08＋1px 白边 .45（墨蓝）', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppThemes.day.themeData,
+          theme: AppThemes.night.themeData,
           home: Scaffold(body: LiquidGlass.bar(child: Text('x'))),
         ),
       );
@@ -51,7 +51,7 @@ void main() {
       expect((decoration.border as Border).top.width, 1);
     });
 
-    testWidgets('通用面深色档：与浅色共用白面三档 .42/.15/.08＋白边 .45', (tester) async {
+    testWidgets('通用面深色档：白面三档 .42/.15/.08＋白边 .45', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppThemes.night.themeData,
@@ -73,10 +73,10 @@ void main() {
       );
     });
 
-    testWidgets('弹窗面：白面 .94/.90 不透下限（浅色）', (tester) async {
+    testWidgets('弹窗面：深 navy 面 .94/.90 不透下限（墨蓝）', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppThemes.day.themeData,
+          theme: AppThemes.night.themeData,
           home: Scaffold(body: LiquidGlass.solid(child: Text('x'))),
         ),
       );
@@ -85,11 +85,13 @@ void main() {
       expect(decoration, isNotNull);
       final gradient = decoration!.gradient as LinearGradient;
       expect(gradient.colors, [
-        // 0.94/0.90 是 double 档位（withValues 直传），不要写死 8 位
-        // 十六进制：0xF0=240/255=0.9412 ≠ 0.94，0xE6=230/255=0.9020
-        // ≠ 0.90，写死十六进制会在浮点精度上翻红。
-        Colors.white.withValues(alpha: 0.94),
-        const Color(0xFFF6FAFE).withValues(alpha: 0.90),
+        // 0.1.66：深色 solid 面改走深 navy 两档（background .94＋
+        // backgroundGradient[1] .90），不再是白面；0.94/0.90 是 double
+        // 档位（withValues 直传），不要写死 8 位十六进制：0xF0=240/255
+        // =0.9412 ≠ 0.94，0xE6=230/255=0.9020 ≠ 0.90，写死十六进制会在
+        // 浮点精度上翻红。
+        const Color(0xFF061B3D).withValues(alpha: 0.94),
+        const Color(0xFF122646).withValues(alpha: 0.90),
       ]);
       // 两档 alpha 都 ≥ 0.90：底下内容盖不住，只剩模糊色块。
       for (final color in gradient.colors) {
@@ -100,7 +102,7 @@ void main() {
     testWidgets('玻璃面与弹窗面都用 BackdropFilter（模糊真的挂上）', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppThemes.day.themeData,
+          theme: AppThemes.night.themeData,
           home: Scaffold(
             body: Column(
               children: [
@@ -119,7 +121,7 @@ void main() {
     testWidgets('GlassCard 走液态玻璃面（白面三档渐变）', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppThemes.day.themeData,
+          theme: AppThemes.night.themeData,
           home: const Scaffold(body: GlassCard(child: Text('x'))),
         ),
       );
@@ -165,7 +167,7 @@ void main() {
       expect(selected, 'global');
       // 选中文字是主题深蓝（白片上可读）。
       final text = tester.widget<Text>(find.text('全局模式'));
-      expect(text.style?.color, AppThemes.day.tokens.deepBlue);
+      expect(text.style?.color, AppThemes.night.tokens.deepBlue);
     });
 
     testWidgets('禁用时点选无回调', (tester) async {
@@ -196,7 +198,7 @@ void main() {
       String? result;
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppThemes.day.themeData,
+          theme: AppThemes.night.themeData,
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
@@ -264,7 +266,7 @@ void main() {
     testWidgets('showAppDialog 用实面玻璃包 AlertDialog', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppThemes.day.themeData,
+          theme: AppThemes.night.themeData,
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(

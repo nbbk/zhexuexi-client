@@ -10,7 +10,6 @@ import '../../core/app_motion.dart';
 import '../../core/app_theme.dart';
 import '../../core/app_tokens.dart';
 import '../../core/ipv6_support.dart';
-import '../../core/node_ipv6_egress.dart';
 import '../../core/node_model.dart';
 import '../../services/content_intake.dart';
 import '../../services/node_link_builder.dart';
@@ -77,6 +76,11 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   final _errorLinkFocusNode = FocusNode();
   String _query = '';
 
+  // 搜索折叠（0.1.69）：搜索框默认不显示，点右上角搜索图标才出现；
+  // 收起时清空搜索条件、恢复完整列表。
+  bool _searchExpanded = false;
+  final _searchFocusNode = FocusNode();
+
   /// 已展开的订阅分组（分组键见 [_subscriptionGroupKey]）：
   /// 默认全部折叠（集合初始为空），点组头才展开；只记在页面
   /// State 里，不持久化——新出现的分组默认也是折叠的。
@@ -92,6 +96,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     _linkController.dispose();
     _linkFocusNode.dispose();
     _errorLinkController.dispose();
@@ -153,12 +158,23 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       padding: const EdgeInsets.all(AppTokens.spacingMd),
       child: TextField(
         controller: _searchController,
+        focusNode: _searchFocusNode,
         decoration: const InputDecoration(
           prefixIcon: AppIcon(icon: AppIcons.search),
           hintText: '搜索节点',
           border: OutlineInputBorder(),
         ),
         onChanged: (value) => setState(() => _query = value.trim()),
+      ),
+    );
+    // 收起时右上角的搜索图标（宽屏；窄屏的图标在 SliverAppBar actions 里，
+    // 见下）。点一下展开输入框并获得焦点。
+    final searchIconRow = Align(
+      alignment: Alignment.centerRight,
+      child: IconButton(
+        icon: const AppIcon(icon: AppIcons.search),
+        tooltip: '搜索节点',
+        onPressed: _toggleSearch,
       ),
     );
     final buttonsRow = Padding(
@@ -346,7 +362,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     ];
     final content = Column(
       children: [
-        searchField,
+        // 0.1.69：搜索框默认收起（右上角一个图标），点图标才出现输入框；
+        // 其它布局不动（按钮行、提示横幅、列表、底行位置不变）。
+        _searchExpanded ? searchField : searchIconRow,
         buttonsRow,
         ...hintWidgets,
         const SizedBox(height: AppTokens.spacingXs),
@@ -387,11 +405,31 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               slivers: [
                 LiquidGlassSliverAppBar(
                   title: Text(widget.appName),
-                  bottom: PreferredSize(
-                    preferredSize: const Size.fromHeight(
-                      _nodesHeaderBottomHeight,
+                  actions: [
+                    // 0.1.69：搜索收进右上角图标；展开时图标变叉，
+                    // 再点收起并清空搜索条件、恢复完整列表。
+                    IconButton(
+                      icon: AppIcon(
+                        icon: _searchExpanded
+                            ? AppIcons.x
+                            : AppIcons.search,
+                      ),
+                      tooltip: _searchExpanded ? '关闭搜索' : '搜索节点',
+                      onPressed: _toggleSearch,
                     ),
-                    child: Column(children: [searchField, buttonsRow]),
+                  ],
+                  bottom: PreferredSize(
+                    preferredSize: Size.fromHeight(
+                      _searchExpanded
+                          ? _nodesHeaderBottomHeight
+                          : _nodesHeaderCollapsedHeight,
+                    ),
+                    child: Column(
+                      children: [
+                        if (_searchExpanded) searchField,
+                        buttonsRow,
+                      ],
+                    ),
                   ),
                 ),
                 for (final hint in hintWidgets) SliverToBoxAdapter(child: hint),
@@ -411,6 +449,25 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         ],
       ),
     );
+  }
+
+  /// 搜索展开／收起（0.1.69）：默认收起、页面整洁；点右上角搜索图标
+  /// 展开，输入框出现并获得焦点，输入即过滤（与原来同一套 _query）；
+  /// 再点图标收起时清空搜索条件（控制器＋_query）、失焦，恢复完整列表。
+  void _toggleSearch() {
+    if (_searchExpanded) {
+      _searchController.clear();
+      _searchFocusNode.unfocus();
+      setState(() {
+        _searchExpanded = false;
+        _query = '';
+      });
+    } else {
+      setState(() => _searchExpanded = true);
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _searchFocusNode.requestFocus(),
+      );
+    }
   }
 
   void _showSnack(String message) {
@@ -737,6 +794,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 实测值（白天主题、文字缩放 1.0；见 nodes_page_test 布局测试，
   /// 栏底实测高度与本常量不一致时测试即红）。
   static const double _nodesHeaderBottomHeight = 136.0;
+
+  /// 搜索收起时窄屏 pinned 栏底的固定高度（dp，0.1.69）：只有按钮行 48。
+  /// 展开时回到 [_nodesHeaderBottomHeight]（136）。
+  static const double _nodesHeaderCollapsedHeight = 48.0;
 
   /// 窄屏的 body sliver（与 [_buildBody] 同状态、sliver 版）：
   /// 未绑定／失败态的内容包进 SliverToBoxAdapter（外层 CustomScrollView
@@ -1489,35 +1550,9 @@ class _NodeRow extends ConsumerWidget {
                         ),
                       ),
                     ),
-                  // 出口 v6 徽标（0.1.46，P1-4 / P2-5）：测速后探测出的
-                  // 出口 v6 能力——有 ✓、没有 ✗、没测过（或测不出来）未知。
-                  // 只在已测出结果时挂（未知不占位置，列表不被没测过的
-                  // 徽标刷屏）；v4/v6 入站都可能有 v6 出口，徽标与上面
-                  // 的“IPv6 入站角标”是两回事（入站族 vs 出口能力）。
-                  if (node.ipv6Egress != NodeIPv6Egress.unknown)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: theme.colorScheme.outline.withValues(
-                            alpha: 0.5,
-                          ),
-                        ),
-                      ),
-                      child: Text(
-                        node.ipv6Egress == NodeIPv6Egress.hasIPv6
-                            ? '出口✓'
-                            : '出口✗',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: appThemeTokensOf(context).secondaryText,
-                        ),
-                      ),
-                    ),
+                  // 0.1.69：出口 v6 徽标（“出口✓/✗”）已从行里去掉，
+                  // 腾出的宽度给节点名；出口信息点左边的协议圆圈
+                  // 看详情（NodeInfoDialog 里有“IPv6 出口”与出口 IP）。
                   const SizedBox(width: AppTokens.spacingXs),
                   // 延迟芯片可点：点一下只测这一个节点（测速中转圈）。
                   // 行本身的 InkWell 是选中节点；芯片是内层 InkWell，

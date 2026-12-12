@@ -1,11 +1,9 @@
-// 0.1.63 七套主题测试：注册表、样图取值、切换持久化。
+// 0.1.69 单主题测试：只留墨蓝（原“夜晚”改名，id 仍是 'night'）。
 //
-// 七套来自样图「液态玻璃 UI 样图」（检查 inspection_id
-// 18f7d645-5df5-4a32-b7b2-ef8ff8b5c788，底色取样图手机屏简化版）：
-// 湖光·渐变、落日·渐变、深夜·渐变、纯色·云白、纯色·雾蓝、纯色·深蓝、
-// 纯色·石墨。玻璃面七套共用 0.1.64 值（白面 .42/.15/.08，弹窗 .94/.90）。
-// 设置页弹窗切换的 widget 覆盖在 test/settings_page_test.dart
-//（主题切换测试里追加七套用例）。
+// 原七套主题（湖光/落日/深夜/云白/雾蓝/深蓝/石墨＋其余 22 套）已全部
+// 删除，注册表只剩墨蓝一个；主题可注册可扩展的架子保留（all／byId），
+// 以后再加主题只加一个主题定义。设置页弹窗切换的 widget 覆盖在
+// test/settings_page_test.dart（主题切换测试）。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,88 +12,25 @@ import 'package:zhexuexi_client/core/app_theme.dart';
 import 'package:zhexuexi_client/services/theme_notifier.dart';
 
 void main() {
-  group('七套主题注册表', () {
-    test('共 30 套，id 唯一，默认主题仍是 night', () {
-      expect(AppThemes.all.length, 30);
-      final ids = AppThemes.all.map((t) => t.id).toList();
-      expect(ids.toSet().length, ids.length);
+  group('单主题注册表（0.1.69：只留墨蓝）', () {
+    test('共 1 套，id 是 night，显示名是墨蓝，默认主题仍是 night', () {
+      expect(AppThemes.all.length, 1);
+      final only = AppThemes.all.single;
+      expect(only.id, 'night');
+      expect(only.name, '墨蓝');
+      expect(only.brightness, Brightness.dark);
       expect(AppThemes.defaultId, 'night');
+      expect(AppThemes.night.id, 'night');
+      expect(AppThemes.night.name, '墨蓝');
+    });
+
+    test('byId：null、未知 id、已删的旧主题 id 都平滑落回墨蓝', () {
       expect(AppThemes.byId(null).id, 'night');
       expect(AppThemes.byId('no-such-theme').id, 'night');
-    });
-
-    test('七套都在，id/名字/亮度与样图一致', () {
-      const expected = <String, (String, Brightness)>{
-        'lake': ('湖光·渐变', Brightness.light),
-        'sunset': ('落日·渐变', Brightness.dark),
-        'deep-night': ('深夜·渐变', Brightness.dark),
-        'cloud-white': ('纯色·云白', Brightness.light),
-        'mist-blue': ('纯色·雾蓝', Brightness.light),
-        'navy': ('纯色·深蓝', Brightness.dark),
-        'graphite': ('纯色·石墨', Brightness.dark),
-      };
-      for (final entry in expected.entries) {
-        final theme = AppThemes.byId(entry.key);
-        expect(theme.id, entry.key);
-        expect(theme.name, entry.value.$1);
-        expect(theme.brightness, entry.value.$2);
-      }
-    });
-
-    test('七套底色渐变与样图取样一致', () {
-      // 0.1.64：三套渐变调柔和（样图原值饱和 ×0.55、亮度向底色压缩，
-      // 色相不变；底色 background 不动，仍是样图原值第一档）。
-      const expected = <String, List<Color>>{
-        'lake': [Color(0xFFA8CCE6), Color(0xFF8BB0CC), Color(0xFF7395B9)],
-        'sunset': [Color(0xFF3F3652), Color(0xFF8B5062), Color(0xFF9E693E)],
-        'deep-night': [Color(0xFF0B0F18), Color(0xFF142237), Color(0xFF111926)],
-        'cloud-white': [Color(0xFFEEF1F4)],
-        'mist-blue': [Color(0xFFAEC6DB)],
-        'navy': [Color(0xFF082E63)],
-        'graphite': [Color(0xFF232A32)],
-      };
-      const backgrounds = <String, Color>{
-        'lake': Color(0xFF8FD0FF),
-        'sunset': Color(0xFF3A2A5E),
-        'deep-night': Color(0xFF050D1E),
-        'cloud-white': Color(0xFFEEF1F4),
-        'mist-blue': Color(0xFFAEC6DB),
-        'navy': Color(0xFF082E63),
-        'graphite': Color(0xFF232A32),
-      };
-      for (final entry in expected.entries) {
-        final theme = AppThemes.byId(entry.key);
-        expect(theme.tokens.backgroundGradient, entry.value);
-        expect(theme.tokens.background, backgrounds[entry.key]);
-      }
-    });
-
-    test('七套 Logo 颜色两档：浅色纯色深蓝弧＋深金脸，其余冰白弧＋香槟金脸', () {
-      const lightSolids = {'cloud-white', 'mist-blue'};
-      for (final theme in AppThemes.all) {
-        if (![
-          'lake',
-          'sunset',
-          'deep-night',
-          'cloud-white',
-          'mist-blue',
-          'navy',
-          'graphite',
-        ].contains(theme.id)) {
-          continue;
-        }
-        if (lightSolids.contains(theme.id)) {
-          expect(theme.tokens.logoArc, const Color(0xFF0B3D84));
-          expect(theme.tokens.logoFace, const Color(0xFF9C7C14));
-        } else {
-          expect(theme.tokens.logoArc, const Color(0xFFF2F7FF));
-          expect(theme.tokens.logoFace, const Color(0xFFEEC362));
-        }
-      }
-    });
-
-    test('七套玻璃面共用 0.1.64 值（.42/.15/.08，弹窗 .94/.90）', () {
-      for (final id in [
+      // 已删的旧主题（白天、七套、其余皮肤）：存了它们的偏好或远程配置
+      // 也不能出现找不到主题的空白／报错，一律落回墨蓝。
+      for (final oldId in [
+        'day',
         'lake',
         'sunset',
         'deep-night',
@@ -103,25 +38,35 @@ void main() {
         'mist-blue',
         'navy',
         'graphite',
+        'obsidian-day',
+        'glass-day',
       ]) {
-        final theme = AppThemes.byId(id);
-        // 通用面 0.1.64 往回收：0.1.63 样图值 [.62, .22, .12] 太奶；
-        // 弹窗面不动（.94/.90，弹窗要不透）。
-        expect(theme.tokens.glassBarStops, [0.42, 0.15, 0.08]);
-        expect(theme.tokens.glassSolidStops, [0.94, 0.90]);
+        expect(AppThemes.byId(oldId).id, 'night', reason: '旧 id $oldId');
       }
+    });
+
+    test('墨蓝 token：底色与渐变是 0.1.65 打磨后的夜晚值', () {
+      final t = AppThemes.night.tokens;
+      expect(t.background, const Color(0xFF061B3D));
+      expect(t.backgroundGradient, [
+        const Color(0xFF0C2142),
+        const Color(0xFF122646),
+        const Color(0xFF172C4B),
+      ]);
+      expect(t.gold, const Color(0xFFEEC362));
+      expect(t.deepBlue, const Color(0xFF082E63));
     });
   });
 
   group('主题切换持久化（theme_notifier）', () {
-    test('启动读偏好：存了哪个 id 就用哪个；没有存过回落默认 night', () async {
+    test('启动读偏好：存了旧主题 id 也落回 night；没有存过回落默认 night', () async {
       SharedPreferences.setMockInitialValues({'app_theme_id': 'sunset'});
       final container = ProviderContainer();
       addTearDown(container.dispose);
       // 先读一次触发 build（build 里起 Future 读偏好），再等它完成。
       expect(container.read(appThemeProvider), 'night');
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      expect(container.read(appThemeProvider), 'sunset');
+      expect(container.read(appThemeProvider), 'night');
 
       SharedPreferences.setMockInitialValues({});
       final fresh = ProviderContainer();
@@ -131,19 +76,17 @@ void main() {
       expect(fresh.read(appThemeProvider), 'night');
     });
 
-    test('setTheme 切到七套新主题：状态变、偏好跟着写', () async {
+    test('setTheme 切到墨蓝：状态变、偏好跟着写', () async {
       SharedPreferences.setMockInitialValues({});
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final notifier = container.read(appThemeProvider.notifier);
-      await notifier.setTheme('lake');
-      expect(container.read(appThemeProvider), 'lake');
+      await notifier.setTheme('night');
+      expect(container.read(appThemeProvider), 'night');
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('app_theme_id'), 'lake');
-      await notifier.setTheme('graphite');
-      expect(container.read(appThemeProvider), 'graphite');
-      expect(prefs.getString('app_theme_id'), 'graphite');
-      expect(container.read(appThemeProvider.notifier).current.id, 'graphite');
+      expect(prefs.getString('app_theme_id'), 'night');
+      expect(container.read(appThemeProvider.notifier).current.id, 'night');
+      expect(container.read(appThemeProvider.notifier).isNight, isTrue);
     });
 
     test('setTheme 传不在注册表的 id：忽略，不写坏偏好', () async {
@@ -151,11 +94,15 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final notifier = container.read(appThemeProvider.notifier);
-      await notifier.setTheme('lake');
+      await notifier.setTheme('night');
       await notifier.setTheme('no-such-theme');
-      expect(container.read(appThemeProvider), 'lake');
+      expect(container.read(appThemeProvider), 'night');
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('app_theme_id'), 'lake');
+      expect(prefs.getString('app_theme_id'), 'night');
+      // 已删的旧主题 id 同样忽略。
+      await notifier.setTheme('lake');
+      expect(container.read(appThemeProvider), 'night');
+      expect(prefs.getString('app_theme_id'), 'night');
     });
   });
 }

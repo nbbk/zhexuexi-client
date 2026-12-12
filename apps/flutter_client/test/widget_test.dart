@@ -44,7 +44,9 @@ void main() {
 
     await tester.tap(find.text('节点'));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('搜索节点'), findsOneWidget);
+    // 0.1.69：搜索默认收起，页上只有右上角搜索图标（tooltip“搜索节点”），
+    // 没有“搜索节点”字样的 Text；用图标断言已切到节点页。
+    expect(find.byTooltip('搜索节点'), findsOneWidget);
     expect(find.text('一键测速'), findsOneWidget);
   });
 }

@@ -232,7 +232,7 @@ void main() {
     expect(find.text('订阅自动更新'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.68'), findsOneWidget);
+    expect(find.text('0.1.69'), findsOneWidget);
     // 高级默认折叠：TUN、DNS、诊断都在折叠里，不可见。
     expect(find.text('TUN 模式'), findsNothing);
     expect(find.text('导出诊断包'), findsNothing);
@@ -436,7 +436,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.68'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.69'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -469,7 +469,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.68'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.69'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -507,7 +507,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.68'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.69'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 
@@ -635,107 +635,54 @@ void main() {
     expect(state.speedTestAt, isNull);
   });
 
-  testWidgets('主题切换：点行弹弹窗，点哪个实时切换到哪个并自动关，切换后持久化', (tester) async {
+  testWidgets('主题切换（0.1.69：只剩墨蓝）：点行弹弹窗，只有一行墨蓝，点它即换即关并持久化', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pumpSettings(tester);
     expect(find.text('主题'), findsOneWidget);
     // 0.1.29：主题区不再页内展开，默认看不到主题行。
-    expect(find.text('曜石黑金 · 夜晚'), findsNothing);
+    expect(find.text('墨蓝'), findsNothing);
     await tapAsync(tester, find.text('主题'));
-    // 弹窗打开：十二套都在，打勾落在当前主题（默认夜晚）。
-    expect(find.text('白天'), findsOneWidget);
-    expect(find.text('夜晚'), findsOneWidget);
-    // 十二个主题都在弹窗里（十一套 × 白天/夜晚＋玻璃拟物）。
-    expect(find.text('曜石黑金 · 夜晚'), findsOneWidget);
-    expect(find.text('青瓷月白 · 白天'), findsOneWidget);
-    expect(find.text('落樱粉 · 白天'), findsOneWidget);
-    expect(find.text('星野紫 · 夜晚'), findsOneWidget);
+    // 弹窗打开：只剩一行墨蓝，打勾落在当前主题（默认墨蓝）。
+    expect(find.text('墨蓝'), findsOneWidget);
     // 当前选中只有对应那行打勾（分流模式那组 SegmentedButton 选中段
     // 也自带一个 check 图标，所以只在主题行里找，不全局数）。
     Finder themeRowCheck(String name) => find.descendant(
       of: find.widgetWithText(ListTile, name),
       matching: find.byIcon(Icons.check),
     );
-    expect(themeRowCheck('夜晚'), findsOneWidget);
-    expect(themeRowCheck('曜石黑金 · 夜晚'), findsNothing);
+    expect(themeRowCheck('墨蓝'), findsOneWidget);
 
     // 0.1.65 样图做法：点一行立即切换并自动关弹窗（不再留着等“关闭”）。
-    await tapAsync(tester, find.text('曜石黑金 · 夜晚'));
+    await tapAsync(tester, find.text('墨蓝'));
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('app_theme_id'), 'obsidian-night');
-    expect(find.text('曜石黑金 · 夜晚'), findsNothing);
-    // 再打开，打勾已落在新主题上。
+    expect(prefs.getString('app_theme_id'), 'night');
+    expect(find.text('墨蓝'), findsNothing);
+    // 再打开，打勾仍落在墨蓝上。
     await tapAsync(tester, find.text('主题'));
-    expect(themeRowCheck('曜石黑金 · 夜晚'), findsOneWidget);
-    expect(themeRowCheck('夜晚'), findsNothing);
-    // 再点一行同样即换即关。
-    await tapAsync(tester, find.text('白天'));
-    expect(prefs.getString('app_theme_id'), 'day');
-    expect(find.text('白天'), findsNothing);
-    await tapAsync(tester, find.text('主题'));
-    expect(themeRowCheck('白天'), findsOneWidget);
+    expect(themeRowCheck('墨蓝'), findsOneWidget);
     // “关闭”按钮仍在，点它只关弹窗、不换主题。
     await tapAsync(tester, find.text('关闭'));
-    expect(find.text('曜石黑金 · 夜晚'), findsNothing);
-    expect(prefs.getString('app_theme_id'), 'day');
-  });
-
-  testWidgets('主题切换（0.1.63/0.1.65）：七套新主题都在弹窗里，点湖光实时切换并持久化', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    await pumpSettings(tester);
-    await tapAsync(tester, find.text('主题'));
-    // 七套新主题都在弹窗里（名字与注册表一致）。
-    for (final name in [
-      '湖光·渐变',
-      '落日·渐变',
-      '深夜·渐变',
-      '纯色·云白',
-      '纯色·雾蓝',
-      '纯色·深蓝',
-      '纯色·石墨',
-    ]) {
-      expect(find.text(name), findsOneWidget);
-    }
-    Finder themeRowCheck(String name) => find.descendant(
-      of: find.widgetWithText(ListTile, name),
-      matching: find.byIcon(Icons.check),
-    );
-    // 0.1.65：点湖光立即切换并自动关弹窗，偏好跟着写。
-    await tapAsync(tester, find.text('湖光·渐变'));
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('app_theme_id'), 'lake');
-    expect(find.text('湖光·渐变'), findsNothing);
-    // 再打开，打勾落在湖光；再点石墨也一样即换即关。
-    await tapAsync(tester, find.text('主题'));
-    expect(themeRowCheck('湖光·渐变'), findsOneWidget);
-    expect(themeRowCheck('夜晚'), findsNothing);
-    await tapAsync(tester, find.text('纯色·石墨'));
-    expect(prefs.getString('app_theme_id'), 'graphite');
-    expect(find.text('纯色·石墨'), findsNothing);
-    await tapAsync(tester, find.text('主题'));
-    expect(themeRowCheck('纯色·石墨'), findsOneWidget);
-    expect(themeRowCheck('湖光·渐变'), findsNothing);
+    expect(find.text('墨蓝'), findsNothing);
+    expect(prefs.getString('app_theme_id'), 'night');
   });
 
   testWidgets('主题区：默认不弹，点行弹弹窗、点外面关掉', (tester) async {
     await pumpSettings(tester);
-    expect(find.text('曜石黑金 · 夜晚'), findsNothing);
+    expect(find.text('墨蓝'), findsNothing);
     await tapAsync(tester, find.text('主题'));
-    expect(find.text('曜石黑金 · 夜晚'), findsOneWidget);
-    expect(find.text('星野紫 · 夜晚'), findsOneWidget);
+    expect(find.text('墨蓝'), findsOneWidget);
     // 点外面（遮罩）关弹窗，不换主题。
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
-    expect(find.text('曜石黑金 · 夜晚'), findsNothing);
-    expect(find.text('星野紫 · 夜晚'), findsNothing);
+    expect(find.text('墨蓝'), findsNothing);
   });
 
-  testWidgets('主题弹窗（0.1.65，样图做法）：每行带预览色块，渐变显渐变、纯色显纯色', (tester) async {
+  testWidgets('主题弹窗（0.1.65，样图做法）：每行带预览色块，墨蓝渐变三色、尺寸 36×36', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pumpSettings(tester);
     await tapAsync(tester, find.text('主题'));
-    // 行首色块是 36×36 的 Container（_ThemePreviewSwatch）：渐变主题
-    // （湖光）带 LinearGradient，纯色主题（石墨）只带纯色、无渐变。
+    // 行首色块是 36×36 的 Container（_ThemePreviewSwatch）：墨蓝带
+    // 三色 LinearGradient（底色渐变三档）。
     BoxDecoration swatchDecoration(String name) {
       final tile = find.widgetWithText(ListTile, name);
       final container = find.descendant(
@@ -746,19 +693,16 @@ void main() {
       return widget.decoration as BoxDecoration;
     }
 
-    final lake = swatchDecoration('湖光·渐变');
-    expect(lake.gradient, isNotNull);
-    expect((lake.gradient as LinearGradient).colors.length, greaterThan(1));
-    final graphite = swatchDecoration('纯色·石墨');
-    expect(graphite.gradient, isNull);
-    expect(graphite.color, isNotNull);
+    final night = swatchDecoration('墨蓝');
+    expect(night.gradient, isNotNull);
+    expect((night.gradient as LinearGradient).colors.length, 3);
     // 色块尺寸钉死 36×36。
-    final lakeTile = find.widgetWithText(ListTile, '湖光·渐变');
-    final lakeContainer = find.descendant(
-      of: lakeTile,
+    final nightTile = find.widgetWithText(ListTile, '墨蓝');
+    final nightContainer = find.descendant(
+      of: nightTile,
       matching: find.byType(Container),
     );
-    expect(tester.getSize(lakeContainer.first), const Size(36, 36));
+    expect(tester.getSize(nightContainer.first), const Size(36, 36));
   });
 
   testWidgets('检查应用更新：已是最新时报当前版本，不弹更新弹窗', (tester) async {

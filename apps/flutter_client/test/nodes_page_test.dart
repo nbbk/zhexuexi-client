@@ -470,6 +470,9 @@ void main() {
         status: NodesStatus.loaded,
       ),
     );
+    // 0.1.69：搜索默认收起，点右上角搜索图标展开后再输入。
+    await tester.tap(find.byTooltip('搜索节点'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '香港');
     await tester.pumpAndSettle();
     // 搜索后组头只剩 1 个（默认折叠，先展开再看行）。
@@ -977,7 +980,15 @@ void main() {
       expect(find.text('粘贴'), findsOneWidget);
       await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(find.byType(TextField).at(1));
+      // 0.1.69：搜索默认收起，页上只剩粘贴框一个 TextField（以前搜索框
+      // 占 index 0、粘贴框是 at(1)）；按 hint 找粘贴框，不依赖下标。
+      final field = tester.widget<TextField>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.decoration?.hintText == '粘贴订阅链接或单条节点链接',
+        ),
+      );
       expect(field.controller?.text, primaryLink);
       expect(field.keyboardType, TextInputType.url);
     });
@@ -1007,7 +1018,14 @@ void main() {
       );
       await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(find.byType(TextField).at(1));
+      // 0.1.69：搜索默认收起，页上只剩粘贴框一个 TextField；按 hint 找。
+      final field = tester.widget<TextField>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.decoration?.hintText == '粘贴订阅链接或单条节点链接',
+        ),
+      );
       expect(field.controller?.text, primaryLink);
       await tester.tap(find.text('添加'));
       await tester.pumpAndSettle();

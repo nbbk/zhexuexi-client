@@ -899,6 +899,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 局域网代理账号／密码一键复制（0.1.69）：复制传入的实际值
+  ///（密码行传的是真实密码，不是界面上的掩码），成功弹提示。
+  Future<void> _copyLanCredential(String value, String doneMessage) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    _showSnack(doneMessage);
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
@@ -993,13 +1000,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
       // 外观主题：可切换的注册表（加风格主题时只在 AppThemes 里
       // 加定义，不用改页面）；切换后全端生效，存在本地偏好里，
-      // 重启后还保持。0.1.29：页内不再展开（12 套全展开把设置页
-      // 拉得很长），改成点行弹弹窗选（见 [_showThemeDialog]）。
+      // 重启后还保持。0.1.29：页内不再展开，改成点行弹弹窗选
+      // （见 [_showThemeDialog]）。0.1.69：只剩墨蓝一个主题，
+      // 弹窗里照常显示墨蓝，以后再加主题还走这个入口。
       ListTile(
         title: const Text('主题'),
         subtitle: Text(
-          '十二套皮肤，各有白天 / 夜晚 · 当前：'
-          '${AppThemes.byId(ref.watch(appThemeProvider)).name}',
+          '当前：${AppThemes.byId(ref.watch(appThemeProvider)).name}',
         ),
         onTap: () => _showThemeDialog(context),
       ),
@@ -1186,7 +1193,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
           ListTile(
             title: const Text('用户名'),
-            trailing: Text(lan.username),
+            // 0.1.69：一键复制（点图标复制用户名，不用先进编辑弹窗再选）。
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(lan.username),
+                IconButton(
+                  icon: const AppIcon(
+                    icon: AppIcons.copy,
+                    size: AppIconSize.sm,
+                  ),
+                  tooltip: '复制用户名',
+                  onPressed: () => _copyLanCredential(
+                    lan.username,
+                    '用户名已复制',
+                  ),
+                ),
+              ],
+            ),
             onTap: _showLanUsernameDialog,
           ),
           ListTile(
@@ -1196,6 +1220,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(_showLanPassword ? lan.password : '••••••••'),
+                // 0.1.69：一键复制（复制的是密码实际值，不是掩码）。
+                IconButton(
+                  icon: const AppIcon(
+                    icon: AppIcons.copy,
+                    size: AppIconSize.sm,
+                  ),
+                  tooltip: '复制密码',
+                  onPressed: () => _copyLanCredential(
+                    lan.password,
+                    '密码已复制',
+                  ),
+                ),
                 IconButton(
                   icon: AppIcon(
                     icon: _showLanPassword

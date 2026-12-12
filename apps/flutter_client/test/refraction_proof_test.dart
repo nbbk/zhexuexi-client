@@ -90,10 +90,11 @@ void main() {
     expect(find.text('玻璃下的字'), findsOneWidget);
   });
 
-  test('0.1.65 范围：折射只在夜晚主题启用，其它主题保持 0.1.64 blur 玻璃', () {
+  test('0.1.65 范围（0.1.69：只剩墨蓝）：折射只在墨蓝启用，其它 id 都不启用', () {
     expect(RefractiveGlass.refractiveEnabledFor(AppThemes.night.id), isTrue);
-    expect(RefractiveGlass.refractiveEnabledFor(AppThemes.day.id), isFalse);
+    // 已删的旧主题 id 仍不启用折射（门控只看 id 是不是 night）。
     for (final id in [
+      'day',
       'lake',
       'sunset',
       'deep-night',
@@ -103,6 +104,7 @@ void main() {
       'graphite',
       'obsidian-night',
       'glass-day',
+      'no-such-theme',
     ]) {
       expect(
         RefractiveGlass.refractiveEnabledFor(id),

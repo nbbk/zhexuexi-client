@@ -18,6 +18,7 @@ import 'services/theme_notifier.dart';
 import 'services/windows_single_instance.dart';
 import 'services/windows_tray_controller.dart';
 import 'widgets/app_shell.dart';
+import 'widgets/dismiss_keyboard.dart';
 import 'widgets/refractive_glass.dart';
 
 /// 哲学系客户端入口（阶段 0：只搭架子 + 最小验证，未接真实面板/节点）。
@@ -216,13 +217,17 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       });
     });
     final brand = ref.watch(remoteConfigProvider).config.brand;
-    // 外观主题（白天/夜晚，可切换的注册表）：设置页切换，
-    // 持久化在本地偏好里；主题定义见 AppThemes，页面只读 token。
+    // 外观主题（0.1.69 只留墨蓝一个，可注册可扩展的架子还在）：
+    // 设置页切换，持久化在本地偏好里；主题定义见 AppThemes，页面只读 token。
     final themeId = ref.watch(appThemeProvider);
     final themeDef = AppThemes.byId(themeId);
     return MaterialApp(
       title: brand.appName,
       theme: themeDef.themeData,
+      // 0.1.69 第 3(a) 项：点输入框以外的区域收起焦点／键盘（全端）；
+      // builder 包在 Navigator 外层，页面与弹窗都覆盖。
+      builder: (context, child) =>
+          DismissKeyboard(child: child ?? const SizedBox.shrink()),
       home: AppShell(appName: brand.appName),
     );
   }

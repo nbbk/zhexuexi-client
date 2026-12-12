@@ -139,6 +139,66 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     super.dispose();
   }
 
+  /// 无界约束时量到的已布局尺寸（0.1.69 第 2 项）：SliverList 孩子与
+  /// OverflowBox 里的卡拿到的约束是无界的（maxHeight 无穷），LayoutBuilder
+  /// 里量不到宽高、shader 没法传 uSize。量法与 _DialogGlass 同款：
+  /// 每帧后读一次已布局好的 RenderBox 尺寸，变了（>0.5）才 setState；
+  /// 量到的是布局的不动点（内容定尺寸），不会来回抖。
+  /// 量到的是 Container 外框尺寸，shader 要的是 Clip 内的面尺寸——
+  /// margin 在外面，减掉它（GlassCard 的 margin 本来就在外面、这里
+  /// 是 null，减了也是 0，不影响）。
+  Size? _measuredSize;
+  bool _measured = false;
+
+  /// 本次 build 的约束是否无界（需要量尺寸）。
+  bool _needsMeasure = false;
+
+  /// 是否已注册量尺寸的 post-frame 回调（防重复注册）。
+  bool _measuring = false;
+
+  void _scheduleMeasure() {
+    if (_measuring) return;
+    _measuring = true;
+    WidgetsBinding.instance.addPostFrameCallback(_measure);
+  }
+
+  void _measure(Duration _) {
+    _measuring = false;
+    if (!mounted) return;
+    if (!_needsMeasure) return;
+    final renderObject = context.findRenderObject();
+    final outer =
+        renderObject is RenderBox && renderObject.hasSize
+            ? renderObject.size
+            : null;
+    Size? size = outer;
+    if (size != null) {
+      final margin = widget.margin?.resolve(TextDirection.ltr);
+      if (margin != null) {
+        size = Size(
+          (size.width - margin.horizontal).clamp(0.0, double.infinity),
+          (size.height - margin.vertical).clamp(0.0, double.infinity),
+        );
+      }
+    }
+    final first = !_measured;
+    _measured = true;
+    if (size != null &&
+        size.width > 0 &&
+        size.height > 0 &&
+        (_measuredSize == null ||
+            (size.width - _measuredSize!.width).abs() > 0.5 ||
+            (size.height - _measuredSize!.height).abs() > 0.5)) {
+      setState(() => _measuredSize = size);
+    } else if (first) {
+      // 第一次量完：重建一次，离开“还没量到”的分支；之后没变化就
+      // 不再 setState，不然每帧都重建、停不下来。
+      setState(() {});
+    }
+    // 内容可能变（报错出现、展开分组），下一帧再量一次。
+    _scheduleMeasure();
+  }
+
   @override
   Widget build(BuildContext context) {
     final program = RefractiveGlass._program;
@@ -239,35 +299,39 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
           builder: (context, constraints) {
             final w = constraints.maxWidth;
             final h = constraints.maxHeight;
-            // 尺寸无界（如 Column 里没定高）：没法给 shader 传 uSize，
-            // 退回 blur 玻璃（solid 面退回 LiquidGlass.solid，dense 面
-            // 退回 LiquidGlass.barDense，同上）。
-            if (w.isInfinite || h.isInfinite) {
-              _shader?.dispose();
-              _shader = null;
-              _signature = '';
-              if (widget.solid) {
-                return LiquidGlass.solid(
-                  borderRadius: radius,
-                  padding: widget.padding,
-                  child: widget.child,
-                );
+            // 0.1.69 第 2 项：尺寸无界（如 SliverList 孩子、OverflowBox
+            // 里的卡，maxHeight 无穷）时不再直接退回 blur 玻璃——
+            // blur 面白 .42/.15/.08，比首页折射面（白 .10/.04/.02）
+            // 白得多，五处页面看着发白就是它。改用量到的已布局尺寸
+            // （[_measuredSize]，_DialogGlass 同款量法）给 shader
+            // 传 uSize；还没量到之前先画折射面（白 .10）＋内容、不带
+            // 滤镜层，首帧就与首页一个白度，不闪一下 milky 的 blur。
+            // 面仍走 Positioned.fill，不给显式宽高（0.1.66 教训）。
+            double? rw = w.isInfinite ? null : w;
+            double? rh = h.isInfinite ? null : h;
+            if (rw == null || rh == null) {
+              _needsMeasure = true;
+              _scheduleMeasure();
+              final measured = _measuredSize;
+              if (measured != null &&
+                  measured.width > 0 &&
+                  measured.height > 0) {
+                rw ??= measured.width;
+                rh ??= measured.height;
               }
-              if (widget.dense) {
-                return LiquidGlass.barDense(
-                  borderRadius: radius,
-                  padding: widget.padding,
-                  child: widget.child,
-                );
-              }
-              return LiquidGlass.bar(
-                borderRadius: radius,
-                padding: widget.padding,
-                child: widget.child,
+            } else {
+              _needsMeasure = false;
+            }
+            if (rw == null || rh == null) {
+              return _refractiveStack(
+                faceGradient: faceGradient,
+                borderColor: borderColor,
+                radius: radius,
+                shader: null,
               );
             }
             final signature =
-                '$w|$h|$radius|${widget.refract}|${widget.band}|$frost|$dpr';
+                '$rw|$rh|$radius|${widget.refract}|${widget.band}|$frost|$dpr';
             if (_shader == null || _signature != signature) {
               // 0.1.68 兜底：shader 创建／uniform 下标任何异常都退回
               // blur 玻璃面，绝不空白（0.1.66 的空白是光栅器层面的，
@@ -277,8 +341,8 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
               try {
                 _shader?.dispose();
                 final shader = program.fragmentShader();
-                shader.setFloat(0, w * dpr);
-                shader.setFloat(1, h * dpr);
+                shader.setFloat(0, rw * dpr);
+                shader.setFloat(1, rh * dpr);
                 shader.setFloat(2, radius * dpr);
                 shader.setFloat(3, widget.refract * dpr);
                 shader.setFloat(4, widget.band * dpr);
@@ -310,73 +374,92 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
                 );
               }
             }
-            return Stack(
-              // 内容顶对齐＋水平居中（六格数值顶距卡顶 17、
-              // 小字顶距卡顶 69 的钉死是顶对齐的槽位；Stack 比内容
-              // 高时内容贴顶、不纵向居中）。
-              alignment: Alignment.topCenter,
-              children: [
-                // 折射层：采样玻璃下的背景并弯折。
-                Positioned.fill(
-                  child: BackdropFilter(
-                    filter: ui.ImageFilter.shader(_shader!),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
-                // 面：0.1.68——填满 Stack（Positioned.fill）。
-                // 0.1.66 给面 Container 显式宽高的做法会让 Impeller
-                // 整页空白（Linux 桌面 Impeller 窄屏已复现：回退显式
-                // 宽高即恢复；见 031-invest/068-changes.md），改走与
-                // LiquidGlass 0.1.66 同款的 Positioned.fill，不再给
-                // 面显式尺寸。
-                Positioned.fill(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: faceGradient,
-                      borderRadius: BorderRadius.circular(radius),
-                      border: Border.all(color: borderColor, width: 1),
-                    ),
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0.0, 0.3],
-                                colors: [
-                                  Colors.white.withValues(alpha: 0.14),
-                                  Colors.white.withValues(alpha: 0.0),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                // 内容：唯一的非定位孩子，定 Stack 尺寸（约束松时面贴
-                // 内容）；padding 把 1px 边框算进去（同 LiquidGlass
-                // 的 1px 补法：旧代码面 Container 会把边框叠进内边
-                // 距，内容顶距面顶是内边距＋1；不补这 1px 六格数值顶
-                // 距卡顶会从 17 变成 16）。
-                Padding(
-                  padding: (widget.padding ?? EdgeInsets.zero)
-                      .add(const EdgeInsets.all(1)),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    borderRadius: BorderRadius.circular(radius),
-                    clipBehavior: Clip.antiAlias,
-                    child: widget.child,
-                  ),
-                ),
-              ],
+            return _refractiveStack(
+              faceGradient: faceGradient,
+              borderColor: borderColor,
+              radius: radius,
+              shader: _shader,
             );
           },
         ),
       ),
+    );
+  }
+
+  /// 折射面 Stack：内容是唯一的非定位孩子、定 Stack 尺寸；滤镜层与
+  /// 面都走 Positioned.fill 贴着 Stack（面一律不给显式宽高，
+  /// 0.1.66 教训）。[shader] 为 null 时不画滤镜层——无界约束还没量到
+  /// 尺寸的首帧，面（白 .10）与内容先出来，量到后下一帧补上折射层。
+  Widget _refractiveStack({
+    required Gradient faceGradient,
+    required Color borderColor,
+    required double radius,
+    required ui.FragmentShader? shader,
+  }) {
+    return Stack(
+      // 内容顶对齐＋水平居中（六格数值顶距卡顶 17、
+      // 小字顶距卡顶 69 的钉死是顶对齐的槽位；Stack 比内容
+      // 高时内容贴顶、不纵向居中）。
+      alignment: Alignment.topCenter,
+      children: [
+        // 折射层：采样玻璃下的背景并弯折。
+        if (shader != null)
+          Positioned.fill(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.shader(shader),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        // 面：0.1.68——填满 Stack（Positioned.fill）。
+        // 0.1.66 给面 Container 显式宽高的做法会让 Impeller
+        // 整页空白（Linux 桌面 Impeller 窄屏已复现：回退显式
+        // 宽高即恢复；见 031-invest/068-changes.md），改走与
+        // LiquidGlass 0.1.66 同款的 Positioned.fill，不再给
+        // 面显式尺寸。
+        Positioned.fill(
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: faceGradient,
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: borderColor, width: 1),
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0.0, 0.3],
+                        colors: [
+                          Colors.white.withValues(alpha: 0.14),
+                          Colors.white.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // 内容：唯一的非定位孩子，定 Stack 尺寸（约束松时面贴
+        // 内容）；padding 把 1px 边框算进去（同 LiquidGlass
+        // 的 1px 补法：旧代码面 Container 会把边框叠进内边
+        // 距，内容顶距面顶是内边距＋1；不补这 1px 六格数值顶
+        // 距卡顶会从 17 变成 16）。
+        Padding(
+          padding: (widget.padding ?? EdgeInsets.zero)
+              .add(const EdgeInsets.all(1)),
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(radius),
+            clipBehavior: Clip.antiAlias,
+            child: widget.child,
+          ),
+        ),
+      ],
     );
   }
 }

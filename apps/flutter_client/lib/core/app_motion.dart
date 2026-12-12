@@ -151,6 +151,27 @@ class _FadeSlideCupertinoRoute<T> extends CupertinoPageRoute<T> {
   }
 }
 
+/// 键盘位移改由路由层统一做（0.1.69 第 3(b) 项）：弹窗整页（含玻璃面与
+/// 卡片）随键盘上移，玻璃与卡片不错位；键盘收起时一起落回。
+/// 内层 Dialog 自己的 viewInsets 位移由 [showAppDialog] 里
+/// MediaQuery.removeViewInsets 中和掉，不然两处位移会叠加。
+class _DialogKeyboardPadding extends StatelessWidget {
+  const _DialogKeyboardPadding({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final double bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return AnimatedPadding(
+      padding: EdgeInsets.only(bottom: bottom),
+      duration: AppMotion.page,
+      curve: Curves.easeOut,
+      child: child,
+    );
+  }
+}
+
 /// 弹窗（统一入口）：0.1.62 起是液态玻璃实面＋主弹簧。
 ///
 /// 代替裸 [showDialog]：弹窗不要瞬间跳出来；减弱动态时归零。
@@ -191,24 +212,46 @@ Future<T?> showAppDialog<T>({
     barrierColor: Colors.black54,
     transitionDuration: duration,
     pageBuilder: (context, animation, secondaryAnimation) {
-      return Padding(
-        // 0.1.64：水平边距回 0.1.61 的 40（AlertDialog 默认 inset；
-        // 0.1.62 改成 24 后窄屏弹窗比原来宽 32dp）。
-        padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: _DialogGlass(
-              child: Theme(
-                data: Theme.of(context).copyWith(
-                  dialogTheme: const DialogThemeData(
-                    backgroundColor: Colors.transparent,
-                    surfaceTintColor: Colors.transparent,
-                    elevation: 0,
-                    insetPadding: EdgeInsets.zero,
+      // 0.1.69 第 3(b) 项：键盘把弹窗内容顶出玻璃面的根因在 Dialog 自己
+      // 身上（SDK dialog.dart：Dialog 外层 AnimatedPadding 的 padding
+      // ＝ viewInsets ＋ insetPadding——键盘一开卡片整体上移 keyboardH，
+      // 而 _DialogGlass 的玻璃面是 Stack 里的兄弟、居中不动，两者错位
+      // keyboardH/2；标题甚至会被顶出玻璃面外）。修法是键盘位移改由路由
+      // 层统一做（[_DialogKeyboardPadding]，玻璃与卡片一起移），内层
+      // Dialog 用 MediaQuery.removeViewInsets 中和它自己的位移；
+      // 再给弹窗加 maxHeight（屏高－键盘－上下边距 48），高弹窗不溢出。
+      // 两层弹窗叠加时每层路由各做各的位移，键盘已开时后开的那层首帧
+      // 就在正确位置（用户 2026-12-12 截图的 exact 流程：管理订阅→
+      // 编辑订阅→重命名→点输入框→弹键盘）。
+      final media = MediaQuery.of(context);
+      final maxHeight = media.size.height - media.viewInsets.bottom - 48;
+      return _DialogKeyboardPadding(
+        child: Padding(
+          // 0.1.64：水平边距回 0.1.61 的 40（AlertDialog 默认 inset；
+          // 0.1.62 改成 24 后窄屏弹窗比原来宽 32dp）。
+          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+          child: Center(
+            child: ConstrainedBox(
+              constraints:
+                  BoxConstraints(maxWidth: 480, maxHeight: maxHeight),
+              child: _DialogGlass(
+                child: Theme(
+                  data: Theme.of(context).copyWith(
+                    dialogTheme: const DialogThemeData(
+                      backgroundColor: Colors.transparent,
+                      surfaceTintColor: Colors.transparent,
+                      elevation: 0,
+                      insetPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                  child: MediaQuery.removeViewInsets(
+                    context: context,
+                    removeBottom: true,
+                    child: Builder(
+                      builder: (dialogContext) => builder(dialogContext),
+                    ),
                   ),
                 ),
-                child: builder(context),
               ),
             ),
           ),

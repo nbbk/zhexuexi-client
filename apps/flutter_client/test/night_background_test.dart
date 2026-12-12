@@ -370,30 +370,9 @@ void main() {
     );
   });
 
-  testWidgets('白天：我的页卡片面与夜晚共用共享面（不再分亮度）；背景在 AppShell 里，不再自己包', (tester) async {
-    await pumpNight(
-      tester,
-      const MePage(appName: '哲学系'),
-      viewSize: const Size(800, 3000),
-      theme: AppThemes.day,
-      overrides: [
-        nodesProvider.overrideWith(
-          () => _StubNodesNotifier(nodes: [_node('甲-直连')]),
-        ),
-        announcementServiceProvider.overrideWithValue(
-          _FakeAnnouncementService('面板今晚维护'),
-        ),
-        subscriptionAutoRefreshProvider.overrideWithValue(_FakeAutoRefresh()),
-        subscriptionServiceProvider.overrideWithValue(
-          _FakeSubscriptionService(),
-        ),
-        authProvider.overrideWith(() => _StubAuthNotifier()),
-      ],
-    );
-    expect(find.byType(GlassBackground), findsNothing);
-    // 0.1.63：卡片面七套主题共用 .62/.22/.12＋边框 .65，白天也有玻璃面。
-    expect(_hasGlassCardFill(tester), isTrue);
-  });
+  // 0.1.69：白天主题已删，“白天与夜晚共用共享面”的用例随之删除；
+  // 同一断言（我的页卡片有共享玻璃面）已由“夜晚：我的页 7 张
+  // GlassCard”覆盖。
 
   // AppShell 完整覆盖：核心（coreOverrides）＋我的页要的桩
   // （auth / 订阅自动刷新 / 订阅服务 / 公告服务）。

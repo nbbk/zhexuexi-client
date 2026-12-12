@@ -753,7 +753,11 @@ class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // scrollable: true（0.1.69，3(b)）：链接框最多 3 行＋名字框，内容偏高；
+    // 上层再弹出重命名弹窗、键盘一开，可用高度被压得很矮，内容放不下时
+    // 改走滚动，不报 RenderFlex 溢出（黄黑条）。
     return AlertDialog(
+      scrollable: true,
       title: const Text('编辑订阅'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

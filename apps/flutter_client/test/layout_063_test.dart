@@ -58,7 +58,7 @@ Future<void> _pumpNodes(WidgetTester tester, NodesState state) async {
     ProviderScope(
       overrides: [nodesProvider.overrideWith(() => _StubNodesNotifier(state))],
       child: MaterialApp(
-        theme: AppThemes.day.themeData,
+        theme: AppThemes.night.themeData,
         home: const Scaffold(body: NodesPage(appName: '哲学系')),
       ),
     ),
@@ -116,11 +116,14 @@ void main() {
           status: NodesStatus.loaded,
         ),
       );
+      // 0.1.69：搜索默认收起，点右上角搜索图标展开后输入框才出现。
+      await tester.tap(find.byTooltip('搜索节点'));
+      await tester.pumpAndSettle();
       final top = tester.getTopLeft(_searchField()).dy;
       expect(top, closeTo(72, 1));
     });
 
-    testWidgets('栏底高度 136：pinned 栏底的 PreferredSize 与常量一致', (tester) async {
+    testWidgets('栏底高度：收起 48、展开 136（0.1.69 搜索折叠）', (tester) async {
       await _pumpNodes(
         tester,
         NodesState(
@@ -128,8 +131,13 @@ void main() {
           status: NodesStatus.loaded,
         ),
       );
-      // 栏底 = 搜索 88（16＋56＋16）＋按钮行 48；与
+      // 收起：栏底只有按钮行 48。
+      final bar = tester.widget<SliverAppBar>(find.byType(SliverAppBar));
+      expect(bar.bottom?.preferredSize.height, 48);
+      // 展开：栏底 = 搜索 88（16＋56＋16）＋按钮行 48 = 136；与
       // _nodesHeaderBottomHeight（136）一致，改常量不同步改测试即红。
+      await tester.tap(find.byTooltip('搜索节点'));
+      await tester.pumpAndSettle();
       final bottom = find.ancestor(
         of: _searchField(),
         matching: find.byType(PreferredSize),
@@ -138,7 +146,7 @@ void main() {
       expect(tester.widget<PreferredSize>(bottom).preferredSize.height, 136);
     });
 
-    testWidgets('首组标题在栏下（390 宽时顶在 298），栏下无空占位', (tester) async {
+    testWidgets('首组标题在栏下（390 宽时顶在 210，搜索收起后栏底 104），栏下无空占位', (tester) async {
       await _pumpNodes(
         tester,
         NodesState(
@@ -146,12 +154,12 @@ void main() {
           status: NodesStatus.loaded,
         ),
       );
-      // 组合：栏底 192＋SizedBox 8＋测速口径提示块 86（390 宽换行后）
-      // ＋组头 Padding 顶 12 = 298。提示文案换行数随宽度变，这个数只
-      // 在 390 宽下成立；关键是标题在栏下、不重叠、不是 0.1.62 的
-      // 152＋72 空占位。
+      // 组合：栏底 104（工具栏 56＋收起栏底 48）＋SizedBox 8＋
+      // 测速口径提示块 86（390 宽换行后）＋组头 Padding 顶 12 = 210。
+      // 提示文案换行数随宽度变，这个数只在 390 宽下成立；关键是标题
+      // 在栏下、不重叠、不是 0.1.62 的 152＋72 空占位。
       final top = tester.getTopLeft(find.text('订阅A（3）')).dy;
-      expect(top, closeTo(298, 2));
+      expect(top, closeTo(210, 2));
     });
 
     testWidgets('滚动后搜索框与底行不动（pinned 栏底＋固定底行）', (tester) async {
@@ -163,6 +171,9 @@ void main() {
         ),
       );
       await tester.tap(find.text('订阅A（10）'));
+      await tester.pumpAndSettle();
+      // 0.1.69：搜索默认收起，先点右上角搜索图标展开再量。
+      await tester.tap(find.byTooltip('搜索节点'));
       await tester.pumpAndSettle();
       final searchTopBefore = tester.getTopLeft(_searchField()).dy;
       final refreshTopBefore = tester.getTopLeft(find.text('刷新')).dy;

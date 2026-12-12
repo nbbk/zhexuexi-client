@@ -379,22 +379,6 @@ void main() {
         matchesGoldenFile('goldens/layout_064_home_night.png'),
       );
     });
-
-    testWidgets('湖光主题', (tester) async {
-      await pumpHome(tester, theme: AppThemes.lake);
-      await expectLater(
-        find.byType(HomePage),
-        matchesGoldenFile('goldens/layout_064_home_lake.png'),
-      );
-    });
-
-    testWidgets('落日主题', (tester) async {
-      await pumpHome(tester, theme: AppThemes.sunset);
-      await expectLater(
-        find.byType(HomePage),
-        matchesGoldenFile('goldens/layout_064_home_sunset.png'),
-      );
-    });
   });
 
   group('节点页锚点（0.1.64，0.1.61 对照）', () {
@@ -419,7 +403,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: AppThemes.day.themeData,
+            theme: AppThemes.night.themeData,
             home: const Scaffold(body: NodesPage(appName: '哲学系')),
           ),
         ),
@@ -429,6 +413,9 @@ void main() {
 
     testWidgets('搜索框顶 72、栏底 136', (tester) async {
       await pumpNodes(tester);
+      // 0.1.69：搜索默认收起，先点右上角搜索图标展开再量。
+      await tester.tap(find.byTooltip('搜索节点'));
+      await tester.pumpAndSettle();
       // 工具栏 56＋搜索 Padding 16 → 搜索框顶 72（0.1.62 是 152）。
       expect(tester.getTopLeft(searchField()).dy, closeTo(72, 1));
       // 栏底＝搜索 88（16＋56＋16）＋按钮行 48＝136。
@@ -442,6 +429,9 @@ void main() {
 
     testWidgets('底行固定：滚动后位置不动，搜索框仍在 72', (tester) async {
       await pumpNodes(tester);
+      // 0.1.69：搜索默认收起，先点右上角搜索图标展开再量。
+      await tester.tap(find.byTooltip('搜索节点'));
+      await tester.pumpAndSettle();
       final bottomText = find.textContaining('共 3 个节点');
       final before = tester.getTopLeft(bottomText).dy;
       await tester.fling(
@@ -455,11 +445,11 @@ void main() {
       expect(tester.getTopLeft(searchField()).dy, closeTo(72, 1));
     });
 
-    testWidgets('静止态 golden（白天）', (tester) async {
+    testWidgets('静止态 golden（墨蓝，搜索收起）', (tester) async {
       await pumpNodes(tester);
       await expectLater(
         find.byType(NodesPage),
-        matchesGoldenFile('goldens/layout_064_nodes_day.png'),
+        matchesGoldenFile('goldens/layout_064_nodes_night.png'),
       );
     });
   });
