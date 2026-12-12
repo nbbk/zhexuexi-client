@@ -25,6 +25,7 @@ import 'services/windows_tray_controller.dart';
 import 'widgets/app_shell.dart';
 import 'widgets/dismiss_keyboard.dart';
 import 'widgets/refractive_glass.dart';
+import 'l10n/l10n.dart';
 
 /// 哲学系客户端入口（阶段 0：只搭架子 + 最小验证，未接真实面板/节点）。
 ///
@@ -214,14 +215,14 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     await showAppDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('上次更新到 v${failure.version} 失败了'),
+        title: Text(trf('上次更新到 v{0} 失败了', [failure.version])),
         content: Text(
-          '${failure.message}\n\n已下载的安装包还在，设置页 → 检查应用更新 → 点“更新并重启”可再试一次。\n完整日志：${failure.logPath}',
+          trf('{0}\n\n已下载的安装包还在，设置页 → 检查应用更新 → 点“更新并重启”可再试一次。\n完整日志：{1}', [failure.message, failure.logPath]),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('知道了'),
+            child: Text(tr('知道了')),
           ),
         ],
       ),
@@ -283,8 +284,13 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     final themeId = ref.watch(appThemeProvider);
     final themeDef = AppThemes.byId(themeId);
     final darkTheme = themeDef.brightness == Brightness.dark;
-    return MaterialApp(
-      title: brand.appName,
+    // 界面语言（0.1.76）：语言变化时以 locale 为 key 整树重建，
+    // 全部 tr() 文案立即换语言，不重启。
+    return ValueListenableBuilder<AppLocale>(
+      valueListenable: appLocaleListenable,
+      builder: (context, locale, _) => MaterialApp(
+        key: ValueKey(locale),
+        title: brand.appName,
       theme: themeDef.themeData,
       // 0.1.69 第 3(a) 项：点输入框以外的区域收起焦点／键盘（全端）；
       // builder 包在 Navigator 外层，页面与弹窗都覆盖。
@@ -304,7 +310,8 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         ),
         child: DismissKeyboard(child: child ?? const SizedBox.shrink()),
       ),
-      home: AppShell(appName: brand.appName),
+        home: AppShell(appName: brand.appName),
+      ),
     );
   }
 }

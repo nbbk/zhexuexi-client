@@ -8,6 +8,7 @@ import '../../services/installed_apps_service.dart';
 import '../../services/per_app_proxy_notifier.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/liquid_glass.dart';
+import '../../l10n/l10n.dart';
 
 /// 分应用代理选择页（Android 专属，0.1.41：白名单/黑名单两种模式）。
 ///
@@ -57,7 +58,7 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
     if (value) {
       final ok = ref.read(perAppProxyProvider.notifier).setEnabled(true);
       if (!ok) {
-        _showSnack('先选至少一个应用，再开启分应用代理');
+        _showSnack(tr('先选至少一个应用，再开启分应用代理'));
         return;
       }
     } else {
@@ -84,11 +85,11 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
         _dirty = false;
         _restarting = false;
       });
-      _showSnack('核心已重启，分应用代理已生效');
+      _showSnack(tr('核心已重启，分应用代理已生效'));
     } catch (e) {
       if (!mounted) return;
       setState(() => _restarting = false);
-      _showSnack('重启核心失败：$e');
+      _showSnack(trf('重启核心失败：{0}', [e]));
     }
   }
 
@@ -135,7 +136,7 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
             child: CustomScrollView(
               slivers: [
                 LiquidGlassSliverAppBar(
-                  title: const Text('分应用代理'),
+                  title: Text(tr('分应用代理')),
                   bottom: PreferredSize(
                     preferredSize: Size.fromHeight(_headerHeight),
                     child: SizedBox(
@@ -148,7 +149,7 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                           child: Column(
                             children: [
                               Padding(
-                                padding: const EdgeInsets.fromLTRB(
+                                padding: EdgeInsets.fromLTRB(
                                   AppTokens.spacingMd,
                                   AppTokens.spacingMd,
                                   AppTokens.spacingMd,
@@ -159,34 +160,34 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                                 // 0.1.64：总高回 0.1.61 的 48（内层高 40；
                                 // 栏底高度运行时量）。
                                 child: LiquidGlassSegmented<int>(
-                                  segments: const [
-                                    (value: 1, label: '白名单'),
-                                    (value: 2, label: '黑名单'),
+                                  segments: [
+                                    (value: 1, label: tr('白名单')),
+                                    (value: 2, label: tr('黑名单')),
                                   ],
                                   selected: proxy.mode,
                                   onChanged: _onModeChanged,
                                 ),
                               ),
                               Padding(
-                                padding: const EdgeInsets.symmetric(
+                                padding: EdgeInsets.symmetric(
                                   horizontal: AppTokens.spacingMd,
                                   vertical: AppTokens.spacingSm,
                                 ),
                                 child: Text(
                                   proxy.mode == 2
-                                      ? '黑名单：选中应用不走代理，其余应用走代理'
-                                      : '白名单：仅选中应用走代理，其他应用直连',
+                                      ? tr('黑名单：选中应用不走代理，其余应用走代理')
+                                      : tr('白名单：仅选中应用走代理，其他应用直连'),
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ),
                               SwitchListTile(
                                 title: Text(
-                                  proxy.mode == 2 ? '选中应用不走代理' : '仅选中应用走代理',
+                                  proxy.mode == 2 ? tr('选中应用不走代理') : tr('仅选中应用走代理'),
                                 ),
                                 subtitle: Text(
                                   proxy.mode == 2
-                                      ? '开启后选中的应用直连，其他应用走代理；关闭则全部走代理'
-                                      : '开启后只有选中的应用走代理，其他应用直连；关闭则全部走代理',
+                                      ? tr('开启后选中的应用直连，其他应用走代理；关闭则全部走代理')
+                                      : tr('开启后只有选中的应用走代理，其他应用直连；关闭则全部走代理'),
                                 ),
                                 value: proxy.enabled,
                                 onChanged: _onEnabledChanged,
@@ -195,11 +196,11 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                                   proxy.mode == 2 &&
                                   proxy.selected.isEmpty)
                                 Padding(
-                                  padding: const EdgeInsets.symmetric(
+                                  padding: EdgeInsets.symmetric(
                                     horizontal: AppTokens.spacingMd,
                                   ),
                                   child: Text(
-                                    '黑名单为空时全部应用走代理，相当于没开：先选至少一个应用',
+                                    tr('黑名单为空时全部应用走代理，相当于没开：先选至少一个应用'),
                                     style: TextStyle(
                                       color: Theme.of(context)
                                           .colorScheme
@@ -208,13 +209,13 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                                   ),
                                 ),
                               Padding(
-                                padding: const EdgeInsets.symmetric(
+                                padding: EdgeInsets.symmetric(
                                   horizontal: AppTokens.spacingMd,
                                 ),
                                 child: TextField(
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                     prefixIcon: AppIcon(icon: AppIcons.search),
-                                    hintText: '搜索应用名或包名',
+                                    hintText: tr('搜索应用名或包名'),
                                     border: OutlineInputBorder(),
                                   ),
                                   onChanged: (value) =>
@@ -228,14 +229,14 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                     ),
                   ),
                 ),
-                const SliverToBoxAdapter(
+                SliverToBoxAdapter(
                   child: SizedBox(height: AppTokens.spacingSm),
                 ),
                 FutureBuilder<List<InstalledApp>>(
                   future: _appsFuture,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState != ConnectionState.done) {
-                      return const SliverFillRemaining(
+                      return SliverFillRemaining(
                         child: Center(child: CircularProgressIndicator()),
                       );
                     }
@@ -245,15 +246,15 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text('应用列表加载失败'),
-                              const SizedBox(height: AppTokens.spacingSm),
+                              Text(tr('应用列表加载失败')),
+                              SizedBox(height: AppTokens.spacingSm),
                               FilledButton(
                                 onPressed: () => setState(() {
                                   _appsFuture = ref
                                       .read(installedAppsServiceProvider)
                                       .loadApps(refresh: true);
                                 }),
-                                child: const Text('重试'),
+                                child: Text(tr('重试')),
                               ),
                             ],
                           ),
@@ -262,8 +263,8 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                     }
                     final apps = _filtered(snapshot.data ?? const []);
                     if (apps.isEmpty) {
-                      return const SliverFillRemaining(
-                        child: Center(child: Text('没有找到匹配的应用')),
+                      return SliverFillRemaining(
+                        child: Center(child: Text(tr('没有找到匹配的应用'))),
                       );
                     }
                     return SliverList.builder(
@@ -295,7 +296,7 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
           if (_dirty)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(
+              padding: EdgeInsets.symmetric(
                 horizontal: AppTokens.spacingMd,
                 vertical: AppTokens.spacingSm,
               ),
@@ -303,18 +304,18 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(coreRunning ? '改动在重启核心后生效' : '下次启动核心时生效'),
+                    child: Text(coreRunning ? tr('改动在重启核心后生效') : tr('下次启动核心时生效')),
                   ),
                   if (coreRunning)
                     FilledButton(
                       onPressed: _restarting ? null : _restartCore,
                       child: _restarting
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('立即重启'),
+                          : Text(tr('立即重启')),
                     ),
                 ],
               ),

@@ -5,6 +5,7 @@ import 'package:yaml/yaml.dart';
 import '../core/egress_ip_version.dart';
 import '../core/hop_ports.dart';
 import '../core/node_model.dart';
+import '../l10n/l10n.dart';
 
 /// 一次订阅解析的结果。
 ///
@@ -58,11 +59,11 @@ SubscriptionParseResult parseSubscription(String body, [SubscriptionFormat? form
 SubscriptionParseResult parseSingboxJson(String body) {
   final decoded = jsonDecode(body);
   if (decoded is! Map<String, dynamic>) {
-    throw const FormatException('sing-box JSON 顶层不是对象');
+    throw FormatException(tr('sing-box JSON 顶层不是对象'));
   }
   final outbounds = decoded['outbounds'];
   if (outbounds is! List) {
-    throw const FormatException('sing-box JSON 没有 outbounds 数组');
+    throw FormatException(tr('sing-box JSON 没有 outbounds 数组'));
   }
   final nodes = <Node>[];
   var failed = 0;
@@ -224,11 +225,11 @@ Node? _nodeFromSingboxOutbound(Map<String, dynamic> ob) {
 SubscriptionParseResult parseClashYaml(String body) {
   final doc = loadYaml(body);
   if (doc is! YamlMap) {
-    throw const FormatException('Clash YAML 顶层不是映射');
+    throw FormatException(tr('Clash YAML 顶层不是映射'));
   }
   final proxies = doc['proxies'];
   if (proxies is! YamlList) {
-    throw const FormatException('Clash YAML 没有 proxies 数组');
+    throw FormatException(tr('Clash YAML 没有 proxies 数组'));
   }
   final nodes = <Node>[];
   var failed = 0;

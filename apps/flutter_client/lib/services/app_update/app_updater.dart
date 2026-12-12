@@ -11,6 +11,7 @@ import 'semver.dart';
 import 'update_http.dart';
 import 'update_source.dart';
 import 'windows_self_update.dart';
+import '../../l10n/l10n.dart';
 
 /// 一次查版的结果。
 class AppUpdateCheckResult {
@@ -95,16 +96,16 @@ class OpenFilexAppInstaller implements AppInstaller {
   @override
   Future<void> installApk(File apk) async {
     if (!Platform.isAndroid) {
-      throw const UpdateException.unsupported(
-        '当前平台暂不支持应用内安装（本轮只接 Android）。',
+      throw UpdateException.unsupported(
+        tr('当前平台暂不支持应用内安装（本轮只接 Android）。'),
       );
     }
     if (!await apk.exists()) {
-      throw const UpdateException.install('安装包找不到了，请重新下载。');
+      throw UpdateException.install(tr('安装包找不到了，请重新下载。'));
     }
     final result = await OpenFilex.open(apk.path);
     if (result.type != ResultType.done) {
-      throw UpdateException.install('调起系统安装失败：${result.message}');
+      throw UpdateException.install(trf('调起系统安装失败：{0}', [result.message]));
     }
   }
 }
@@ -204,7 +205,7 @@ class AppUpdater {
         );
       } catch (e) {
         failures.add(
-          UpdateException.network('${source.name}：检查失败：$e'),
+          UpdateException.network(trf('{0}：检查失败：{1}', [source.name, e])),
         );
       }
     }
@@ -229,8 +230,8 @@ class AppUpdater {
     // 正常流程下 Windows 弹窗不会调 download，这里是防线——万一
     // 哪路误调了也别悄悄下一个 zip 回来当 APK 装。
     if (info.openExternally) {
-      throw const UpdateException.unsupported(
-        'Windows 版更新请在浏览器下载页手动下载，不走应用内下载。',
+      throw UpdateException.unsupported(
+        tr('Windows 版更新请在浏览器下载页手动下载，不走应用内下载。'),
       );
     }
     final dir = await _downloadDir();
@@ -260,11 +261,11 @@ class AppUpdater {
         try {
           await file.delete();
         } catch (_) {}
-        throw const UpdateException.cancelled('已取消下载，安装包已删除。');
+        throw UpdateException.cancelled(tr('已取消下载，安装包已删除。'));
       }
-      throw UpdateException.download('下载失败：${_dioErrorReason(e)}');
+      throw UpdateException.download(trf('下载失败：{0}', [_dioErrorReason(e)]));
     } catch (e) {
-      throw UpdateException.download('下载失败：$e');
+      throw UpdateException.download(trf('下载失败：{0}', [e]));
     }
     if (info.sha256 != null) {
       final actual = await _sha256Hex(file);
@@ -272,8 +273,8 @@ class AppUpdater {
         try {
           await file.delete();
         } catch (_) {}
-        throw const UpdateException.checksum(
-          '安装包校验没通过（SHA-256 对不上），已删除，不安装。',
+        throw UpdateException.checksum(
+          tr('安装包校验没通过（SHA-256 对不上），已删除，不安装。'),
         );
       }
       // 校验通过：把待安装记录持久化（版本号＋文件路径＋期望 SHA），
@@ -308,8 +309,8 @@ class AppUpdater {
     if (apk.file.path.toLowerCase().endsWith('.zip')) {
       final windowsSelfUpdater = _windowsSelfUpdater;
       if (windowsSelfUpdater == null) {
-        throw const UpdateException.unsupported(
-          '当前平台不支持 Windows 应用内更新。',
+        throw UpdateException.unsupported(
+          tr('当前平台不支持 Windows 应用内更新。'),
         );
       }
       await windowsSelfUpdater.applyUpdate(
@@ -439,12 +440,12 @@ class AppUpdater {
     if (e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.sendTimeout ||
         e.type == DioExceptionType.receiveTimeout) {
-      return '连接超时';
+      return tr('连接超时');
     }
-    if (e.type == DioExceptionType.connectionError) return '网络不通';
+    if (e.type == DioExceptionType.connectionError) return tr('网络不通');
     final code = e.response?.statusCode;
-    if (code == 404) return '安装包找不到了（404）';
-    if (code != null) return '服务器返回 $code';
+    if (code == 404) return tr('安装包找不到了（404）');
+    if (code != null) return trf('服务器返回 {0}', [code]);
     return e.message ?? e.toString();
   }
 }

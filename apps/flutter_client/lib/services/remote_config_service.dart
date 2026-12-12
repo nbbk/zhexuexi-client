@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../brand/brand_config.dart';
 import '../brand/remote_config.dart';
 import '../brand/remote_config_keys.dart';
+import '../l10n/l10n.dart';
 
 /// 远程配置中心（切片 7：三地址链＋Ed25519 验签＋本地缓存）。
 ///
@@ -381,7 +382,7 @@ class RemoteConfigService {
             RemoteConfigAttemptFailure(
               url: url,
               kind: RemoteConfigFailureKind.notFound,
-              message: '404 未找到（配置还没发布到这个地址）',
+              message: tr('404 未找到（配置还没发布到这个地址）'),
               viaProxy: viaProxy,
             ),
           );
@@ -397,7 +398,7 @@ class RemoteConfigService {
               kind: isEmpty200
                   ? RemoteConfigFailureKind.invalidEnvelope
                   : RemoteConfigFailureKind.httpStatus,
-              message: isEmpty200 ? '空响应' : 'HTTP ${response.statusCode}',
+              message: isEmpty200 ? tr('空响应') : 'HTTP ${response.statusCode}',
               viaProxy: viaProxy,
             ),
           );
@@ -412,7 +413,7 @@ class RemoteConfigService {
             RemoteConfigAttemptFailure(
               url: url,
               kind: RemoteConfigFailureKind.invalidEnvelope,
-              message: '验签失败或格式不对',
+              message: tr('验签失败或格式不对'),
               viaProxy: viaProxy,
             ),
           );
@@ -440,7 +441,7 @@ class RemoteConfigService {
             RemoteConfigAttemptFailure(
               url: url,
               kind: RemoteConfigFailureKind.notFound,
-              message: '404 未找到（配置还没发布到这个地址）',
+              message: tr('404 未找到（配置还没发布到这个地址）'),
               viaProxy: viaProxy,
             ),
           );
@@ -459,10 +460,10 @@ class RemoteConfigService {
               : RemoteConfigFailureKind.connectionError,
         };
         final message = switch (kind) {
-          RemoteConfigFailureKind.timeout => '连接超时（10 秒无响应）',
-          RemoteConfigFailureKind.connectionError => '连不上（网络不通或域名解析失败）',
+          RemoteConfigFailureKind.timeout => tr('连接超时（10 秒无响应）'),
+          RemoteConfigFailureKind.connectionError => tr('连不上（网络不通或域名解析失败）'),
           RemoteConfigFailureKind.httpStatus =>
-            'HTTP ${e.response?.statusCode ?? '未知'}',
+            trf('HTTP {0}', [e.response?.statusCode ?? tr('未知')]),
           _ => e.message ?? e.toString(),
         };
         failures.add(
@@ -526,10 +527,10 @@ class RemoteConfigService {
       }
     } else if (_proxyDio != null) {
       failures.add(
-        const RemoteConfigAttemptFailure(
-          url: '代理轮',
+        RemoteConfigAttemptFailure(
+          url: tr('代理轮'),
           kind: RemoteConfigFailureKind.proxySkipped,
-          message: '核心未启动，开关没开或核心未连接',
+          message: tr('核心未启动，开关没开或核心未连接'),
           viaProxy: true,
         ),
       );
@@ -583,8 +584,8 @@ class RemoteConfigRefreshResult {
   String get failureMessage => failures
       .map(
         (f) => f.kind == RemoteConfigFailureKind.proxySkipped
-            ? '· 代理轮未跑：${f.message}'
-            : '· ${f.url}：${f.message}${f.viaProxy ? '（经代理）' : ''}',
+            ? trf('· 代理轮未跑：{0}', [f.message])
+            : trf('· {0}：{1}{2}', [f.url, f.message, f.viaProxy ? tr('（经代理）') : '']),
       )
       .join('\n');
 }

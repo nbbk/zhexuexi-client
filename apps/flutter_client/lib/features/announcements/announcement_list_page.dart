@@ -6,6 +6,7 @@ import '../../core/userinfo.dart';
 import '../../services/announcement_service.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
+import '../../l10n/l10n.dart';
 
 /// 公告列表页（2026-11-26 0.1.2 第 3 条）：首页跑马灯 / “我的”页
 /// 公告卡点进来，不做单条详情页（全文直接在列表里看）。
@@ -35,13 +36,13 @@ class AnnouncementListPage extends ConsumerWidget {
                 onRefresh: () => ref.refresh(announcementsProvider.future),
                 child: CustomScrollView(
                   slivers: [
-                    const LiquidGlassSliverAppBar(title: Text('公告')),
+                    LiquidGlassSliverAppBar(title: Text(tr('公告'))),
                     SliverPadding(
-                      padding: const EdgeInsets.all(AppTokens.spacingMd),
+                      padding: EdgeInsets.all(AppTokens.spacingMd),
                       sliver: SliverList(
-                        delegate: SliverChildListDelegate(const [
+                        delegate: SliverChildListDelegate([
                           SizedBox(height: 120),
-                          Center(child: Text('暂无公告')),
+                          Center(child: Text(tr('暂无公告'))),
                         ]),
                       ),
                     ),
@@ -53,18 +54,18 @@ class AnnouncementListPage extends ConsumerWidget {
               onRefresh: () => ref.refresh(announcementsProvider.future),
               child: CustomScrollView(
                 slivers: [
-                  const LiquidGlassSliverAppBar(title: Text('公告')),
+                  LiquidGlassSliverAppBar(title: Text(tr('公告'))),
                   SliverPadding(
-                    padding: const EdgeInsets.all(AppTokens.spacingMd),
+                    padding: EdgeInsets.all(AppTokens.spacingMd),
                     sliver: SliverList.separated(
                       itemCount: sorted.length,
                       separatorBuilder: (_, _) =>
-                          const SizedBox(height: AppTokens.spacingSm),
+                          SizedBox(height: AppTokens.spacingSm),
                       itemBuilder: (context, index) {
                         final a = sorted[index];
                         return GlassCard(
                           child: Padding(
-                            padding: const EdgeInsets.all(
+                            padding: EdgeInsets.all(
                               AppTokens.spacingMd,
                             ),
                             child: Column(
@@ -84,7 +85,7 @@ class AnnouncementListPage extends ConsumerWidget {
                                     ),
                                     if (a.pinned)
                                       Container(
-                                        padding: const EdgeInsets.symmetric(
+                                        padding: EdgeInsets.symmetric(
                                           horizontal: 6,
                                           vertical: 2,
                                         ),
@@ -98,14 +99,14 @@ class AnnouncementListPage extends ConsumerWidget {
                                             ).colorScheme.primary,
                                           ),
                                         ),
-                                        child: const Text('置顶'),
+                                        child: Text(tr('置顶')),
                                       ),
                                   ],
                                 ),
-                                const SizedBox(height: AppTokens.spacingXs),
+                                SizedBox(height: AppTokens.spacingXs),
                                 Text(a.body),
                                 if (a.createdAt != null) ...[
-                                  const SizedBox(height: AppTokens.spacingXs),
+                                  SizedBox(height: AppTokens.spacingXs),
                                   Text(
                                     formatDateTime(a.createdAt!),
                                     style: Theme.of(
@@ -124,9 +125,9 @@ class AnnouncementListPage extends ConsumerWidget {
               ),
             );
           },
-          loading: () => const CustomScrollView(
+          loading: () => CustomScrollView(
             slivers: [
-              LiquidGlassSliverAppBar(title: Text('公告')),
+              LiquidGlassSliverAppBar(title: Text(tr('公告'))),
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(child: CircularProgressIndicator()),
@@ -135,19 +136,19 @@ class AnnouncementListPage extends ConsumerWidget {
           ),
           error: (error, _) => CustomScrollView(
             slivers: [
-              const LiquidGlassSliverAppBar(title: Text('公告')),
+              LiquidGlassSliverAppBar(title: Text(tr('公告'))),
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text('公告拉取失败'),
-                      const SizedBox(height: AppTokens.spacingSm),
+                      Text(tr('公告拉取失败')),
+                      SizedBox(height: AppTokens.spacingSm),
                       FilledButton(
                         onPressed: () =>
                             ref.invalidate(announcementsProvider),
-                        child: const Text('重试'),
+                        child: Text(tr('重试')),
                       ),
                     ],
                   ),

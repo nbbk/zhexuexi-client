@@ -19,6 +19,7 @@ import 'node_model.dart';
 import 'routing_mode.dart';
 import 'singbox_config.dart';
 import 'windows_port_owner.dart';
+import '../l10n/l10n.dart';
 
 /// 核心状态（界面只认这个枚举，不直接认插件的 [ProxyState]）。
 enum CoreStatus { stopped, starting, started, stopping, error }
@@ -547,7 +548,7 @@ class CoreService {
       } catch (e) {
         return ConfigApplyResult(
           ok: false,
-          errors: ['规则库 geoip-cn.srs 未就绪：$e；规则模式无法分流，已保留旧配置'],
+          errors: [trf('规则库 geoip-cn.srs 未就绪：{0}；规则模式无法分流，已保留旧配置', [e])],
         );
       }
       try {
@@ -555,7 +556,7 @@ class CoreService {
       } catch (e) {
         return ConfigApplyResult(
           ok: false,
-          errors: ['规则库 geosite-cn.srs 未就绪：$e；规则模式无法分流，已保留旧配置'],
+          errors: [trf('规则库 geosite-cn.srs 未就绪：{0}；规则模式无法分流，已保留旧配置', [e])],
         );
       }
     }
@@ -980,7 +981,7 @@ class CoreService {
       _setProbe(
         ProbeState(
           failed: true,
-          error: '核心已启动但控制接口无响应',
+          error: tr('核心已启动但控制接口无响应'),
           at: DateTime.now(),
         ),
       );
@@ -1023,8 +1024,8 @@ class CoreService {
       ProbeState(
         failed: true,
         error: tried > 0
-            ? '已尝试 ${tried + 1} 个端口仍不通，请检查节点或稍后重试'
-            : '代理出站拨测失败：${_delayFailureText(probe.failure)}',
+            ? trf('已尝试 {0} 个端口仍不通，请检查节点或稍后重试', [tried + 1])
+            : trf('代理出站拨测失败：{0}', [_delayFailureText(probe.failure)]),
         at: DateTime.now(),
       ),
     );
@@ -1067,14 +1068,13 @@ class CoreService {
       // 落盘的跳跃端口（重启后仍走落盘端口，主端口未必是当前端口）。
       final failing = stored ?? target.port;
       final failingText = stored == null
-          ? '主端口 ${target.port} 不通'
-          : '端口 $failing 不通';
+          ? trf('主端口 {0} 不通', [target.port])
+          : trf('端口 {0} 不通', [failing]);
       _setProbe(
         ProbeState(
           failed: false,
           hopStatus:
-              '$failingText，正在尝试跳跃端口 $port'
-              '（第 $_hopAttemptsThisStart 次）…',
+              trf('{0}，正在尝试跳跃端口 {1}（第 {2} 次）…', [failingText, port, _hopAttemptsThisStart]),
           at: DateTime.now(),
         ),
       );
@@ -1172,7 +1172,7 @@ class CoreService {
       _setProbe(
         ProbeState(
           failed: true,
-          error: '真实流量不通：DNS 或路由可能有问题',
+          error: tr('真实流量不通：DNS 或路由可能有问题'),
           at: DateTime.now(),
         ),
       );
@@ -1303,15 +1303,14 @@ class CoreService {
   /// 503 类快失败与控制接口无响应保持原有区分。
   static String _delayFailureText(ProxyDelayFailure? failure) =>
       switch (failure) {
-        ProxyDelayFailure.notFound => '节点不在运行配置里',
+        ProxyDelayFailure.notFound => tr('节点不在运行配置里'),
         ProxyDelayFailure.timeout =>
-          '拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，'
-              '建议换个节点或点「重新拨测」再试一次',
-        ProxyDelayFailure.apiUnreachable => '控制接口无响应',
+          tr('拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，建议换个节点或点「重新拨测」再试一次'),
+        ProxyDelayFailure.apiUnreachable => tr('控制接口无响应'),
         // 0.1.51：接口接了请求但没回音／回了怪东西，各给一句自己的原因。
-        ProxyDelayFailure.apiTimeout => '控制接口响应超时',
-        ProxyDelayFailure.apiError => '控制接口返回异常',
-        _ => '拨测失败，可能是 DNS 或节点不通',
+        ProxyDelayFailure.apiTimeout => tr('控制接口响应超时'),
+        ProxyDelayFailure.apiError => tr('控制接口返回异常'),
+        _ => tr('拨测失败，可能是 DNS 或节点不通'),
       };
 
   /// 启动代理。没有可用配置时直接报错，不让核心空跑。
@@ -1319,10 +1318,10 @@ class CoreService {
   /// “没有可用配置”——后者会掩盖真正原因（0.1.19）。
   Future<void> start({bool isRetry = false}) async {
     if (_initError != null) {
-      throw StateError('代理核心初始化失败：$_initError');
+      throw StateError(trf('代理核心初始化失败：{0}', [_initError]));
     }
     if (_currentConfigJson == null) {
-      throw StateError('没有可用配置：请先拉取订阅生成配置再启动');
+      throw StateError(tr('没有可用配置：请先拉取订阅生成配置再启动'));
     }
     // 新一轮显式启动：bind 回收重试的次数清零（0.1.31）；跳跃重试
     // 的次数与已试端口也清零（0.1.42，②）；诊断里的自动重试
@@ -1354,8 +1353,7 @@ class CoreService {
       case WindowsServiceStatus.stopped:
         if (!await _plugin.startService()) {
           throw StateError(
-            '系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，'
-            '或右键客户端选“以管理员身份运行”再试一次',
+            tr('系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
           );
         }
         return;
@@ -1366,8 +1364,7 @@ class CoreService {
           description: windowsServiceDescription,
         )) {
           throw StateError(
-            '未能安装系统服务 Clash Sing Service：请在弹出的 UAC 窗口点“是”允许安装，'
-            '拒绝后代理无法启动',
+            tr('未能安装系统服务 Clash Sing Service：请在弹出的 UAC 窗口点“是”允许安装，拒绝后代理无法启动'),
           );
         }
         // 安装后服务可能仍是 stopped（install 只保证装上），再显式启动一次。
@@ -1376,18 +1373,17 @@ class CoreService {
         if (afterInstall == WindowsServiceStatus.stopped) {
           if (!await _plugin.startService()) {
             throw StateError(
-              '系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，'
-              '或右键客户端选“以管理员身份运行”再试一次',
+              tr('系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
             );
           }
           return;
         }
         throw StateError(
-          '系统服务 Clash Sing Service 安装后状态异常（$afterInstall），请重试或以管理员身份运行客户端',
+          trf('系统服务 Clash Sing Service 安装后状态异常（{0}），请重试或以管理员身份运行客户端', [afterInstall]),
         );
       default:
         throw StateError(
-          '无法确认系统服务 Clash Sing Service 的状态（$status），请以管理员身份运行一次客户端再试',
+          trf('无法确认系统服务 Clash Sing Service 的状态（{0}），请以管理员身份运行一次客户端再试', [status]),
         );
     }
   }
@@ -1428,9 +1424,7 @@ class CoreService {
     if (owner == null) return;
     if (!owner.isSingBox) {
       _lastError =
-          '端口 $port 被 ${owner.imageName}（PID ${owner.pid}）占着，'
-          '代理核心起不来：请先关掉它，再点开关启动。'
-          '（原始报错：$rawError）';
+          trf('端口 {0} 被 {1}（PID {2}）占着，代理核心起不来：请先关掉它，再点开关启动。（原始报错：{3}）', [port, owner.imageName, owner.pid, rawError]);
       _status = CoreStatus.error;
       _statusController.add(_status);
       return;
@@ -1450,7 +1444,7 @@ class CoreService {
     }
     if (freed && !_bindRetryUsed) {
       _bindRetryUsed = true;
-      _lastError = '已回收占着端口 $port 的旧 sing-box 进程，正在重新启动…';
+      _lastError = trf('已回收占着端口 {0} 的旧 sing-box 进程，正在重新启动…', [port]);
       // stopVpn 那一下把状态翻成 stopped 了，这里钉回 error，
       // 不然这句恢复提示界面上看不见。
       _status = CoreStatus.error;
@@ -1458,17 +1452,15 @@ class CoreService {
       try {
         await start(isRetry: true);
       } catch (e) {
-        _lastError = '重新启动失败：$e';
+        _lastError = trf('重新启动失败：{0}', [e]);
         _status = CoreStatus.error;
         _statusController.add(_status);
       }
       return;
     }
     _lastError = freed
-        ? '已回收占着端口 $port 的旧 sing-box 进程，请再点一次开关启动。'
-        : '端口 $port 被旧版 sing-box（PID ${owner.pid}）占着，自动回收失败：'
-            '请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。'
-            '（原始报错：$rawError）';
+        ? trf('已回收占着端口 {0} 的旧 sing-box 进程，请再点一次开关启动。', [port])
+        : trf('端口 {0} 被旧版 sing-box（PID {1}）占着，自动回收失败：请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。（原始报错：{2}）', [port, owner.pid, rawError]);
     _status = CoreStatus.error;
     _statusController.add(_status);
   }
@@ -1556,9 +1548,7 @@ class CoreService {
       } else if (_proxyDnsEverOk && _blackoutAt == null) {
         _blackoutAt = DateTime.now();
         blackoutMark =
-            '疑似黑断 ${_blackoutAt!.hour.toString().padLeft(2, '0')}:'
-            '${_blackoutAt!.minute.toString().padLeft(2, '0')}:'
-            '${_blackoutAt!.second.toString().padLeft(2, '0')}';
+            trf('疑似黑断 {0}:{1}:{2}', [_blackoutAt!.hour.toString().padLeft(2, '0'), _blackoutAt!.minute.toString().padLeft(2, '0'), _blackoutAt!.second.toString().padLeft(2, '0')]);
       }
       // 按 chain 首元（叶子出站）聚合连接数与累计流量。
       final byOutbound = <String, _OutboundAggregate>{};
@@ -1573,13 +1563,11 @@ class CoreService {
         agg.download += entry.download;
       }
       final outboundText = byOutbound.isEmpty
-          ? '无连接'
+          ? tr('无连接')
           : byOutbound.entries
                 .map(
                   (e) =>
-                      '${e.key}：${e.value.count}条 '
-                      '↑${_formatBytes(e.value.upload)} '
-                      '↓${_formatBytes(e.value.download)}',
+                      trf('{0}：{1}条 ↑{2} ↓{3}', [e.key, e.value.count, _formatBytes(e.value.upload), _formatBytes(e.value.download)]),
                 )
                 .join('；');
       // 0.1.10 TUN 证据：只看入站类型 tun 的流（App 经 TUN 来的
@@ -1606,21 +1594,10 @@ class CoreService {
         if (entry.upload > 0 && entry.download == 0) tunUploadOnly++;
       }
       final tunText = tunTcp.count + tunUdp.count == 0
-          ? 'TUN 无连接'
-          : 'TUN tcp：${tunTcp.count}条 '
-              '↑${_formatBytes(tunTcp.upload)} '
-              '↓${_formatBytes(tunTcp.download)}'
-              '；udp：${tunUdp.count}条 '
-              '↑${_formatBytes(tunUdp.upload)} '
-              '↓${_formatBytes(tunUdp.download)}'
-              '；只发不收：$tunUploadOnly条';
+          ? tr('TUN 无连接')
+          : trf('TUN tcp：{0}条 ↑{1} ↓{2}；udp：{3}条 ↑{4} ↓{5}；只发不收：{6}条', [tunTcp.count, _formatBytes(tunTcp.upload), _formatBytes(tunTcp.download), tunUdp.count, _formatBytes(tunUdp.upload), _formatBytes(tunUdp.download), tunUploadOnly]);
       final row =
-          '+${rel}s 直连DNS ${_dnsText(directDns)} '
-          '| 代理DNS ${_dnsText(proxyDns)} '
-          '| 连接 ${entries.length}条 '
-          '| $outboundText'
-          '| $tunText'
-          '${blackoutMark == null ? '' : ' ｜ $blackoutMark'}';
+          trf('+{0}s 直连DNS {1} | 代理DNS {2} | 连接 {3}条 | {4}| {5}{6}', [rel, _dnsText(directDns), _dnsText(proxyDns), entries.length, outboundText, tunText, blackoutMark == null ? '' : ' ｜ $blackoutMark']);
       _timeline.add(row);
       while (_timeline.length > sampleMaxEntries) {
         _timeline.removeAt(0);
@@ -1629,7 +1606,7 @@ class CoreService {
       final rel = _sampleStartedAt == null
           ? '?'
           : DateTime.now().difference(_sampleStartedAt!).inSeconds.toString();
-      _timeline.add('+${rel}s 采样失败：$e');
+      _timeline.add(trf('+{0}s 采样失败：{1}', [rel, e]));
       while (_timeline.length > sampleMaxEntries) {
         _timeline.removeAt(0);
       }
@@ -1639,7 +1616,7 @@ class CoreService {
   }
 
   static String _dnsText(DnsQueryResult result) =>
-      result.ok ? '通过 ${result.latencyMs}ms' : '失败（${result.error}）';
+      result.ok ? trf('通过 {0}ms', [result.latencyMs]) : trf('失败（{0}）', [result.error]);
 
   static String _formatBytes(int bytes) {
     if (bytes < 1024) return '${bytes}B';

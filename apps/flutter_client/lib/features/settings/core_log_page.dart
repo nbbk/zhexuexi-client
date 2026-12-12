@@ -11,6 +11,7 @@ import '../../core/singbox_core.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
+import '../../l10n/l10n.dart';
 
 /// 运行日志页的级别过滤（0.1.75）。
 ///
@@ -20,8 +21,11 @@ enum CoreLogFilter {
   warning('警告'),
   error('错误');
 
-  const CoreLogFilter(this.label);
-  final String label;
+  const CoreLogFilter(this._label);
+  final String _label;
+
+  /// 过滤档显示名（随界面语言）。
+  String get label => tr(_label);
 
   bool accepts(CoreLogEntry entry) => switch (this) {
     CoreLogFilter.all => true,
@@ -177,13 +181,13 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
   Future<void> _copyVisible() async {
     final visible = _visibleEntries;
     if (visible.isEmpty) {
-      _showSnack('当前没有可复制的日志');
+      _showSnack(tr('当前没有可复制的日志'));
       return;
     }
     await Clipboard.setData(
       ClipboardData(text: visible.map((entry) => entry.formatted).join('\n')),
     );
-    _showSnack('已复制 ${visible.length} 行日志');
+    _showSnack(trf('已复制 {0} 行日志', [visible.length]));
   }
 
   void _showSnack(String message) {
@@ -194,23 +198,23 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
   }
 
   String get _statusText => switch (_status) {
-    CoreStatus.started => '核心运行中',
-    CoreStatus.starting => '核心正在连接',
-    CoreStatus.stopping => '核心正在断开',
-    CoreStatus.error => '核心连接失败',
-    CoreStatus.stopped => '核心未运行',
+    CoreStatus.started => tr('核心运行中'),
+    CoreStatus.starting => tr('核心正在连接'),
+    CoreStatus.stopping => tr('核心正在断开'),
+    CoreStatus.error => tr('核心连接失败'),
+    CoreStatus.stopped => tr('核心未运行'),
   };
 
   String get _emptyText {
     if (_filter != CoreLogFilter.all) {
-      return '当前筛选下暂无日志';
+      return tr('当前筛选下暂无日志');
     }
     return switch (_status) {
-      CoreStatus.started => '核心运行中，暂无日志',
-      CoreStatus.starting => '核心正在连接，日志稍后出现',
-      CoreStatus.stopping => '核心正在断开，暂无日志',
-      CoreStatus.error => '核心连接失败，暂无日志',
-      CoreStatus.stopped => '核心未运行，打开首页开关后这里会实时显示日志',
+      CoreStatus.started => tr('核心运行中，暂无日志'),
+      CoreStatus.starting => tr('核心正在连接，日志稍后出现'),
+      CoreStatus.stopping => tr('核心正在断开，暂无日志'),
+      CoreStatus.error => tr('核心连接失败，暂无日志'),
+      CoreStatus.stopped => tr('核心未运行，打开首页开关后这里会实时显示日志'),
     };
   }
 
@@ -230,30 +234,30 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
         child: CustomScrollView(
           slivers: [
             LiquidGlassSliverAppBar(
-              title: const Text('运行日志'),
+              title: Text(tr('运行日志')),
               actions: [
                 IconButton(
-                  tooltip: _paused ? '继续' : '暂停',
+                  tooltip: _paused ? tr('继续') : tr('暂停'),
                   onPressed: _togglePaused,
                   icon: AppIcon(
                     icon: _paused ? AppIcons.play : AppIcons.pause,
                   ),
                 ),
                 IconButton(
-                  tooltip: '清空显示',
+                  tooltip: tr('清空显示'),
                   onPressed: _clearDisplay,
-                  icon: const AppIcon(icon: AppIcons.trash),
+                  icon: AppIcon(icon: AppIcons.trash),
                 ),
                 IconButton(
-                  tooltip: '复制全部',
+                  tooltip: tr('复制全部'),
                   onPressed: _copyVisible,
-                  icon: const AppIcon(icon: AppIcons.copy),
+                  icon: AppIcon(icon: AppIcons.copy),
                 ),
               ],
               bottom: PreferredSize(
-                preferredSize: const Size.fromHeight(92),
+                preferredSize: Size.fromHeight(92),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
+                  padding: EdgeInsets.fromLTRB(
                     AppTokens.spacingMd,
                     0,
                     AppTokens.spacingMd,
@@ -274,11 +278,11 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
                           _jumpToBottomAfterFrame();
                         },
                       ),
-                      const SizedBox(height: AppTokens.spacingXs),
+                      SizedBox(height: AppTokens.spacingXs),
                       Text(
                         _paused
-                            ? '$_statusText · 已暂停${_pending.isEmpty ? '' : ' · ${_pending.length} 条新日志'}'
-                            : '$_statusText · 显示 ${visible.length} 行',
+                            ? trf('{0} · 已暂停{1}', [_statusText, _pending.isEmpty ? '' : trf(' · {0} 条新日志', [_pending.length])])
+                            : trf('{0} · 显示 {1} 行', [_statusText, visible.length]),
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: tokens.secondaryText,
                         ),
@@ -289,10 +293,10 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.all(AppTokens.spacingMd),
+              padding: EdgeInsets.all(AppTokens.spacingMd),
               sliver: SliverToBoxAdapter(
                 child: GlassCard(
-                  padding: const EdgeInsets.symmetric(
+                  padding: EdgeInsets.symmetric(
                     horizontal: AppTokens.spacingMd,
                     vertical: AppTokens.spacingSm,
                   ),
@@ -301,7 +305,7 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
                     child: visible.isEmpty
                         ? Center(
                             child: Padding(
-                              padding: const EdgeInsets.all(
+                              padding: EdgeInsets.all(
                                 AppTokens.spacingMd,
                               ),
                               child: Text(
@@ -313,7 +317,7 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
                           )
                         : ListView.builder(
                             controller: _scrollController,
-                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            padding: EdgeInsets.symmetric(vertical: 4),
                             itemCount: visible.length,
                             itemBuilder: (context, index) {
                               final entry = visible[index];

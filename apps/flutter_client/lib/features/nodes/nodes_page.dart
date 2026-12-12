@@ -24,6 +24,7 @@ import '../../widgets/node_info_dialog.dart';
 import 'node_detail_page.dart';
 import 'scan_page.dart';
 import 'subscriptions_page.dart';
+import '../../l10n/l10n.dart';
 
 /// 节点页：搜索框 + 分组 + 一键测速 / 自动选择 + 节点列表。
 ///
@@ -208,13 +209,13 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     final narrow = liquidGlassPageOwnsAppBar(context);
     // 搜索框（宽窄两路共用；窄屏展开时进 pinned 栏底，见下）。
     final searchField = Padding(
-      padding: const EdgeInsets.all(AppTokens.spacingMd),
+      padding: EdgeInsets.all(AppTokens.spacingMd),
       child: TextField(
         controller: _searchController,
         focusNode: _searchFocusNode,
-        decoration: const InputDecoration(
+        decoration: InputDecoration(
           prefixIcon: AppIcon(icon: AppIcons.search),
-          hintText: '搜索节点',
+          hintText: tr('搜索节点'),
           border: OutlineInputBorder(),
         ),
         onChanged: (value) => setState(() => _query = value.trim()),
@@ -259,7 +260,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               : structure.testing
               ? () {
                   ref.read(nodesProvider.notifier).cancelSpeedTest();
-                  _showSnack('已取消测速（在途的测完即停）');
+                  _showSnack(tr('已取消测速（在途的测完即停）'));
                 }
               : () async {
                   final ok = await ref
@@ -270,16 +271,16 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                     if (error != null) _showSnack(error);
                   }
                 },
-          icon: const AppIcon(icon: AppIcons.gauge, size: AppIconSize.xs),
+          icon: AppIcon(icon: AppIcons.gauge, size: AppIconSize.xs),
           label: Text(
             structure.testing
-                ? '取消测速 ${structure.tested}/${structure.total}'
-                : '一键测速',
+                ? trf('取消测速 {0}/{1}', [structure.tested, structure.total])
+                : tr('一键测速'),
             maxLines: 1,
             softWrap: false,
           ),
         ),
-        const SizedBox(width: 6),
+        SizedBox(width: 6),
         OutlinedButton.icon(
           style: compactButtonStyle,
           // 全部自动选择：延迟最低的可用节点；没测过先测一轮再选。
@@ -294,8 +295,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                       .autoSelect();
                   if (mounted) _afterAutoSelect(ok);
                 },
-          icon: const AppIcon(icon: AppIcons.sparkles, size: AppIconSize.xs),
-          label: const Text('全部自动选择', maxLines: 1, softWrap: false),
+          icon: AppIcon(icon: AppIcons.sparkles, size: AppIconSize.xs),
+          label: Text(tr('全部自动选择'), maxLines: 1, softWrap: false),
         ),
       ],
     );
@@ -304,7 +305,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     // 再点收起并清空搜索条件、恢复完整列表。
     final searchIconButton = IconButton(
       icon: AppIcon(icon: _searchExpanded ? AppIcons.x : AppIcons.search),
-      tooltip: _searchExpanded ? '关闭搜索' : '搜索节点',
+      tooltip: _searchExpanded ? tr('关闭搜索') : tr('搜索节点'),
       onPressed: _toggleSearch,
     );
     final topRow = Padding(
@@ -328,7 +329,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       if (hasNodes)
         TweenAnimationBuilder<double>(
           tween: Tween<double>(end: _speedHintVisible ? 1 : 0),
-          duration: const Duration(milliseconds: 300),
+          duration: Duration(milliseconds: 300),
           curve: Curves.easeInOut,
           builder: (context, t, child) => ClipRect(
             child: Align(
@@ -342,7 +343,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             child: IgnorePointer(
               ignoring: !_speedHintVisible,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(
+                padding: EdgeInsets.fromLTRB(
                   AppTokens.spacingMd,
                   AppTokens.spacingXs,
                   AppTokens.spacingMd,
@@ -368,13 +369,13 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       if (structure.notice != null)
         Container(
           width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(
+          margin: EdgeInsets.fromLTRB(
             AppTokens.spacingMd,
             AppTokens.spacingXs,
             AppTokens.spacingMd,
             0,
           ),
-          padding: const EdgeInsets.symmetric(
+          padding: EdgeInsets.symmetric(
             horizontal: AppTokens.spacingSm,
             vertical: AppTokens.spacingXs,
           ),
@@ -393,8 +394,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                 ),
               ),
               IconButton(
-                icon: const AppIcon(icon: AppIcons.x),
-                tooltip: '关闭提示',
+                icon: AppIcon(icon: AppIcons.x),
+                tooltip: tr('关闭提示'),
                 onPressed: () =>
                     ref.read(nodesProvider.notifier).dismissAddressNotice(),
               ),
@@ -406,13 +407,13 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       if (structure.speedError != null)
         Container(
           width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(
+          margin: EdgeInsets.fromLTRB(
             AppTokens.spacingMd,
             AppTokens.spacingXs,
             AppTokens.spacingMd,
             0,
           ),
-          padding: const EdgeInsets.symmetric(
+          padding: EdgeInsets.symmetric(
             horizontal: AppTokens.spacingSm,
             vertical: AppTokens.spacingXs,
           ),
@@ -432,7 +433,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         ),
       if (structure.reason != null)
         Padding(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             AppTokens.spacingMd,
             AppTokens.spacingXs,
             AppTokens.spacingMd,
@@ -627,7 +628,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         .refreshSubscription(groupKey);
     if (!mounted) return;
     setState(() => _refreshingGroups.remove(groupKey));
-    if (!ok) _showSnack('「$title」刷新失败，原因见列表');
+    if (!ok) _showSnack(trf('「{0}」刷新失败，原因见列表', [title]));
   }
 
   /// 测速口径提示文案（0.1.31）：两种口径——开关开着（或 Windows
@@ -645,20 +646,15 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     LatencyKind? speedKind, {
     required bool directFallback,
   }) {
-    const modes =
-        '测速走核心的真实端到端拨测（代理延迟）；开关关着时 '
-        'Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），'
-        '拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。';
+    final modes =
+        tr('测速走核心的真实端到端拨测（代理延迟）；开关关着时 Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。');
     if (testedAt == null) return modes;
     final kind = speedKind ?? LatencyKind.proxy;
     var text = kind == LatencyKind.direct
         ? directFallback
-              ? '上次测速 ${_formatTime(testedAt)} · 直连延迟'
-                    '（核心未启动，本次为直连测量，仅供参考；开开关、等核心启动后再测为代理延迟）。'
-              : '上次测速 ${_formatTime(testedAt)} · 直连延迟'
-                    '（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。'
-        : '上次测速 ${_formatTime(testedAt)} · 代理延迟'
-              '（走核心的真实端到端拨测）。';
+              ? trf('上次测速 {0} · 直连延迟（核心未启动，本次为直连测量，仅供参考；开开关、等核心启动后再测为代理延迟）。', [_formatTime(testedAt)])
+              : trf('上次测速 {0} · 直连延迟（开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟）。', [_formatTime(testedAt)])
+        : trf('上次测速 {0} · 代理延迟（走核心的真实端到端拨测）。', [_formatTime(testedAt)]);
     // 0.1.53：复用的组扫测结果要写明——几个是组扫测的、最老是
     // 多久前测的（口径 http，比现拨的 https 低约一个往返）。
     final reused = nodes
@@ -673,20 +669,19 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         }
       }
       text +=
-          '其中 ${reused.length} 个为核心后台组扫测结果'
-          '（最老 ${_staleAgoText(oldest)}测的，口径是 http，比现拨低约一个往返）。';
+          trf('其中 {0} 个为核心后台组扫测结果（最老 {1}测的，口径是 http，比现拨低约一个往返）。', [reused.length, _staleAgoText(oldest)]);
     }
     final failed = nodes.where((n) => n.latencyFailed).toList();
     if (failed.isNotEmpty) {
       final byReason = <String, int>{};
       for (final node in failed) {
-        final reason = node.latencyFailureReason ?? '测速失败';
+        final reason = node.latencyFailureReason ?? tr('测速失败');
         byReason[reason] = (byReason[reason] ?? 0) + 1;
       }
       final parts = byReason.entries
-          .map((e) => '${e.value} 个${e.key}')
+          .map((e) => trf('{0} 个{1}', [e.value, e.key]))
           .join('、');
-      text += '失败 ${failed.length} 个（$parts）。';
+      text += trf('失败 {0} 个（{1}）。', [failed.length, parts]);
     }
     return text;
   }
@@ -705,7 +700,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       _showSnack(result.error!);
     } else {
       field.clear();
-      _showSnack(result.message ?? '已添加');
+      _showSnack(result.message ?? tr('已添加'));
     }
   }
 
@@ -722,7 +717,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     if (pasted) {
       focusNode.requestFocus();
     } else {
-      _showSnack('剪贴板是空的，先复制链接再粘贴');
+      _showSnack(tr('剪贴板是空的，先复制链接再粘贴'));
     }
   }
 
@@ -736,7 +731,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     if (scanned == null || scanned.trim().isEmpty || !mounted) return;
     final result = await handleContent(ref, scanned);
     if (!mounted) return;
-    _showSnack(result.error ?? result.message ?? '已添加');
+    _showSnack(result.error ?? result.message ?? tr('已添加'));
   }
 
   /// 添加单个节点：粘贴一条节点链接，或点扫码扫节点/订阅二维码。
@@ -757,11 +752,11 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               return;
             }
             Navigator.pop(dialogContext);
-            if (mounted) _showSnack(result.message ?? '已添加');
+            if (mounted) _showSnack(result.message ?? tr('已添加'));
           }
 
           return AlertDialog(
-            title: const Text('添加节点'),
+            title: Text(tr('添加节点')),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -771,8 +766,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                     Expanded(
                       child: TextField(
                         controller: controller,
-                        decoration: const InputDecoration(
-                          hintText: '粘贴一条节点链接，如 vless://…',
+                        decoration: InputDecoration(
+                          hintText: tr('粘贴一条节点链接，如 vless://…'),
                           border: OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.url,
@@ -783,20 +778,20 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                         autofocus: true,
                       ),
                     ),
-                    const SizedBox(width: AppTokens.spacingSm),
+                    SizedBox(width: AppTokens.spacingSm),
                     OutlinedButton(
                       onPressed: () async {
                         final pasted = await pasteClipboardInto(controller);
                         if (!pasted) {
-                          setDialogState(() => error = '剪贴板是空的，先复制链接再粘贴');
+                          setDialogState(() => error = tr('剪贴板是空的，先复制链接再粘贴'));
                         }
                       },
-                      child: const Text('粘贴'),
+                      child: Text(tr('粘贴')),
                     ),
                   ],
                 ),
                 if (error != null) ...[
-                  const SizedBox(height: AppTokens.spacingXs),
+                  SizedBox(height: AppTokens.spacingXs),
                   Text(
                     error!,
                     style: TextStyle(
@@ -812,16 +807,16 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                   Navigator.pop(dialogContext);
                   await _openScan();
                 },
-                icon: const AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
-                label: const Text('扫码'),
+                icon: AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
+                label: Text(tr('扫码')),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('取消'),
+                child: Text(tr('取消')),
               ),
               FilledButton(
                 onPressed: () => submit(controller.text),
-                child: const Text('添加'),
+                child: Text(tr('添加')),
               ),
             ],
           );
@@ -848,13 +843,13 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   ) {
     return switch (status) {
       NodesStatus.initial => _buildBindForm(),
-      NodesStatus.loading => const Center(
+      NodesStatus.loading => Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             CircularProgressIndicator(),
             SizedBox(height: AppTokens.spacingSm),
-            Text('正在拉取订阅…'),
+            Text(tr('正在拉取订阅…')),
           ],
         ),
       ),
@@ -893,12 +888,12 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       NodesStatus.initial => [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.all(AppTokens.spacingMd),
+            padding: EdgeInsets.all(AppTokens.spacingMd),
             child: Column(children: _bindFormChildren()),
           ),
         ),
       ],
-      NodesStatus.loading => const [
+      NodesStatus.loading => [
         SliverFillRemaining(
           child: Center(
             child: Column(
@@ -906,7 +901,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               children: [
                 CircularProgressIndicator(),
                 SizedBox(height: AppTokens.spacingSm),
-                Text('正在拉取订阅…'),
+                Text(tr('正在拉取订阅…')),
               ],
             ),
           ),
@@ -915,7 +910,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       NodesStatus.error => [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.all(AppTokens.spacingMd),
+            padding: EdgeInsets.all(AppTokens.spacingMd),
             child: Column(
               children: _errorChildren(errorMessage, nodes.isEmpty),
             ),
@@ -926,7 +921,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         if (failedCount > 0)
           SliverToBoxAdapter(child: _buildFailedBanner(failedCount)),
         if (filtered.isEmpty)
-          const SliverFillRemaining(child: Center(child: Text('没有符合条件的节点')))
+          SliverFillRemaining(child: Center(child: Text(tr('没有符合条件的节点'))))
         else
           ..._buildSubscriptionSlivers(filtered),
       ],
@@ -938,14 +933,14 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     final colorScheme = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(
+      padding: EdgeInsets.symmetric(
         horizontal: AppTokens.spacingMd,
         vertical: AppTokens.spacingXs,
       ),
       // 解析失败提示条：错误色浅底，文字走错误色。
       color: colorScheme.error.withValues(alpha: 0.08),
       child: Text(
-        '解析失败 $failedCount 个节点（已跳过，其余节点正常）',
+        trf('解析失败 {0} 个节点（已跳过，其余节点正常）', [failedCount]),
         style: TextStyle(color: colorScheme.error),
       ),
     );
@@ -955,7 +950,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 窄屏时固定在 CustomScrollView 下面，只在 loaded 态出现）。
   Widget _buildBottomRow(List<Node> nodes, DateTime? lastUpdated) {
     return Padding(
-      padding: const EdgeInsets.symmetric(
+      padding: EdgeInsets.symmetric(
         horizontal: AppTokens.spacingMd,
         vertical: AppTokens.spacingXs,
       ),
@@ -963,8 +958,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         children: [
           Expanded(
             child: Text(
-              '共 ${nodes.length} 个节点'
-              '${lastUpdated != null ? ' · 上次更新 ${_formatTime(lastUpdated)}' : ''}',
+              trf('共 {0} 个节点{1}', [nodes.length, lastUpdated != null ? trf(' · 上次更新 {0}', [_formatTime(lastUpdated)]) : '']),
               style: TextStyle(
                 fontSize: 12,
                 color: appThemeTokensOf(context).secondaryText,
@@ -973,10 +967,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           ),
           TextButton(
             onPressed: () => ref.read(nodesProvider.notifier).refresh(),
-            child: const Text('刷新'),
+            child: Text(tr('刷新')),
           ),
-          TextButton(onPressed: _showAddNodeDialog, child: const Text('添加节点')),
-          TextButton(onPressed: _openSubscriptions, child: const Text('管理订阅')),
+          TextButton(onPressed: _showAddNodeDialog, child: Text(tr('添加节点'))),
+          TextButton(onPressed: _openSubscriptions, child: Text(tr('管理订阅'))),
         ],
       ),
     );
@@ -996,12 +990,12 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 未绑定表单的内容（宽窄两路共用；窄屏时进 SliverToBoxAdapter）。
   List<Widget> _bindFormChildren() {
     return [
-      const Text(
-        '绑定订阅后这里会列出节点',
+      Text(
+        tr('绑定订阅后这里会列出节点'),
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 16),
       ),
-      const SizedBox(height: AppTokens.spacingMd),
+      SizedBox(height: AppTokens.spacingMd),
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1009,8 +1003,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             child: TextField(
               controller: _linkController,
               focusNode: _linkFocusNode,
-              decoration: const InputDecoration(
-                hintText: '粘贴订阅链接或单条节点链接',
+              decoration: InputDecoration(
+                hintText: tr('粘贴订阅链接或单条节点链接'),
                 border: OutlineInputBorder(),
               ),
               // 链接是 URL：键盘给 URL 布局；点“粘贴”按钮直接读剪贴板
@@ -1022,30 +1016,30 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               minLines: 1,
             ),
           ),
-          const SizedBox(width: AppTokens.spacingSm),
+          SizedBox(width: AppTokens.spacingSm),
           OutlinedButton(
             onPressed: () => _pasteInto(_linkController, _linkFocusNode),
-            child: const Text('粘贴'),
+            child: Text(tr('粘贴')),
           ),
         ],
       ),
-      const SizedBox(height: AppTokens.spacingSm),
-      FilledButton(onPressed: _submitPastedLink, child: const Text('添加')),
-      const SizedBox(height: AppTokens.spacingXs),
+      SizedBox(height: AppTokens.spacingSm),
+      FilledButton(onPressed: _submitPastedLink, child: Text(tr('添加'))),
+      SizedBox(height: AppTokens.spacingXs),
       OutlinedButton.icon(
         onPressed: _openScan,
-        icon: const AppIcon(icon: AppIcons.scan),
-        label: const Text('扫码添加'),
+        icon: AppIcon(icon: AppIcons.scan),
+        label: Text(tr('扫码添加')),
       ),
-      const SizedBox(height: AppTokens.spacingXs),
+      SizedBox(height: AppTokens.spacingXs),
       OutlinedButton.icon(
         onPressed: _openSubscriptions,
-        icon: const AppIcon(icon: AppIcons.layers),
-        label: const Text('管理订阅'),
+        icon: AppIcon(icon: AppIcons.layers),
+        label: Text(tr('管理订阅')),
       ),
-      const SizedBox(height: AppTokens.spacingXs),
+      SizedBox(height: AppTokens.spacingXs),
       Text(
-        '链接只存本机，令牌进系统密钥库，不会明文保存。',
+        tr('链接只存本机，令牌进系统密钥库，不会明文保存。'),
         textAlign: TextAlign.center,
         style: TextStyle(
           fontSize: 12,
@@ -1066,26 +1060,26 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   List<Widget> _errorChildren(String? errorMessage, bool noNodes) {
     return [
       Text(
-        errorMessage ?? '拉取失败',
+        errorMessage ?? tr('拉取失败'),
         textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 16),
+        style: TextStyle(fontSize: 16),
       ),
-      const SizedBox(height: AppTokens.spacingMd),
+      SizedBox(height: AppTokens.spacingMd),
       FilledButton(
         onPressed: () => ref.read(nodesProvider.notifier).refresh(),
-        child: const Text('重新拉取'),
+        child: Text(tr('重新拉取')),
       ),
-      const SizedBox(height: AppTokens.spacingXs),
+      SizedBox(height: AppTokens.spacingXs),
       OutlinedButton.icon(
         onPressed: _openSubscriptions,
-        icon: const AppIcon(icon: AppIcons.layers),
-        label: const Text('管理订阅'),
+        icon: AppIcon(icon: AppIcons.layers),
+        label: Text(tr('管理订阅')),
       ),
       // 绑定失败也可能落到这里：留粘贴入口，不用回退到别的页。
       if (noNodes) ...[
-        const SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
-        const Text('或重新粘贴订阅链接：', textAlign: TextAlign.center),
-        const SizedBox(height: AppTokens.spacingXs),
+        SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
+        Text(tr('或重新粘贴订阅链接：'), textAlign: TextAlign.center),
+        SizedBox(height: AppTokens.spacingXs),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1093,8 +1087,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               child: TextField(
                 controller: _errorLinkController,
                 focusNode: _errorLinkFocusNode,
-                decoration: const InputDecoration(
-                  hintText: '粘贴订阅链接或单条节点链接',
+                decoration: InputDecoration(
+                  hintText: tr('粘贴订阅链接或单条节点链接'),
                   border: OutlineInputBorder(),
                 ),
                 keyboardType: TextInputType.url,
@@ -1104,18 +1098,18 @@ class _NodesPageState extends ConsumerState<NodesPage> {
                 minLines: 1,
               ),
             ),
-            const SizedBox(width: AppTokens.spacingSm),
+            SizedBox(width: AppTokens.spacingSm),
             OutlinedButton(
               onPressed: () =>
                   _pasteInto(_errorLinkController, _errorLinkFocusNode),
-              child: const Text('粘贴'),
+              child: Text(tr('粘贴')),
             ),
           ],
         ),
-        const SizedBox(height: AppTokens.spacingSm),
+        SizedBox(height: AppTokens.spacingSm),
         FilledButton(
           onPressed: () => _submitPastedLink(_errorLinkController),
-          child: const Text('添加'),
+          child: Text(tr('添加')),
         ),
       ],
     ];
@@ -1133,7 +1127,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         if (failedCount > 0) _buildFailedBanner(failedCount),
         Expanded(
           child: filtered.isEmpty
-              ? const Center(child: Text('没有符合条件的节点'))
+              ? Center(child: Text(tr('没有符合条件的节点')))
               : CustomScrollView(
                   // 列表缓存区 500px，滚动少白屏；结构签名作 key，
                   // 节点集合变化时列表整体重建。
@@ -1193,7 +1187,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 订阅名——同名不同订阅分属两组，组头标题会相同，这是按订阅
   /// 分组的正常结果（id 不同、名字可以相同）。
   String _subscriptionGroupTitle(String groupKey) {
-    if (groupKey.isEmpty) return '未分组';
+    if (groupKey.isEmpty) return tr('未分组');
     // 标题要取订阅名而不是 id：先从组内节点里找订阅名，
     // 找不到（只有 id）时回落 id 本身。
     final name = _groupNames[groupKey];
@@ -1355,7 +1349,7 @@ class _GroupHeader extends ConsumerWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           AppTokens.spacingMd,
           AppTokens.spacingSm,
           AppTokens.spacingMd,
@@ -1366,33 +1360,33 @@ class _GroupHeader extends ConsumerWidget {
             // 折叠时箭头朝右，展开时朝下（chevronRight 转 90°）。
             Transform.rotate(
               angle: expanded ? math.pi / 2 : 0,
-              child: const AppIcon(
+              child: AppIcon(
                 icon: AppIcons.chevronRight,
                 size: AppIconSize.sm,
               ),
             ),
-            const SizedBox(width: 4),
+            SizedBox(width: 4),
             Expanded(
               child: Text(
                 '$title（$count）',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.bold),
+                style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
             if (refreshable)
               TextButton(
                 onPressed: (refreshing || testingAny) ? null : onRefreshGroup,
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: EdgeInsets.symmetric(horizontal: 8),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const AppIcon(icon: AppIcons.refresh, size: AppIconSize.sm),
-                    const SizedBox(width: 4),
-                    Text(refreshing ? '更新中…' : '更新'),
+                    AppIcon(icon: AppIcons.refresh, size: AppIconSize.sm),
+                    SizedBox(width: 4),
+                    Text(refreshing ? tr('更新中…') : tr('更新')),
                   ],
                 ),
               ),
@@ -1400,18 +1394,18 @@ class _GroupHeader extends ConsumerWidget {
               onPressed: (testingAny || refreshing) ? null : onTestGroup,
               onLongPress: (testingAny || refreshing) ? null : onRetestGroup,
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: Text(testingGroup ? '测速中…' : '测速'),
+              child: Text(testingGroup ? tr('测速中…') : tr('测速')),
             ),
             TextButton(
               onPressed: (testingAny || refreshing) ? null : onAutoSelectGroup,
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: Text(autoSelectingGroup ? '选择中…' : '自动选择'),
+              child: Text(autoSelectingGroup ? tr('选择中…') : tr('自动选择')),
             ),
           ],
         ),
@@ -1537,7 +1531,7 @@ class _NodeRow extends ConsumerWidget {
             child: AnimatedContainer(
               duration: AppMotion.state,
               // 卡片横向内边距 8（圆圈往左靠，给名称留足空间）。
-              padding: const EdgeInsets.symmetric(
+              padding: EdgeInsets.symmetric(
                 horizontal: AppTokens.spacingXs,
                 vertical: 6,
               ),
@@ -1558,9 +1552,9 @@ class _NodeRow extends ConsumerWidget {
                   // 节点。内层 InkWell 手势优先于行的 InkWell（与延迟
                   // 芯片、铅笔按钮同款做法），点圆圈不选中。
                   Tooltip(
-                    message: '查看节点详情',
+                    message: tr('查看节点详情'),
                     child: InkWell(
-                      customBorder: const CircleBorder(),
+                      customBorder: CircleBorder(),
                       onTap: () => _showNodeInfo(context, node),
                       child: Container(
                         width: 44,
@@ -1586,7 +1580,7 @@ class _NodeRow extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: AppTokens.spacingXs),
+                  SizedBox(width: AppTokens.spacingXs),
                   Expanded(
                     // 名称单行硬截断（0.1.61 纠正：截断到哪就是哪，不加
                     // 省略号——省略号本身也占空间；不折行、不挤占行高，
@@ -1607,7 +1601,7 @@ class _NodeRow extends ConsumerWidget {
                   // `-v6-`）在名字后挂一个小标记，v4 节点没有。
                   if (isIPv6Node(node))
                     Container(
-                      padding: const EdgeInsets.symmetric(
+                      padding: EdgeInsets.symmetric(
                         horizontal: 5,
                         vertical: 1,
                       ),
@@ -1630,7 +1624,7 @@ class _NodeRow extends ConsumerWidget {
                   // 0.1.69：出口 v6 徽标（“出口✓/✗”）已从行里去掉，
                   // 腾出的宽度给节点名；出口信息点左边的协议圆圈
                   // 看详情（NodeInfoDialog 里有“IPv6 出口”与出口 IP）。
-                  const SizedBox(width: AppTokens.spacingXs),
+                  SizedBox(width: AppTokens.spacingXs),
                   // 延迟芯片可点：点一下只测这一个节点（测速中转圈）。
                   // 行本身的 InkWell 是选中节点；芯片是内层 InkWell，
                   // 点芯片只测速、不选中（手势仲裁内层优先）。
@@ -1686,29 +1680,29 @@ Future<void> _showNodeMenu(
         title: null,
         isDivider: false,
         value: 'edit',
-        label: '编辑',
-        key: const ValueKey('node-menu-edit'),
+        label: tr('编辑'),
+        key: ValueKey('node-menu-edit'),
       ),
       (
         title: null,
         isDivider: false,
         value: 'speed',
-        label: '测速',
-        key: const ValueKey('node-menu-speed'),
+        label: tr('测速'),
+        key: ValueKey('node-menu-speed'),
       ),
       (
         title: null,
         isDivider: false,
         value: 'delete',
-        label: '删除',
-        key: const ValueKey('node-menu-delete'),
+        label: tr('删除'),
+        key: ValueKey('node-menu-delete'),
       ),
       (
         title: null,
         isDivider: false,
         value: 'copy',
-        label: '复制链接',
-        key: const ValueKey('node-menu-copy'),
+        label: tr('复制链接'),
+        key: ValueKey('node-menu-copy'),
       ),
     ],
   );
@@ -1735,22 +1729,22 @@ Future<void> _showNodeMenu(
 Future<void> _deleteNode(BuildContext context, WidgetRef ref, Node node) async {
   if (node.subscriptionId != SingleNodeStore.singleNodesId) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('订阅里的节点不能单独删除，删订阅请去订阅页操作')));
+        .showSnackBar(SnackBar(content: Text(tr('订阅里的节点不能单独删除，删订阅请去订阅页操作'))));
     return;
   }
   final ok = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('删除这个节点？'),
-      content: Text('删除后「${node.name}」不再显示。'),
+      title: Text(tr('删除这个节点？')),
+      content: Text(trf('删除后「{0}」不再显示。', [node.name])),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('删除'),
+          child: Text(tr('删除')),
         ),
       ],
     ),
@@ -1759,7 +1753,7 @@ Future<void> _deleteNode(BuildContext context, WidgetRef ref, Node node) async {
   final removed = await ref.read(nodesProvider.notifier).removeSingleNode(node);
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(removed ? '已删除「${node.name}」' : '删除失败')),
+    SnackBar(content: Text(removed ? trf('已删除「{0}」', [node.name]) : tr('删除失败'))),
   );
 }
 
@@ -1770,25 +1764,25 @@ Future<void> _copyNodeLink(BuildContext context, Node node) async {
   final link = buildNodeLink(node);
   if (link == null) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('这个节点不支持复制链接')));
+        .showSnackBar(SnackBar(content: Text(tr('这个节点不支持复制链接'))));
     return;
   }
   await Clipboard.setData(ClipboardData(text: link));
   if (!context.mounted) return;
   ScaffoldMessenger.of(context)
-      .showSnackBar(const SnackBar(content: Text('已复制')));
+      .showSnackBar(SnackBar(content: Text(tr('已复制'))));
 }
 
 /// 过期延迟的 tooltip 文案（0.1.25）：“X分钟前 / X小时前 / X天前”。
 /// 时间为 null（理论上到不了这里，防御一下）时只写“之前”。
 String _staleAgoText(DateTime? at) {
-  if (at == null) return '之前';
+  if (at == null) return tr('之前');
   final minutes = DateTime.now().difference(at).inMinutes;
-  if (minutes < 1) return '刚才';
-  if (minutes < 60) return '$minutes分钟前';
+  if (minutes < 1) return tr('刚才');
+  if (minutes < 60) return trf('{0}分钟前', [minutes]);
   final hours = minutes ~/ 60;
-  if (hours < 24) return '$hours小时前';
-  return '${hours ~/ 24}天前';
+  if (hours < 24) return trf('{0}小时前', [hours]);
+  return trf('{0}天前', [hours ~/ 24]);
 }
 
 /// 延迟芯片（可点）：点一下只测这一个节点。
@@ -1852,7 +1846,7 @@ class _LatencyChip extends ConsumerWidget {
       Theme.of(context).brightness,
     );
     final content = testingThis
-        ? const SizedBox(
+        ? SizedBox(
             width: 14,
             height: 14,
             child: CircularProgressIndicator(strokeWidth: 2),
@@ -1879,30 +1873,27 @@ class _LatencyChip extends ConsumerWidget {
             ),
           )
         : Text(
-            '未测速',
+            tr('未测速'),
             style: TextStyle(
               fontSize: 12,
               color: appThemeTokensOf(context).secondaryText,
             ),
           );
     final tooltip = testingThis
-        ? '正在测速…'
+        ? tr('正在测速…')
         : latencyMs != null
         ? stale
-              ? '${_staleAgoText(latencyAt)}测的延迟（已过期），点一下重测'
+              ? trf('{0}测的延迟（已过期），点一下重测', [_staleAgoText(latencyAt)])
               : latencyFromGroupHistory
-              ? '组扫测结果：核心后台每 5 分钟测一次，'
-                    '${_staleAgoText(latencyAt)}测的（口径是 http，'
-                    '比现拨低约一个往返）；点一下只测这一个节点'
+              ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点', [_staleAgoText(latencyAt)])
               : latencyKind == LatencyKind.direct
-              ? '直连延迟：开关未开时直连 TCP 握手量的，仅供参考；'
-                    '开开关后再测为代理延迟'
-              : '代理延迟：走核心的真实端到端拨测'
+              ? tr('直连延迟：开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟')
+              : tr('代理延迟：走核心的真实端到端拨测')
         : failed
         ? failureReason != null
-              ? '测速失败：$failureReason，点一下重测'
-              : '测速失败，点一下重测'
-        : '点一下只测这一个节点';
+              ? trf('测速失败：{0}，点一下重测', [failureReason])
+              : tr('测速失败，点一下重测')
+        : tr('点一下只测这一个节点');
     return Tooltip(
       message: tooltip,
       child: InkWell(

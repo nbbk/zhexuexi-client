@@ -40,6 +40,7 @@ import '../../services/remote_config_service.dart';
 import '../../services/routing_mode_notifier.dart';
 import '../../services/settings_notifier.dart';
 import '../../services/theme_notifier.dart';
+import '../../l10n/l10n.dart';
 
 /// 设置页（0.1.72 按用户参照图分区）：分区标题小字在上、下面一组
 /// 玻璃卡装该区所有行，区与区之间留白；原来「常用＋高级折叠」两层
@@ -114,7 +115,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (selected.isEmpty) return;
     final next = RoutingMode.fromStorage(selected.first);
     final ok = await ref.read(routingModeProvider.notifier).setMode(next);
-    if (!ok && mounted) _showSnack('切换失败，已保持原模式');
+    if (!ok && mounted) _showSnack(tr('切换失败，已保持原模式'));
   }
 
   /// TUN 开关：先记偏好，再把新值写进配置（有节点时；没节点时只记
@@ -129,7 +130,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final nodesState = ref.read(nodesProvider);
     if (nodesState.nodes.isEmpty) {
       if (mounted) {
-        _showSnack(value ? 'TUN 已开启，下次启动核心时生效' : 'TUN 已关闭，下次启动核心时生效');
+        _showSnack(value ? tr('TUN 已开启，下次启动核心时生效') : tr('TUN 已关闭，下次启动核心时生效'));
       }
       return;
     }
@@ -154,7 +155,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
     if (!result.ok && mounted) {
       await settings.setTun(prev);
-      _showSnack('TUN 切换失败，已保持原设置');
+      _showSnack(tr('TUN 切换失败，已保持原设置'));
     }
   }
 
@@ -173,7 +174,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!mounted) return;
     if (!ok) {
       await settings.setEgressPreference(prev);
-      _showSnack('出口优先切换失败，已保持原设置');
+      _showSnack(tr('出口优先切换失败，已保持原设置'));
     }
   }
 
@@ -189,11 +190,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!mounted) return;
     if (!ok) {
       await notifier.setEnabled(prev);
-      _showSnack('局域网代理切换失败，已保持原设置');
+      _showSnack(tr('局域网代理切换失败，已保持原设置'));
       return;
     }
     if (ref.read(nodesProvider).nodes.isEmpty) {
-      _showSnack(value ? '局域网代理已开启，下次启动核心时生效' : '局域网代理已关闭，下次启动核心时生效');
+      _showSnack(value ? tr('局域网代理已开启，下次启动核心时生效') : tr('局域网代理已关闭，下次启动核心时生效'));
     }
   }
 
@@ -211,7 +212,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final ok = await rebuildConfigWithCurrentSettings(ref);
     if (!ok && mounted) {
       await revert();
-      _showSnack('保存失败，已保持原设置');
+      _showSnack(tr('保存失败，已保持原设置'));
     }
   }
 
@@ -286,11 +287,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               onPressed: () {
                 controller.text = LanProxyNotifier.generatePassword();
               },
-              child: const Text('随机生成'),
+              child: Text(tr('随机生成')),
             ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () async {
@@ -300,7 +301,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 Navigator.of(dialogContext).pop();
               }
             },
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -314,12 +315,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final lan = ref.read(lanProxyProvider);
     final lanIp = ref.read(lanIpProvider).valueOrNull;
     // 地址没拿到时步骤里用“本机局域网地址”占位，仍能照着走。
-    final host = lanIp ?? '本机局域网地址';
+    final host = lanIp ?? tr('本机局域网地址');
     // 0.1.62：走液态玻璃弹窗（showAppDialog），不用裸 showDialog。
     await showAppDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('局域网代理怎么用'),
+        title: Text(tr('局域网代理怎么用')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -327,53 +328,46 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             children: [
               Text(
                 lanIp == null
-                    ? '当前地址：还没拿到局域网地址，请确认已连 Wi-Fi'
-                    : '当前地址：$lanIp:${lan.port}',
+                    ? tr('当前地址：还没拿到局域网地址，请确认已连 Wi-Fi')
+                    : trf('当前地址：{0}:{1}', [lanIp, lan.port]),
               ),
-              Text('用户名：${lan.username}'),
-              const Text('密码：见下方局域网代理设置里的密码栏，可以改。'),
-              const SizedBox(height: 12),
-              const Text(
+              Text(trf('用户名：{0}', [lan.username])),
+              Text(tr('密码：见下方局域网代理设置里的密码栏，可以改。')),
+              SizedBox(height: 12),
+              Text(
                 'iPhone',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               Text(
-                '设置 → 无线局域网 → 点当前 Wi-Fi 后的 ⓘ → 配置代理 → 手动 → '
-                '服务器填 $host，端口填 ${lan.port} → 打开“鉴定”，填用户名和密码。',
+                trf('设置 → 无线局域网 → 点当前 Wi-Fi 后的 ⓘ → 配置代理 → 手动 → 服务器填 {0}，端口填 {1} → 打开“鉴定”，填用户名和密码。', [host, lan.port]),
               ),
-              const SizedBox(height: 8),
-              const Text('安卓', style: TextStyle(fontWeight: FontWeight.bold)),
+              SizedBox(height: 8),
+              Text(tr('安卓'), style: TextStyle(fontWeight: FontWeight.bold)),
               Text(
-                '设置 → WLAN → 长按当前网络 → 修改网络 → 高级选项 → 代理 → 手动 → '
-                '主机名填 $host，端口填 ${lan.port}；有的系统没有鉴权输入框。',
+                trf('设置 → WLAN → 长按当前网络 → 修改网络 → 高级选项 → 代理 → 手动 → 主机名填 {0}，端口填 {1}；有的系统没有鉴权输入框。', [host, lan.port]),
               ),
-              const SizedBox(height: 8),
-              const Text(
+              SizedBox(height: 8),
+              Text(
                 'Windows',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               Text(
-                '设置 → 网络和 Internet → 代理 → 手动设置代理 → 开 → '
-                '地址填 $host，端口填 ${lan.port}。',
+                trf('设置 → 网络和 Internet → 代理 → 手动设置代理 → 开 → 地址填 {0}，端口填 {1}。', [host, lan.port]),
               ),
-              const SizedBox(height: 8),
-              const Text(
+              SizedBox(height: 8),
+              Text(
                 'macOS',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               Text(
-                '系统设置 → Wi-Fi → 详情 → 代理 → 手动配置代理 → '
-                '网页代理(HTTP)与安全网页代理(HTTPS)都填“$host:${lan.port}”，'
-                '勾选“代理服务器要求密码”，填用户名和密码。',
+                trf('系统设置 → Wi-Fi → 详情 → 代理 → 手动配置代理 → 网页代理(HTTP)与安全网页代理(HTTPS)都填“{0}:{1}”，勾选“代理服务器要求密码”，填用户名和密码。', [host, lan.port]),
               ),
-              const SizedBox(height: 12),
-              const Text(
-                '注意：地址是本机当前局域网地址，换 Wi-Fi 或重连后变了，'
-                '要按首页显示的新地址改。',
+              SizedBox(height: 12),
+              Text(
+                tr('注意：地址是本机当前局域网地址，换 Wi-Fi 或重连后变了，要按首页显示的新地址改。'),
               ),
-              const Text(
-                '主开关必须开着（已连接）才有流量；刚开局域网代理要重启一次核心'
-                '才生效（主开关关一下再开）。',
+              Text(
+                tr('主开关必须开着（已连接）才有流量；刚开局域网代理要重启一次核心才生效（主开关关一下再开）。'),
               ),
             ],
           ),
@@ -381,7 +375,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
+            child: Text(tr('知道了')),
           ),
         ],
       ),
@@ -391,9 +385,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   /// 分应用代理的副标题（0.1.41）：按三态显示——关闭：全部应用走
   /// 代理；白名单：仅 N 个应用走代理；黑名单：除 N 个应用外走代理。
   String _perAppProxySubtitleText(PerAppProxyState proxy) {
-    if (!proxy.enabled) return '全部应用走代理';
-    if (proxy.mode == 2) return '除 ${proxy.selected.length} 个应用外走代理';
-    return '仅 ${proxy.selected.length} 个应用走代理';
+    if (!proxy.enabled) return tr('全部应用走代理');
+    if (proxy.mode == 2) return trf('除 {0} 个应用外走代理', [proxy.selected.length]);
+    return trf('仅 {0} 个应用走代理', [proxy.selected.length]);
   }
 
   /// 更新通道的副标题（0.1.40）：只显示通道名与配置状态，不显示任何
@@ -411,21 +405,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final config = ref.read(remoteConfigProvider).config;
     switch (channel) {
       case UpdateChannel.auto:
-        return '阿里云 OSS → GitHub → 自家服务器';
+        return tr('阿里云 OSS → GitHub → 自家服务器');
       case UpdateChannel.oss:
         final source = OssUpdateSource(
           baseUrl: config.updateOssBaseUrl,
           versionPath: config.updateOssVersionPath,
         );
-        return source.enabled ? '已配置' : '未配置';
+        return source.enabled ? tr('已配置') : tr('未配置');
       case UpdateChannel.github:
-        return '可用';
+        return tr('可用');
       case UpdateChannel.selfHosted:
         final source = SelfHostedUpdateSource(
           baseUrl: config.updateServerBaseUrl,
           versionPath: config.updateVersionPath,
         );
-        return source.enabled ? '已配置' : '未配置';
+        return source.enabled ? tr('已配置') : tr('未配置');
     }
   }
 
@@ -438,7 +432,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final picked = await showAppDialog<UpdateChannel>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('更新通道'),
+        title: Text(tr('更新通道')),
         content: SingleChildScrollView(
           child: RadioGroup<UpdateChannel>(
             groupValue: current,
@@ -460,7 +454,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
         ],
       ),
@@ -477,22 +471,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await showAppDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('更新通道怎么用'),
-        content: const SingleChildScrollView(
+        title: Text(tr('更新通道怎么用')),
+        content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('检查应用更新时按通道找新版本，默认“自动”，按顺序试三条通道：'),
+              Text(tr('检查应用更新时按通道找新版本，默认“自动”，按顺序试三条通道：')),
               SizedBox(height: 8),
-              Text('1. 阿里云 OSS：最快，国内直连。地址由远程配置给，没配就跳过这条。'),
-              Text('2. GitHub：官方 Release。国内直连 GitHub 有时慢，自动兜底时会等它超时再换下一条。'),
-              Text('3. 自家服务器：运营方自己的服务器，前两条都拿不到时才试。'),
+              Text(tr('1. 阿里云 OSS：最快，国内直连。地址由远程配置给，没配就跳过这条。')),
+              Text(tr('2. GitHub：官方 Release。国内直连 GitHub 有时慢，自动兜底时会等它超时再换下一条。')),
+              Text(tr('3. 自家服务器：运营方自己的服务器，前两条都拿不到时才试。')),
               SizedBox(height: 12),
-              Text('固定选一个通道后只走它，失败不换通道、如实报错——更新查不到时用它定位是哪条通道出了问题，平时用默认的自动就行。'),
+              Text(tr('固定选一个通道后只走它，失败不换通道、如实报错——更新查不到时用它定位是哪条通道出了问题，平时用默认的自动就行。')),
               SizedBox(height: 12),
               Text(
-                '通道地址不用在这里填：地址走远程配置，由管理员在 client-config.json 里配好重签发布，下次启动生效；换通道不用发新版。',
+                tr('通道地址不用在这里填：地址走远程配置，由管理员在 client-config.json 里配好重签发布，下次启动生效；换通道不用发新版。'),
               ),
             ],
           ),
@@ -500,7 +494,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
+            child: Text(tr('知道了')),
           ),
         ],
       ),
@@ -510,12 +504,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _showLanPortDialog() async {
     final lan = ref.read(lanProxyProvider);
     await _showLanEditDialog(
-      title: '端口',
+      title: tr('端口'),
       initialValue: '${lan.port}',
       keyboardType: TextInputType.number,
       validator: (value) {
         final port = int.tryParse(value.trim());
-        if (port == null || port < 1 || port > 65535) return '端口须是 1–65535';
+        if (port == null || port < 1 || port > 65535) return tr('端口须是 1–65535');
         return null;
       },
       onSave: (value) => _saveLanPort(int.parse(value.trim())),
@@ -525,10 +519,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _showLanUsernameDialog() async {
     final lan = ref.read(lanProxyProvider);
     await _showLanEditDialog(
-      title: '用户名',
+      title: tr('用户名'),
       initialValue: lan.username,
       keyboardType: TextInputType.text,
-      validator: (value) => value.trim().isEmpty ? '用户名不能为空' : null,
+      validator: (value) => value.trim().isEmpty ? tr('用户名不能为空') : null,
       onSave: _saveLanUsername,
     );
   }
@@ -536,11 +530,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _showLanPasswordDialog() async {
     final lan = ref.read(lanProxyProvider);
     await _showLanEditDialog(
-      title: '密码',
+      title: tr('密码'),
       initialValue: lan.password,
       keyboardType: TextInputType.text,
       showGenerate: true,
-      validator: (value) => value.isEmpty ? '密码不能为空' : null,
+      validator: (value) => value.isEmpty ? tr('密码不能为空') : null,
       onSave: _saveLanPassword,
     );
   }
@@ -550,16 +544,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await showAppDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('添加桌面小组件'),
-        content: const Text(
-          '回到桌面，长按空白处，选择“小组件”，找到“哲学系”后拖到桌面。\n\n'
-          '小组件会显示当前节点与连接状态，点一下即可开关代理。'
-          '首次使用或需要系统授权时，会打开应用并自动继续开关。',
+        title: Text(tr('添加桌面小组件')),
+        content: Text(
+          tr('回到桌面，长按空白处，选择“小组件”，找到“哲学系”后拖到桌面。\n\n小组件会显示当前节点与连接状态，点一下即可开关代理。首次使用或需要系统授权时，会打开应用并自动继续开关。'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
+            child: Text(tr('知道了')),
           ),
         ],
       ),
@@ -657,20 +649,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await showAppDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('诊断包'),
+        title: Text(tr('诊断包')),
         content: SingleChildScrollView(child: SelectableText(report)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           TextButton(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: report));
               if (context.mounted) Navigator.of(context).pop();
-              _showSnack('诊断包已复制');
+              _showSnack(tr('诊断包已复制'));
             },
-            child: const Text('复制'),
+            child: Text(tr('复制')),
           ),
         ],
       ),
@@ -687,17 +679,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await showAppDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('连接检测'),
+        title: Text(tr('连接检测')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: const Text('核心'),
-              trailing: Text(result.coreRunning ? '在跑' : '未启动'),
+              title: Text(tr('核心')),
+              trailing: Text(result.coreRunning ? tr('在跑') : tr('未启动')),
             ),
             ListTile(
-              title: const Text('Clash API'),
-              trailing: Text(result.clashApiReachable ? '连通' : '不通'),
+              title: Text('Clash API'),
+              trailing: Text(result.clashApiReachable ? tr('连通') : tr('不通')),
             ),
             Text(result.detail),
           ],
@@ -705,7 +697,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
         ],
       ),
@@ -717,23 +709,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('清除缓存'),
-        content: const Text('清除已测的节点延迟结果？节点列表与配置不受影响。'),
+        title: Text(tr('清除缓存')),
+        content: Text(tr('清除已测的节点延迟结果？节点列表与配置不受影响。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('清除'),
+            child: Text(tr('清除')),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
     ref.read(nodesProvider.notifier).clearSpeedResults();
-    _showSnack('已清除测速缓存');
+    _showSnack(tr('已清除测速缓存'));
   }
 
   /// 检查更新（切片 7）：拉一次远程配置，按结果给提示。
@@ -750,28 +742,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // 改按实际写：直连失败后开关已开且核心已连接时会经代理再试
     // 一轮，开关没开时代理轮不跑（失败行里会有一行“代理轮未跑”）。
     final failedDetail = result.failures.isEmpty
-        ? '检查失败，请检查网络后重试。'
-        : '检查失败，请检查网络后重试。\n${result.failureMessage}';
+        ? tr('检查失败，请检查网络后重试。')
+        : trf('检查失败，请检查网络后重试。\n{0}', [result.failureMessage]);
     final message = switch (result.status) {
       RemoteConfigRefreshStatus.updated =>
-        '已更新到配置 v${result.config.configVersion}。品牌已同步，订阅地址下次更新时生效。',
+        trf('已更新到配置 v{0}。品牌已同步，订阅地址下次更新时生效。', [result.config.configVersion]),
       RemoteConfigRefreshStatus.upToDate =>
-        '已是最新配置（v${result.config.configVersion}）。',
+        trf('已是最新配置（v{0}）。', [result.config.configVersion]),
       RemoteConfigRefreshStatus.offlineCached =>
-        '配置中心暂时连不上，正在用上次的配置（v${result.config.configVersion}）。',
+        trf('配置中心暂时连不上，正在用上次的配置（v{0}）。', [result.config.configVersion]),
       RemoteConfigRefreshStatus.failed =>
-        '$failedDetail\n直连失败后，开关已开且核心已连接时会经代理再试一轮；开关没开时代理轮不跑，开着开关再点一次会经代理再试。',
-      RemoteConfigRefreshStatus.notPublished => '远程配置暂未发布（配置中心还未上线），请稍后再试。',
+        trf('{0}\n直连失败后，开关已开且核心已连接时会经代理再试一轮；开关没开时代理轮不跑，开着开关再点一次会经代理再试。', [failedDetail]),
+      RemoteConfigRefreshStatus.notPublished => tr('远程配置暂未发布（配置中心还未上线），请稍后再试。'),
     };
     await showAppDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('检查更新'),
-        content: Text('当前版本 $_appVersion。\n$message'),
+        title: Text(tr('检查更新')),
+        content: Text(trf('当前版本 {0}。\n{1}', [_appVersion, message])),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('知道了'),
+            child: Text(tr('知道了')),
           ),
         ],
       ),
@@ -795,32 +787,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         builder: (context, ref, _) {
           final currentId = ref.watch(appThemeProvider);
           final content = Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            padding: EdgeInsets.fromLTRB(16, 14, 16, 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    const Text(
-                      '界面主题',
+                    Text(
+                      tr('界面主题'),
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const Spacer(),
+                    Spacer(),
                     IconButton(
-                      icon: const AppIcon(
+                      icon: AppIcon(
                         icon: AppIcons.x,
                         size: AppIconSize.sm,
                       ),
-                      tooltip: '关闭',
+                      tooltip: tr('关闭'),
                       onPressed: () => Navigator.of(sheetContext).pop(),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                SizedBox(height: 8),
                 for (var row = 0; row * 4 < AppThemes.all.length; row++)
                   Row(
                     children: [
@@ -860,6 +852,66 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  /// 语言选择框（0.1.76）：点「语言」行底部滑出，简体中文 /
+  /// English 两行，选中项打勾；点选立即切换并持久化，框不自动
+  /// 关（与主题框同一口径，方便来回对比）。语言名用各自语言的
+  /// 名字显示，不翻译。
+  Future<void> _showLanguageSheet(BuildContext context) {
+    return showAppBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => Consumer(
+        builder: (context, ref, _) {
+          final current = ref.watch(settingsProvider).locale;
+          final tokens = appThemeTokensOf(context);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(16, 14, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      tr('语言'),
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Spacer(),
+                    IconButton(
+                      icon: AppIcon(
+                        icon: AppIcons.x,
+                        size: AppIconSize.sm,
+                      ),
+                      tooltip: tr('关闭'),
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 8),
+                for (final locale in AppLocale.values)
+                  ListTile(
+                    title: Text(locale.label),
+                    trailing: locale == current
+                        ? AppIcon(
+                            icon: AppIcons.circleCheck,
+                            size: AppIconSize.sm,
+                            color: tokens.gold,
+                          )
+                        : null,
+                    onTap: () => ref
+                        .read(settingsProvider.notifier)
+                        .setLocale(locale),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   /// 检查应用更新：按设置里的更新通道查最新版本（0.1.37：默认自动，
   /// 阿里云 OSS → GitHub → 自家服务器顺序兜底；固定到某一通道后只走
   /// 它，失败不换通道、如实报原因）。
@@ -888,12 +940,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         await showAppDialog<void>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('检查应用更新'),
-            content: Text('已是最新版本（v${result.currentVersion}）。'),
+            title: Text(tr('检查应用更新')),
+            content: Text(trf('已是最新版本（v{0}）。', [result.currentVersion])),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('知道了'),
+                child: Text(tr('知道了')),
               ),
             ],
           ),
@@ -902,15 +954,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         await showAppDialog<void>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('检查应用更新'),
+            title: Text(tr('检查应用更新')),
             content: Text(
-              '检查失败，请检查网络后重试。\n${result.failureMessage}'
-              '\n核心开着时先走本机代理，代理不通回落直连；核心没开时直接直连。',
+              trf('检查失败，请检查网络后重试。\n{0}\n核心开着时先走本机代理，代理不通回落直连；核心没开时直接直连。', [result.failureMessage]),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('知道了'),
+                child: Text(tr('知道了')),
               ),
             ],
           ),
@@ -920,12 +971,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   String _coreStatusText(CoreService core) {
     return switch (core.status) {
-      CoreStatus.stopped => '未连接',
-      CoreStatus.starting => '连接中…',
-      CoreStatus.started => '已连接',
-      CoreStatus.stopping => '断开中…',
+      CoreStatus.stopped => tr('未连接'),
+      CoreStatus.starting => tr('连接中…'),
+      CoreStatus.started => tr('已连接'),
+      CoreStatus.stopping => tr('断开中…'),
       CoreStatus.error =>
-        '连接失败${core.lastError == null ? '' : '：${core.lastError}'}',
+        trf('连接失败{0}', [core.lastError == null ? '' : '：${core.lastError}']),
     };
   }
 
@@ -970,21 +1021,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
     final effectiveStrategy = effectiveDecision.strategy;
     final effectiveStrategyLabel = switch (effectiveStrategy) {
-      'ipv4_only' => '仅 IPv4（ipv4_only）',
-      'ipv6_only' => '仅 IPv6（ipv6_only）',
-      'prefer_ipv6' => 'IPv6 优先（prefer_ipv6）',
-      _ => 'IPv4 优先（prefer_ipv4）',
+      'ipv4_only' => tr('仅 IPv4（ipv4_only）'),
+      'ipv6_only' => tr('仅 IPv6（ipv6_only）'),
+      'prefer_ipv6' => tr('IPv6 优先（prefer_ipv6）'),
+      _ => tr('IPv4 优先（prefer_ipv4）'),
     };
     final effectiveSourceLabel = switch (effectiveDecision.source) {
-      DnsStrategySource.followNode => '跟随节点',
-      DnsStrategySource.preference => '开关覆盖',
-      DnsStrategySource.forcedNoIPv6 => '已探明无 v6，强制 v4',
-      DnsStrategySource.egressIpVersion => '入站出口版本档位',
-      DnsStrategySource.disabled => '已关闭，仅 IPv4',
+      DnsStrategySource.followNode => tr('跟随节点'),
+      DnsStrategySource.preference => tr('开关覆盖'),
+      DnsStrategySource.forcedNoIPv6 => tr('已探明无 v6，强制 v4'),
+      DnsStrategySource.egressIpVersion => tr('入站出口版本档位'),
+      DnsStrategySource.disabled => tr('已关闭，仅 IPv4'),
     };
     final effectiveStrategyDetail = nodesState.selectedNodeName == null
-        ? '$effectiveStrategyLabel · $effectiveSourceLabel · 未选节点'
-        : '$effectiveStrategyLabel · $effectiveSourceLabel · 当前节点 ${nodesState.selectedNodeName}';
+        ? trf('{0} · {1} · 未选节点', [effectiveStrategyLabel, effectiveSourceLabel])
+        : trf('{0} · {1} · 当前节点 {2}', [effectiveStrategyLabel, effectiveSourceLabel, nodesState.selectedNodeName]);
 
     // 夜晚模式（0.1.2）：渐变底（#070F1C→#082E63→#0B3D84）由导航壳
     // （AppShell）的 GlassBackground 统一画，不再露 Scaffold 纯色底。
@@ -999,11 +1050,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       slivers: [
         if (narrow) LiquidGlassSliverAppBar(title: Text(widget.appName)),
         SliverPadding(
-          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          padding: EdgeInsets.all(AppTokens.spacingMd),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
               _SettingsSection(
-                title: '外观',
+                title: tr('外观'),
                 children: [
                   // 外观主题：可切换的注册表（加风格主题时只在 AppThemes 里
                   // 加定义，不用改页面）；切换后全端生效，存在本地偏好里，
@@ -1011,17 +1062,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   // ＋右箭头，点行从底部滑出选择框（圆圈网格一行四个，
                   // 见 [_showThemeSheet]）。
                   ListTile(
-                    title: const Text('界面主题'),
+                    title: Text(tr('界面主题')),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          AppThemes.byId(ref.watch(appThemeProvider)).name,
+                          tr(AppThemes.byId(ref.watch(appThemeProvider)).name),
                           style: TextStyle(
                             color: appThemeTokensOf(context).secondaryText,
                           ),
                         ),
-                        const SizedBox(width: 4),
+                        SizedBox(width: 4),
                         AppIcon(
                           icon: AppIcons.chevronRight,
                           size: AppIconSize.sm,
@@ -1031,17 +1082,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     onTap: () => _showThemeSheet(context),
                   ),
-                  const ListTile(
-                    title: Text('语言'),
-                    subtitle: Text('暂只支持简体中文'),
-                    trailing: Text('简体中文'),
-                    enabled: false,
+                  // 语言（0.1.76）：简体中文 / English，点行底部滑出
+                  // 选择框；切换立即生效不重启，默认简体中文。
+                  ListTile(
+                    title: Text(tr('语言')),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          ref.watch(settingsProvider).locale.label,
+                          style: TextStyle(
+                            color: appThemeTokensOf(context).secondaryText,
+                          ),
+                        ),
+                        SizedBox(width: 4),
+                        AppIcon(
+                          icon: AppIcons.chevronRight,
+                          size: AppIconSize.sm,
+                          color: appThemeTokensOf(context).secondaryText,
+                        ),
+                      ],
+                    ),
+                    onTap: () => _showLanguageSheet(context),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              SizedBox(height: 24),
               _SettingsSection(
-                title: '代理',
+                title: tr('代理'),
                 children: [
                   // 分流模式：与首页同一套 provider，改一处两处都变。
                   // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
@@ -1049,12 +1117,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   // Set<String>，这里包一层）。
                   // 0.1.64：总高回 0.1.61 的 48（内层高 40，总高 40＋内边距 6＋边框 2）。
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                    padding: EdgeInsets.fromLTRB(16, 10, 16, 6),
                     child: LiquidGlassSegmented<String>(
-                      segments: const [
-                        (value: 'rule', label: '规则模式'),
-                        (value: 'global', label: '全局模式'),
-                        (value: 'direct', label: '直连模式'),
+                      segments: [
+                        (value: 'rule', label: tr('规则模式')),
+                        (value: 'global', label: tr('全局模式')),
+                        (value: 'direct', label: tr('直连模式')),
                       ],
                       selected: modeState.mode.storageValue,
                       onChanged: (value) => _onModeChanged({value}),
@@ -1067,15 +1135,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     title: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text('局域网代理'),
+                        Text(tr('局域网代理')),
                         IconButton(
-                          icon: const AppIcon(
+                          icon: AppIcon(
                             icon: AppIcons.help,
                             size: AppIconSize.sm,
                           ),
-                          tooltip: '局域网代理使用教程',
+                          tooltip: tr('局域网代理使用教程'),
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
+                          constraints: BoxConstraints(
                             minWidth: 32,
                             minHeight: 32,
                           ),
@@ -1086,68 +1154,68 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     subtitle: Text(
                       !lan.enabled
-                          ? '同一 Wi-Fi 下的其他设备可用手机做代理'
+                          ? tr('同一 Wi-Fi 下的其他设备可用手机做代理')
                           : lanIp == null
-                          ? '已开启'
-                          : '已开启 · $lanIp:${lan.port}',
+                          ? tr('已开启')
+                          : trf('已开启 · {0}:{1}', [lanIp, lan.port]),
                     ),
                     value: lan.enabled,
                     onChanged: lan.switching ? null : _onLanProxyChanged,
                   ),
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: Text(
-                      '家里 Wi-Fi 可用，公共 Wi-Fi 有风险：同一 Wi-Fi 下任何人都能连这个代理、走你的流量；建议保持鉴权开启。',
+                      tr('家里 Wi-Fi 可用，公共 Wi-Fi 有风险：同一 Wi-Fi 下任何人都能连这个代理、走你的流量；建议保持鉴权开启。'),
                     ),
                   ),
                   ListTile(
-                    title: const Text('端口'),
-                    subtitle: const Text('混合代理（HTTP+SOCKS5）监听端口'),
+                    title: Text(tr('端口')),
+                    subtitle: Text(tr('混合代理（HTTP+SOCKS5）监听端口')),
                     trailing: Text('${lan.port}'),
                     onTap: _showLanPortDialog,
                   ),
                   SwitchListTile(
-                    title: const Text('用户名密码鉴权'),
-                    subtitle: const Text('开启后连接代理须输用户名和密码'),
+                    title: Text(tr('用户名密码鉴权')),
+                    subtitle: Text(tr('开启后连接代理须输用户名和密码')),
                     value: lan.authEnabled,
                     onChanged: _onLanAuthChanged,
                   ),
                   ListTile(
-                    title: const Text('用户名'),
+                    title: Text(tr('用户名')),
                     // 0.1.69：一键复制（点图标复制用户名，不用先进编辑弹窗再选）。
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(lan.username),
                         IconButton(
-                          icon: const AppIcon(
+                          icon: AppIcon(
                             icon: AppIcons.copy,
                             size: AppIconSize.sm,
                           ),
-                          tooltip: '复制用户名',
+                          tooltip: tr('复制用户名'),
                           onPressed: () =>
-                              _copyLanCredential(lan.username, '用户名已复制'),
+                              _copyLanCredential(lan.username, tr('用户名已复制')),
                         ),
                       ],
                     ),
                     onTap: _showLanUsernameDialog,
                   ),
                   ListTile(
-                    title: const Text('密码'),
-                    subtitle: const Text('连接代理时用，点一下查看或修改'),
+                    title: Text(tr('密码')),
+                    subtitle: Text(tr('连接代理时用，点一下查看或修改')),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(_showLanPassword ? lan.password : '••••••••'),
                         // 0.1.69：一键复制（复制的是密码实际值，不是掩码）。
                         IconButton(
-                          icon: const AppIcon(
+                          icon: AppIcon(
                             icon: AppIcons.copy,
                             size: AppIconSize.sm,
                           ),
-                          tooltip: '复制密码',
+                          tooltip: tr('复制密码'),
                           onPressed: () =>
-                              _copyLanCredential(lan.password, '密码已复制'),
+                              _copyLanCredential(lan.password, tr('密码已复制')),
                         ),
                         IconButton(
                           icon: AppIcon(
@@ -1155,7 +1223,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 ? AppIcons.eyeOff
                                 : AppIcons.eye,
                           ),
-                          tooltip: _showLanPassword ? '隐藏密码' : '显示密码',
+                          tooltip: _showLanPassword ? tr('隐藏密码') : tr('显示密码'),
                           onPressed: () => setState(
                             () => _showLanPassword = !_showLanPassword,
                           ),
@@ -1166,21 +1234,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              SizedBox(height: 24),
               _SettingsSection(
-                title: '通用',
+                title: tr('通用'),
                 children: [
                   SwitchListTile(
-                    title: const Text('订阅自动更新'),
-                    subtitle: const Text('每天自动拉一次订阅，仅 Wi-Fi 下'),
+                    title: Text(tr('订阅自动更新')),
+                    subtitle: Text(tr('每天自动拉一次订阅，仅 Wi-Fi 下')),
                     value: settings.autoUpdate,
                     onChanged: (value) => ref
                         .read(settingsProvider.notifier)
                         .setAutoUpdate(value),
                   ),
                   SwitchListTile(
-                    title: const Text('通知'),
-                    subtitle: const Text('新版本提醒'),
+                    title: Text(tr('通知')),
+                    subtitle: Text(tr('新版本提醒')),
                     value: settings.notifications,
                     onChanged: (value) => ref
                         .read(settingsProvider.notifier)
@@ -1188,8 +1256,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   if (Platform.isWindows)
                     SwitchListTile(
-                      title: const Text('开机自启'),
-                      subtitle: const Text('偏好已保存，系统级接线随平台适配做'),
+                      title: Text(tr('开机自启')),
+                      subtitle: Text(tr('偏好已保存，系统级接线随平台适配做')),
                       value: settings.autoStart,
                       onChanged: (value) => ref
                           .read(settingsProvider.notifier)
@@ -1197,34 +1265,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                   if (Platform.isAndroid)
                     SwitchListTile(
-                      title: const Text('后台保活'),
-                      subtitle: const Text('偏好已保存，系统级接线随平台适配做'),
+                      title: Text(tr('后台保活')),
+                      subtitle: Text(tr('偏好已保存，系统级接线随平台适配做')),
                       value: settings.keepAlive,
                       onChanged: (value) => ref
                           .read(settingsProvider.notifier)
                           .setKeepAlive(value),
                     ),
                   SwitchListTile(
-                    title: const Text('TUN 模式'),
-                    subtitle: const Text('系统级 TUN 接管流量，不开就没有代理；切换后重载配置'),
+                    title: Text(tr('TUN 模式')),
+                    subtitle: Text(tr('系统级 TUN 接管流量，不开就没有代理；切换后重载配置')),
                     value: settings.tun,
                     onChanged: _onTunChanged,
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              SizedBox(height: 24),
               if (Platform.isAndroid)
                 _SettingsSection(
-                  title: '应用',
+                  title: tr('应用'),
                   children: [
                     ListTile(
-                      title: const Text('桌面小组件'),
-                      subtitle: const Text('长按桌面空白处添加，点一下开关代理'),
-                      leading: const AppIcon(icon: AppIcons.layoutGrid),
+                      title: Text(tr('桌面小组件')),
+                      subtitle: Text(tr('长按桌面空白处添加，点一下开关代理')),
+                      leading: AppIcon(icon: AppIcons.layoutGrid),
                       onTap: _showHomeWidgetHelpDialog,
                     ),
                     ListTile(
-                      title: const Text('分应用代理'),
+                      title: Text(tr('分应用代理')),
                       subtitle: Text(
                         _perAppProxySubtitleText(
                           ref.watch(perAppProxyProvider),
@@ -1232,21 +1300,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => const PerAppProxyPage(),
+                          builder: (_) => PerAppProxyPage(),
                         ),
                       ),
                     ),
                   ],
                 ),
-              if (Platform.isAndroid) const SizedBox(height: 24),
+              if (Platform.isAndroid) SizedBox(height: 24),
               _SettingsSection(
-                title: '高级',
+                title: tr('高级'),
                 children: [
                   // DNS 配置（0.1.72 摊平进高级区：原两层 ExpansionTile
                   // 的标题与副标题保留成一行，下面直接排出口优先与摘要）。
-                  const ListTile(
-                    title: Text('DNS 配置'),
-                    subtitle: Text('防泄漏已开启，不可关闭'),
+                  ListTile(
+                    title: Text(tr('DNS 配置')),
+                    subtitle: Text(tr('防泄漏已开启，不可关闭')),
                   ),
                   // 出口优先（0.1.46，P2-5；0.1.47 改真覆盖）：四档开关——
                   // 关闭一律 ipv4_only；跟随节点按选中入站的族走；手动
@@ -1255,10 +1323,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   // 起选中节点带入站“出口 IP 版本”档位时，档位比开关更
                   // 具体、优先于手动优先档（但压不过“关闭”与已探明无 v6）。
                   // 见 [SingboxConfigBuilder.dnsStrategyForSelection]。
-                  const ListTile(
-                    title: Text('出口优先'),
+                  ListTile(
+                    title: Text(tr('出口优先')),
                     subtitle: Text(
-                      '四档：关闭 / 跟随节点 / IPv4 优先 / IPv6 优先，手动档选中节点也生效',
+                      tr('四档：关闭 / 跟随节点 / IPv4 优先 / IPv6 优先，手动档选中节点也生效'),
                     ),
                   ),
                   RadioGroup<EgressPreference>(
@@ -1281,7 +1349,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   // 替换 0.1.45 那句静态文案“优先 IPv6（prefer_ipv6）”
                   //（静态文案与钉死后的实际策略对不上）。
                   ListTile(
-                    title: const Text('当前解析策略'),
+                    title: Text(tr('当前解析策略')),
                     subtitle: Text(effectiveStrategyDetail),
                   ),
                   for (final entry in SingboxConfigBuilder.dnsSummary)
@@ -1289,16 +1357,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       title: Text(entry.label),
                       subtitle: Text(entry.value),
                     ),
-                  const ListTile(
-                    title: Text('防泄漏不可关闭'),
-                    subtitle: Text('DNS 查询只走 DoH / DoT，不回落明文 UDP 53。'),
+                  ListTile(
+                    title: Text(tr('防泄漏不可关闭')),
+                    subtitle: Text(tr('DNS 查询只走 DoH / DoT，不回落明文 UDP 53。')),
                   ),
                   ListTile(
-                    title: const Text('自定义规则'),
+                    title: Text(tr('自定义规则')),
                     subtitle: Text(
                       rules.isEmpty
-                          ? '暂无自定义规则，默认按内置规则分流'
-                          : '${rules.length} 条规则（优先于内置规则）',
+                          ? tr('暂无自定义规则，默认按内置规则分流')
+                          : trf('{0} 条规则（优先于内置规则）', [rules.length]),
                     ),
                   ),
                   for (final rule in rules)
@@ -1315,8 +1383,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 .setEnabled(rule.id, value),
                           ),
                           IconButton(
-                            icon: const AppIcon(icon: AppIcons.trash),
-                            tooltip: '删除规则',
+                            icon: AppIcon(icon: AppIcons.trash),
+                            tooltip: tr('删除规则'),
                             onPressed: () => ref
                                 .read(customRulesProvider.notifier)
                                 .removeRule(rule.id),
@@ -1325,73 +1393,72 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                     ),
                   ListTile(
-                    title: const Text('添加规则'),
-                    leading: const AppIcon(icon: AppIcons.plus),
+                    title: Text(tr('添加规则')),
+                    leading: AppIcon(icon: AppIcons.plus),
                     onTap: () => _showAddRuleDialog(),
                   ),
                   ListTile(
-                    title: const Text('运行日志'),
-                    subtitle: const Text('实时查看核心日志，可暂停、筛选与复制'),
-                    leading: const AppIcon(icon: AppIcons.scrollText),
+                    title: Text(tr('运行日志')),
+                    subtitle: Text(tr('实时查看核心日志，可暂停、筛选与复制')),
+                    leading: AppIcon(icon: AppIcons.scrollText),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => const CoreLogPage(),
+                        builder: (_) => CoreLogPage(),
                       ),
                     ),
                   ),
                   ListTile(
-                    title: const Text('导出诊断包'),
-                    subtitle: const Text(
-                      '版本号、状态、节点名、DNS 配置与最近错误；不含订阅链接、令牌与节点地址',
+                    title: Text(tr('导出诊断包')),
+                    subtitle: Text(
+                      tr('版本号、状态、节点名、DNS 配置与最近错误；不含订阅链接、令牌与节点地址'),
                     ),
-                    leading: const AppIcon(icon: AppIcons.bug),
+                    leading: AppIcon(icon: AppIcons.bug),
                     onTap: _exportDiagnostics,
                   ),
                   ListTile(
-                    title: const Text('连接检测'),
-                    subtitle: const Text('只查本机核心与 Clash API，不发外网请求'),
-                    leading: const AppIcon(icon: AppIcons.network),
+                    title: Text(tr('连接检测')),
+                    subtitle: Text(tr('只查本机核心与 Clash API，不发外网请求')),
+                    leading: AppIcon(icon: AppIcons.network),
                     onTap: _checkConnectivity,
                   ),
                   ListTile(
-                    title: const Text('清除缓存'),
-                    subtitle: const Text('清除已测的节点延迟结果'),
-                    leading: const AppIcon(icon: AppIcons.trash),
+                    title: Text(tr('清除缓存')),
+                    subtitle: Text(tr('清除已测的节点延迟结果')),
+                    leading: AppIcon(icon: AppIcons.trash),
                     onTap: _clearCache,
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              SizedBox(height: 24),
               _SettingsSection(
-                title: '关于',
+                title: tr('关于'),
                 children: [
                   ListTile(
-                    title: const Text('客户端版本'),
+                    title: Text(tr('客户端版本')),
                     trailing: Text(_appVersion),
                   ),
                   ListTile(
-                    title: const Text('sing-box 核心版本'),
+                    title: Text(tr('sing-box 核心版本')),
                     trailing: Text(_coreVersion),
                   ),
-                  const ListTile(
-                    title: Text('面板版本要求'),
+                  ListTile(
+                    title: Text(tr('面板版本要求')),
                     trailing: Text('≥ 1.3.29'),
                   ),
                   ListTile(
-                    title: const Text('远程配置版本'),
+                    title: Text(tr('远程配置版本')),
                     trailing: Text(
-                      'v${remoteState.config.configVersion}'
-                      '${remoteState.offline ? '（上次的配置）' : ''}',
+                      trf('v{0}{1}', [remoteState.config.configVersion, remoteState.offline ? tr('（上次的配置）') : '']),
                     ),
                   ),
                   ListTile(
-                    title: const Text('检查更新'),
-                    subtitle: const Text('拉一次远程配置，品牌与订阅地址跟着换'),
+                    title: Text(tr('检查更新')),
+                    subtitle: Text(tr('拉一次远程配置，品牌与订阅地址跟着换')),
                     // 0.1.4 C 路 P0-3：拉取最坏要几十秒，检查中给进度提示
                     // （RemoteConfigState.checking），避免用户以为没反应而
                     // 重复点；检查中再点也不开第二轮（notifier 等同一轮）。
                     trailing: remoteState.checking
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 20,
                             height: 20,
                             child: CircularProgressIndicator(strokeWidth: 2),
@@ -1403,15 +1470,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     title: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text('更新通道'),
+                        Text(tr('更新通道')),
                         IconButton(
-                          icon: const AppIcon(
+                          icon: AppIcon(
                             icon: AppIcons.help,
                             size: AppIconSize.sm,
                           ),
-                          tooltip: '更新通道使用教程',
+                          tooltip: tr('更新通道使用教程'),
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
+                          constraints: BoxConstraints(
                             minWidth: 32,
                             minHeight: 32,
                           ),
@@ -1426,22 +1493,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     onTap: _showUpdateChannelDialog,
                   ),
                   ListTile(
-                    title: const Text('检查应用更新'),
+                    title: Text(tr('检查应用更新')),
                     subtitle: Text(
                       updateState.pendingReady &&
                               updateState.pendingVersion != null
                           // Windows 上已下载的是 zip：副标题按 Windows 口径写
                           //（0.1.26；安卓那行还是“点击安装”）。
                           ? Platform.isWindows
-                                ? '已下载 v${updateState.pendingVersion}，点击更新并重启'
-                                : '已下载 v${updateState.pendingVersion}，点击安装'
+                                ? trf('已下载 v{0}，点击更新并重启', [updateState.pendingVersion])
+                                : trf('已下载 v{0}，点击安装', [updateState.pendingVersion])
                           : settings.updateChannel == UpdateChannel.auto
                           ? Platform.isWindows
-                                ? '按更新通道检查 Windows 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启'
-                                : '按更新通道检查新版本（阿里云 OSS → GitHub → 自家服务器）'
+                                ? tr('按更新通道检查 Windows 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启')
+                                : tr('按更新通道检查新版本（阿里云 OSS → GitHub → 自家服务器）')
                           : Platform.isWindows
-                          ? '从${settings.updateChannel.label}检查 Windows 新版本，有新版下载后自动替换重启'
-                          : '从${settings.updateChannel.label}检查新版本',
+                          ? trf('从{0}检查 Windows 新版本，有新版下载后自动替换重启', [settings.updateChannel.label])
+                          : trf('从{0}检查新版本', [settings.updateChannel.label]),
                     ),
                     // 0.1.29：点后检查中给进度提示（与上面“检查更新”同一套
                     // 做法：行尾转圈＋检查中行不可点），避免用户以为没反应
@@ -1453,7 +1520,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     // 倒是两种检查都一样（堵住检查中重复点弹旧结果的口子）。
                     trailing:
                         updateState.checking && updateState.fromManualCheck
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 20,
                             height: 20,
                             child: CircularProgressIndicator(strokeWidth: 2),
@@ -1479,25 +1546,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('添加规则'),
+          title: Text(tr('添加规则')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: domainController,
-                decoration: const InputDecoration(
-                  labelText: '域名后缀',
-                  hintText: '例如 example.com',
+                decoration: InputDecoration(
+                  labelText: tr('域名后缀'),
+                  hintText: tr('例如 example.com'),
                 ),
               ),
-              const SizedBox(height: AppTokens.spacingSm),
+              SizedBox(height: AppTokens.spacingSm),
               // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动）；
               // 行为与旧 SegmentedButton 一致（选空时忽略）。
               // 0.1.64：总高回 0.1.61 的 48（内层高 40）。
               LiquidGlassSegmented<CustomRuleAction>(
-                segments: const [
-                  (value: CustomRuleAction.proxy, label: '走代理'),
-                  (value: CustomRuleAction.direct, label: '直连'),
+                segments: [
+                  (value: CustomRuleAction.proxy, label: tr('走代理')),
+                  (value: CustomRuleAction.direct, label: tr('直连')),
                 ],
                 selected: action,
                 onChanged: (selected) {
@@ -1509,11 +1576,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('保存'),
+              child: Text(tr('保存')),
             ),
           ],
         ),
@@ -1524,7 +1591,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         .read(customRulesProvider.notifier)
         .addRule(domainController.text, action);
     if (!ok && mounted) {
-      _showSnack('域名不合格或已存在，未添加');
+      _showSnack(tr('域名不合格或已存在，未添加'));
     }
   }
 }
@@ -1659,13 +1726,17 @@ class _ThemeSheetCell extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              Text(
-                theme.name,
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                  color: selected ? null : tokens.secondaryText,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  tr(theme.name),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight:
+                        selected ? FontWeight.w600 : FontWeight.normal,
+                    color: selected ? null : tokens.secondaryText,
+                  ),
                 ),
               ),
             ],

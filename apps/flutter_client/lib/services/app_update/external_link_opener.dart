@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'update_source.dart';
+import '../../l10n/l10n.dart';
 
 /// 在系统浏览器里打开链接（可注入 fake 做测试；真机走平台实现）。
 ///
@@ -22,14 +23,14 @@ class WindowsExternalLinkOpener implements ExternalLinkOpener {
   @override
   Future<void> open(String url) async {
     if (!Platform.isWindows) {
-      throw const UpdateException.unsupported(
-        '当前平台不支持在浏览器里打开下载页。',
+      throw UpdateException.unsupported(
+        tr('当前平台不支持在浏览器里打开下载页。'),
       );
     }
     final result = await Process.run('cmd', ['/c', 'start', '', url]);
     if (result.exitCode != 0) {
       throw UpdateException.install(
-        '打不开浏览器，请手动打开：$url',
+        trf('打不开浏览器，请手动打开：{0}', [url]),
       );
     }
   }

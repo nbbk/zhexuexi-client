@@ -14,6 +14,7 @@ import 'self_hosted_update_source.dart';
 import 'update_http.dart';
 import 'update_source.dart';
 import 'windows_self_update.dart';
+import '../../l10n/l10n.dart';
 
 /// 更新器（可注入 fake 做测试）：三通道按顺序兜底——阿里云 OSS →
 /// GitHub → 自家服务器；设置里可固定选一个（默认自动）。
@@ -248,7 +249,7 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
             status: AppUpdateStatus.upToDate,
             currentVersion: result.currentVersion,
             message:
-                '已是最新版本（v${result.currentVersion}，${result.sourceName} 上最新也是 v${result.latestVersion}）。',
+                trf('已是最新版本（v{0}，{1} 上最新也是 v{2}）。', [result.currentVersion, result.sourceName, result.latestVersion]),
             lastCheckedAt: DateTime.now(),
             fromManualCheck: manual,
           ),

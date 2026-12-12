@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'semver.dart';
 import 'update_source.dart';
+import '../../l10n/l10n.dart';
 
 /// Windows 应用内更新：下载好的 zip → 解压到 staging → 脚本替换重启
 /// （六项优化第 ⑥ 项，0.1.26；安卓流程不动）。
@@ -140,12 +141,12 @@ class WindowsSelfUpdater {
     required String version,
   }) async {
     if (!_isWindows) {
-      throw const UpdateException.unsupported(
-        'Windows 应用内更新只在 Windows 上可用。',
+      throw UpdateException.unsupported(
+        tr('Windows 应用内更新只在 Windows 上可用。'),
       );
     }
     if (!await zipFile.exists()) {
-      throw const UpdateException.install('安装包找不到了，请重新下载。');
+      throw UpdateException.install(tr('安装包找不到了，请重新下载。'));
     }
     final updatesDir = await _downloadDir();
     await _cleanStale(updatesDir, keepBackupDirName: 'backup-$version');
@@ -162,7 +163,7 @@ class WindowsSelfUpdater {
         await stagingDir.delete(recursive: true);
       } catch (_) {}
       if (e is UpdateException) rethrow;
-      throw UpdateException.install('解压安装包失败：$e');
+      throw UpdateException.install(trf('解压安装包失败：{0}', [e]));
     }
     // staging 校验不过时 staging 留着（供排查），下次更新开头会清掉。
     await validateStaging(stagingDir);
@@ -314,22 +315,22 @@ class WindowsSelfUpdater {
   static Future<void> validateStaging(Directory staging) async {
     final exe = File('${staging.path}/$exeFileName');
     if (!await exe.exists()) {
-      throw const UpdateException.install(
-        '安装包不完整：里面没有找到 $exeFileName，不更新。',
+      throw UpdateException.install(
+        trf('安装包不完整：里面没有找到 {0}，不更新。', [exeFileName]),
       );
     }
     final dll = File('${staging.path}/$dllFileName');
     if (!await dll.exists()) {
-      throw const UpdateException.install(
-        '安装包不完整：里面没有找到 $dllFileName，不更新。',
+      throw UpdateException.install(
+        trf('安装包不完整：里面没有找到 {0}，不更新。', [dllFileName]),
       );
     }
     final assetsDir = Directory(
       '${staging.path}/$dataDirName/$flutterAssetsDirName',
     );
     if (!await assetsDir.exists()) {
-      throw const UpdateException.install(
-        '安装包不完整：里面没有找到 data/$flutterAssetsDirName，不更新。',
+      throw UpdateException.install(
+        trf('安装包不完整：里面没有找到 data/{0}，不更新。', [flutterAssetsDirName]),
       );
     }
     final shaFile = File('${staging.path}/$exeSha256FileName');
@@ -340,8 +341,8 @@ class WindowsSelfUpdater {
           RegExp(r'^[0-9a-f]{64}$').hasMatch(expected)) {
         final actual = await _sha256Hex(exe);
         if (actual != expected) {
-          throw const UpdateException.install(
-            '安装包里的 $exeFileName 校验没通过（与包内哈希对不上），不更新。',
+          throw UpdateException.install(
+            trf('安装包里的 {0} 校验没通过（与包内哈希对不上），不更新。', [exeFileName]),
           );
         }
       }
@@ -594,7 +595,7 @@ class PowerShellZipExtractor implements ZipExtractor {
   @override
   Future<void> extract(File zipFile, Directory targetDir) async {
     if (!Platform.isWindows) {
-      throw const UpdateException.unsupported('解压只在 Windows 上可用。');
+      throw UpdateException.unsupported(tr('解压只在 Windows 上可用。'));
     }
     String q(String value) => "'${value.replaceAll("'", "''")}'";
     final result = await Process.run('powershell', [
@@ -608,7 +609,7 @@ class PowerShellZipExtractor implements ZipExtractor {
     if (result.exitCode != 0) {
       final detail = (result.stderr as String?)?.trim() ?? '';
       throw UpdateException.install(
-        '解压安装包失败${detail.isEmpty ? '' : '：$detail'}',
+        trf('解压安装包失败{0}', [detail.isEmpty ? '' : '：$detail']),
       );
     }
   }
@@ -700,8 +701,8 @@ class PowerShellWindowsUpdateRunner implements WindowsUpdateRunner {
     Duration logWaitTimeout = const Duration(seconds: 5),
   }) async {
     if (!_isWindows) {
-      throw const UpdateException.unsupported(
-        'Windows 自更新只在 Windows 上可用。',
+      throw UpdateException.unsupported(
+        tr('Windows 自更新只在 Windows 上可用。'),
       );
     }
     await _launchCommand(buildLaunchCommand(scriptPath));
@@ -711,9 +712,7 @@ class PowerShellWindowsUpdateRunner implements WindowsUpdateRunner {
       // 原因＋手动跑脚本的命令。
       final logName = logFile.path.split(RegExp(r'[\\/]')).last;
       throw UpdateException.install(
-        '更新脚本没有启动（等了 ${logWaitTimeout.inSeconds} 秒，$logName 没出现）。'
-        '请手动跑一次更新脚本：powershell -NoProfile -ExecutionPolicy Bypass -File "$scriptPath"'
-        '，跑完重开客户端。',
+        trf('更新脚本没有启动（等了 {0} 秒，{1} 没出现）。请手动跑一次更新脚本：powershell -NoProfile -ExecutionPolicy Bypass -File "{2}"，跑完重开客户端。', [logWaitTimeout.inSeconds, logName, scriptPath]),
       );
     }
     _exitApp(0);

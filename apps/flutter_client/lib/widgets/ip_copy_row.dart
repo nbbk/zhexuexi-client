@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_tokens.dart';
 import 'app_icon.dart';
+import '../l10n/l10n.dart';
 
 /// 一行“标签＋IP＋复制按钮”（0.1.48，两个详情弹窗共用）。
 ///
@@ -28,17 +29,17 @@ class IpCopyRow extends StatelessWidget {
           child: Text(label),
         ),
         Expanded(
-          child: Text(value ?? '无'),
+          child: Text(value ?? tr('无')),
         ),
         if (value != null)
           IconButton(
-            icon: const AppIcon(icon: AppIcons.copy, size: AppIconSize.sm),
-            tooltip: '复制',
+            icon: AppIcon(icon: AppIcons.copy, size: AppIconSize.sm),
+            tooltip: tr('复制'),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: value));
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制')),
+                  SnackBar(content: Text(tr('已复制'))),
                 );
               }
             },

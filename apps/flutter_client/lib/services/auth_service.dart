@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/l10n.dart';
 
 /// 账号密码登录服务（切片 9：MVP 补片）。
 ///
@@ -153,15 +154,15 @@ class AuthService {
   }) async {
     final domain = normalizePanelDomain(panelDomain);
     if (domain.isEmpty) {
-      throw const AuthException(
+      throw AuthException(
         kind: AuthErrorKind.invalidDomain,
-        message: '面板域名不对，请填写面板域名（如 panel.example.com）',
+        message: tr('面板域名不对，请填写面板域名（如 panel.example.com）'),
       );
     }
     if (username.trim().isEmpty || password.isEmpty) {
-      throw const AuthException(
+      throw AuthException(
         kind: AuthErrorKind.invalidInput,
-        message: '账号和密码都要填',
+        message: tr('账号和密码都要填'),
       );
     }
     final remembered = await readRememberedPort();
@@ -176,9 +177,9 @@ class AuthService {
       if (result == null) continue;
       return result;
     }
-    throw const AuthException(
+    throw AuthException(
       kind: AuthErrorKind.unreachable,
-      message: '面板连接不上，检查面板域名与网络',
+      message: tr('面板连接不上，检查面板域名与网络'),
     );
   }
 
@@ -248,16 +249,16 @@ class AuthService {
     }();
     final data = decoded is Map<String, dynamic> ? decoded : null;
     if (data == null) {
-      throw const AuthException(
+      throw AuthException(
         kind: AuthErrorKind.invalidResponse,
-        message: '面板返回的数据不对，请联系管理员',
+        message: tr('面板返回的数据不对，请联系管理员'),
       );
     }
     final token = data['token'] as String?;
     if (token == null || token.isEmpty) {
-      throw const AuthException(
+      throw AuthException(
         kind: AuthErrorKind.invalidResponse,
-        message: '面板返回的数据不对，请联系管理员',
+        message: tr('面板返回的数据不对，请联系管理员'),
       );
     }
     final username = data['username'] as String? ?? '';
@@ -287,30 +288,30 @@ class AuthService {
   AuthException _mapStatusError(int status) {
     switch (status) {
       case 401:
-        return const AuthException(
+        return AuthException(
           kind: AuthErrorKind.wrongCredentials,
-          message: '账号或密码不对',
+          message: tr('账号或密码不对'),
         );
       case 404:
-        return const AuthException(
+        return AuthException(
           kind: AuthErrorKind.endpointMissing,
-          message: '面板版本太旧，没有账号登录接口，请先升级面板',
+          message: tr('面板版本太旧，没有账号登录接口，请先升级面板'),
         );
       case 429:
-        return const AuthException(
+        return AuthException(
           kind: AuthErrorKind.rateLimited,
-          message: '请求太频繁，请稍后再试',
+          message: tr('请求太频繁，请稍后再试'),
         );
       default:
         if (status >= 500) {
-          return const AuthException(
+          return AuthException(
             kind: AuthErrorKind.serverError,
-            message: '面板出错了，请稍后再试',
+            message: tr('面板出错了，请稍后再试'),
           );
         }
-        return const AuthException(
+        return AuthException(
           kind: AuthErrorKind.serverError,
-          message: '登录请求不对，请联系管理员',
+          message: tr('登录请求不对，请联系管理员'),
         );
     }
   }

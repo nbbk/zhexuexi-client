@@ -24,6 +24,7 @@ import 'speed_test_core.dart';
 import 'subscription_parser.dart';
 import 'subscription_service.dart';
 import 'subscription_store.dart';
+import '../l10n/l10n.dart';
 
 /// 订阅服务（可注入 fake 做测试）。
 final subscriptionServiceProvider = Provider<SubscriptionService>(
@@ -371,7 +372,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// `_subscriptionGroupTitle` 同口径（那边另有 _groupNames 缓存，
   /// 算出来一样）。
   static String subscriptionGroupTitle(List<Node> nodes, String groupKey) {
-    if (groupKey.isEmpty) return '未分组';
+    if (groupKey.isEmpty) return tr('未分组');
     for (final node in nodes) {
       if (subscriptionGroupKey(node) != groupKey) continue;
       final name = node.subscriptionName?.trim();
@@ -497,17 +498,16 @@ class NodesNotifier extends Notifier<NodesState> {
       return; // 新最快没快够 50ms，不折腾。
     }
     final currentText = current == null
-        ? '未选'
+        ? tr('未选')
         : current.latencyFailed || current.latencyMs == null
-        ? '${current.name}（测速失败）'
+        ? trf('{0}（测速失败）', [current.name])
         : '${current.name} ${current.latencyMs}ms';
     final scopeText = scopeKey == null
         ? ''
-        : '（${subscriptionGroupTitle(state.nodes, scopeKey)}组）';
+        : trf('（{0}组）', [subscriptionGroupTitle(state.nodes, scopeKey)]);
     await selectNode(
       best,
-      reason: '后台重测$scopeText：${best.name} 更快（${best.latencyMs}ms，'
-          '当前 $currentText），已自动切换',
+      reason: trf('后台重测{0}：{1} 更快（{2}ms，当前 {3}），已自动切换', [scopeText, best.name, best.latencyMs, currentText]),
       auto: true,
     );
   }
@@ -622,11 +622,11 @@ class NodesNotifier extends Notifier<NodesState> {
       await _fetchIntoCacheInner(entry).timeout(fetchGate);
     } on TimeoutException {
       _cachedResults[entry.id] = _CachedSubscriptionResult(
-        nodes: const [],
+        nodes: [],
         failedCount: 0,
         userinfo: null,
         format: null,
-        errorMessage: '网络不通，稍后重试',
+        errorMessage: tr('网络不通，稍后重试'),
         lastUpdated: null,
       );
     }
@@ -650,7 +650,7 @@ class NodesNotifier extends Notifier<NodesState> {
         if (retried != null) {
           _cachedResults[entry.id] = retried;
           state = state.copyWith(
-            addressNotice: '订阅地址已变，已自动切换到新地址',
+            addressNotice: tr('订阅地址已变，已自动切换到新地址'),
           );
           return;
         }
@@ -666,11 +666,11 @@ class NodesNotifier extends Notifier<NodesState> {
     } catch (_) {
       // 兜底：任何未预料的异常都记成该条的错误，不让 Future 炸掉界面。
       _cachedResults[entry.id] = _CachedSubscriptionResult(
-        nodes: const [],
+        nodes: [],
         failedCount: 0,
         userinfo: null,
         format: null,
-        errorMessage: '网络不通，稍后重试',
+        errorMessage: tr('网络不通，稍后重试'),
         lastUpdated: null,
       );
     }
@@ -841,7 +841,7 @@ class NodesNotifier extends Notifier<NodesState> {
     } else {
       state = state.copyWith(
         status: NodesStatus.error,
-        errorMessage: firstError ?? '网络不通，稍后重试',
+        errorMessage: firstError ?? tr('网络不通，稍后重试'),
         subscriptionSummaries: summaries,
       );
     }
@@ -934,7 +934,8 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 接口口径：就绪门等的是延迟接口真正能用，不只是 /version 通）。
   /// 重建后延迟接口在预算内没回来——不是节点的问题，不许按
   /// “核心没有响应”逐个标节点；整批只记这一句。
-  static const probeRebuildFailureReason = '核心重建后延迟接口无响应，请稍后重试';
+  static String get probeRebuildFailureReason =>
+      tr('核心重建后延迟接口无响应，请稍后重试');
 
   /// 测速批开始前算 v6 探测能不能跑（0.1.47，P0；0.1.50 返回
   /// record：重建失败要和“不允许探测”区分开——重建失败是整批
@@ -1164,11 +1165,11 @@ class NodesNotifier extends Notifier<NodesState> {
     try {
       await _rebuildIfSelectedEgressChanged();
     } on Object catch (e) {
-      _noteRestoreFailure('测速后配置未能恢复成正常配置：$e');
+      _noteRestoreFailure(trf('测速后配置未能恢复成正常配置：{0}', [e]));
       return;
     }
     if (!await _probeConfigConsistent()) {
-      _noteRestoreFailure('测速后配置未能恢复成正常配置，请重新打开代理开关');
+      _noteRestoreFailure(tr('测速后配置未能恢复成正常配置，请重新打开代理开关'));
     }
   }
 
@@ -1440,7 +1441,7 @@ class NodesNotifier extends Notifier<NodesState> {
         fields: merged,
       );
     } catch (_) {
-      return '保存失败，请重试';
+      return tr('保存失败，请重试');
     }
     await refresh();
     // 改名后选中跟着新名字走，不然刷新后选中回落到默认节点。
@@ -2101,7 +2102,7 @@ class NodesNotifier extends Notifier<NodesState> {
     if (ms == null) {
       node.latencyFailed = true;
       node.latencyFailureReason =
-          stopwatch.elapsed >= _speedTestTimeout ? '超时不可达' : '连接失败';
+          stopwatch.elapsed >= _speedTestTimeout ? tr('超时不可达') : tr('连接失败');
       return;
     }
     node.latencyMs = ms;
@@ -2131,7 +2132,7 @@ class NodesNotifier extends Notifier<NodesState> {
     final tag = SingboxConfigBuilder.tagForNode(nodes, node);
     if (tag == null) {
       node.latencyFailed = true;
-      node.latencyFailureReason = '暂不支持测速';
+      node.latencyFailureReason = tr('暂不支持测速');
       return;
     }
     // 计时（2026-11-26 0.1.2 根因 A）：REALITY 节点 1 秒内就
@@ -2161,22 +2162,22 @@ class NodesNotifier extends Notifier<NodesState> {
     if (result.delay == null) {
       node.latencyFailed = true;
       node.latencyFailureReason = switch (result.failure) {
-        ProxyDelayFailure.notFound => '节点不在运行配置里',
-        ProxyDelayFailure.timeout => '超时不可达',
-        ProxyDelayFailure.apiUnreachable => '核心没有响应',
+        ProxyDelayFailure.notFound => tr('节点不在运行配置里'),
+        ProxyDelayFailure.timeout => tr('超时不可达'),
+        ProxyDelayFailure.apiUnreachable => tr('核心没有响应'),
         // 0.1.51：Dart 侧等响应超时（接口接了请求但没回音）与
         // 其他往返异常，各给一句自己的原因，不再全吞成“核心没有响应”——
         // 诊断里一眼分得清是接口死了、接口没回音、还是接口回了怪东西。
-        ProxyDelayFailure.apiTimeout => '核心响应超时',
-        ProxyDelayFailure.apiError => '核心接口异常',
+        ProxyDelayFailure.apiTimeout => tr('核心响应超时'),
+        ProxyDelayFailure.apiError => tr('核心接口异常'),
         // REALITY 节点 1 秒内就 503：握手瞬间被拒，极可能是
         // sing-box 1.14.4 的 REALITY ClientHello 缺
         // X25519MLKEM768 份额（sing-box#4520），不是节点慢。
         ProxyDelayFailure.failed
             when node.realityPublicKey != null &&
-                stopwatch.elapsed < const Duration(seconds: 1) =>
-          'REALITY 握手失败（核心版本问题，可能）',
-        _ => '连接失败',
+                stopwatch.elapsed < Duration(seconds: 1) =>
+          tr('REALITY 握手失败（核心版本问题，可能）'),
+        _ => tr('连接失败'),
       };
     } else {
       node.latencyMs = result.delay;
@@ -2283,7 +2284,7 @@ class NodesNotifier extends Notifier<NodesState> {
       if (!ok) return false;
       // 测速中途被取消：不拿半截结果硬挑，直接停。
       if (_speedTestCancelRequested) {
-        state = state.copyWith(selectionReason: '已取消自动选择');
+        state = state.copyWith(selectionReason: tr('已取消自动选择'));
         return false;
       }
     }
@@ -2298,8 +2299,8 @@ class NodesNotifier extends Notifier<NodesState> {
     if (candidates.isEmpty) {
       state = state.copyWith(
         selectionReason: groupKey == null
-            ? '全部节点测速失败，无法自动选择'
-            : '该组节点测速失败，无法自动选择',
+            ? tr('全部节点测速失败，无法自动选择')
+            : tr('该组节点测速失败，无法自动选择'),
       );
       return false;
     }
@@ -2309,11 +2310,10 @@ class NodesNotifier extends Notifier<NodesState> {
     // 全部时文案与原来一字不差；按组时写清是哪个组。
     final scopeText = groupKey == null
         ? ''
-        : '在 ${subscriptionGroupTitle(state.nodes, groupKey)} 组';
+        : trf('在 {0} 组', [subscriptionGroupTitle(state.nodes, groupKey)]);
     // 口径按选上的节点走：直连测出来的就写直连延迟（0.1.31），
     // 别把直连数说成代理延迟。
-    final reason = '已选 ${best.name}：延迟最低 ${best.latencyMs}ms'
-        '（${best.latencyKind.label}，$scopeText共测 ${scopeNodes.length} 个，$failed 个失败）';
+    final reason = trf('已选 {0}：延迟最低 {1}ms（{2}，{3}共测 {4} 个，{5} 个失败）', [best.name, best.latencyMs, best.latencyKind.label, scopeText, scopeNodes.length, failed]);
     final ok = await selectNode(best, reason: reason, auto: true);
     if (ok) state = state.copyWith(autoSelectGroupKey: groupKey);
     return ok;
@@ -2354,7 +2354,7 @@ class NodesNotifier extends Notifier<NodesState> {
     // 配置重载后留下“记的是它、跑的不是它”的不同步。
     final tag = SingboxConfigBuilder.selectorTagForNode(nodes, node);
     if (tag == null) {
-      state = state.copyWith(selectionReason: '该节点暂不支持，无法选择');
+      state = state.copyWith(selectionReason: tr('该节点暂不支持，无法选择'));
       return false;
     }
     // 切之前的策略：按旧选中名算（自动选择时同样跟旧选中节点的族
@@ -2389,16 +2389,16 @@ class NodesNotifier extends Notifier<NodesState> {
       if (!switched.ok) {
         state = state.copyWith(
           selectionReason: switch (switched.failure) {
-            ProxySelectFailure.notInGroup => '切换失败，节点不在运行配置里',
-            ProxySelectFailure.apiUnreachable => '切换失败，核心没有响应',
-            _ => '切换失败，核心拒绝了切换',
+            ProxySelectFailure.notInGroup => tr('切换失败，节点不在运行配置里'),
+            ProxySelectFailure.apiUnreachable => tr('切换失败，核心没有响应'),
+            _ => tr('切换失败，核心拒绝了切换'),
           },
         );
         return false;
       }
       final now = await api.selectedProxy('Proxy');
       if (now != null && now != tag) {
-        state = state.copyWith(selectionReason: '切换失败，核心未确认切换');
+        state = state.copyWith(selectionReason: tr('切换失败，核心未确认切换'));
         return false;
       }
     }
@@ -2415,7 +2415,7 @@ class NodesNotifier extends Notifier<NodesState> {
       // （autoSelect 选上后自己再写新范围；后台重测改选时不动范围），
       // 手动点节点（auto:false）时跟开关一起清掉。
       autoSelectGroupKey: auto ? state.autoSelectGroupKey : null,
-      selectionReason: reason ?? '已选择 ${node.name}',
+      selectionReason: reason ?? trf('已选择 {0}', [node.name]),
     );
     // 0.1.38：这次选中落盘，下次启动/刷新时恢复——只写磁盘配置的
     // selector `default` 不够，重启后配置重生成时会把它盖回第一个
@@ -2436,7 +2436,7 @@ class NodesNotifier extends Notifier<NodesState> {
       if (!rebuilt && reason == null) {
         state = state.copyWith(
           selectionReason:
-              '已选择 ${node.name}（解析策略未切换，重启后生效）',
+              trf('已选择 {0}（解析策略未切换，重启后生效）', [node.name]),
         );
       }
     }

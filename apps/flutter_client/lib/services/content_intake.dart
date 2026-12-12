@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'nodes_notifier.dart';
 import 'subscription_parser.dart';
 import 'subscriptions_notifier.dart';
+import '../l10n/l10n.dart';
 
 /// 粘贴/扫码内容分流（第 6、7 项共用）：扫到的、粘贴的都先过这里，
 /// 按内容是订阅还是单条节点链接自动区分，再走对应的流程。
@@ -101,14 +102,14 @@ Future<({String? error, String? message})> handleContent(
           .read(nodesProvider.notifier)
           .addSingleNode(text);
       if (error != null) return (error: error, message: null);
-      return (error: null, message: '已添加节点');
+      return (error: null, message: tr('已添加节点'));
     case ScannedContentKind.primarySubscriptionUrl:
       await ref.read(nodesProvider.notifier).bindAndRefresh(text);
       final state = ref.read(nodesProvider);
       if (state.status == NodesStatus.error) {
-        return (error: state.errorMessage ?? '绑定失败', message: null);
+        return (error: state.errorMessage ?? tr('绑定失败'), message: null);
       }
-      return (error: null, message: '已绑定订阅');
+      return (error: null, message: tr('已绑定订阅'));
     case ScannedContentKind.subscriptionUrl:
       final result = await ref
           .read(subscriptionsProvider.notifier)
@@ -119,8 +120,8 @@ Future<({String? error, String? message})> handleContent(
       return (
         error: null,
         message: result.rebuildFailed
-            ? '已添加订阅，但重建配置失败，拨一次开关再试'
-            : '已添加订阅',
+            ? tr('已添加订阅，但重建配置失败，拨一次开关再试')
+            : tr('已添加订阅'),
       );
     case ScannedContentKind.subscriptionBody:
       final result = await ref
@@ -129,10 +130,10 @@ Future<({String? error, String? message})> handleContent(
       if (result.error != null) {
         return (error: result.error, message: null);
       }
-      return (error: null, message: '已添加 ${result.addedCount} 个节点');
+      return (error: null, message: trf('已添加 {0} 个节点', [result.addedCount]));
     case ScannedContentKind.unknown:
       return (
-        error: '内容无法识别：不是节点链接，也不是订阅链接',
+        error: tr('内容无法识别：不是节点链接，也不是订阅链接'),
         message: null,
       );
   }

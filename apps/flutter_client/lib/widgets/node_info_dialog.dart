@@ -12,6 +12,7 @@ import '../services/nodes_notifier.dart';
 import '../services/single_node_store.dart';
 import 'app_icon.dart';
 import 'ip_copy_row.dart';
+import '../l10n/l10n.dart';
 
 /// 节点页协议圆圈点开的节点详情弹窗（0.1.48）。
 ///
@@ -106,14 +107,14 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
     if (node.subscriptionId != null && node.subscriptionId!.isNotEmpty) {
       return node.subscriptionId!;
     }
-    return '未命名订阅';
+    return tr('未命名订阅');
   }
 
   Future<void> _copy(BuildContext context, String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已复制')),
+        SnackBar(content: Text(tr('已复制'))),
       );
     }
   }
@@ -131,14 +132,14 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
             : null;
     final isRelay = node.name.endsWith('-B');
     final latencyText = node.latencyFailed
-        ? '测速失败'
+        ? tr('测速失败')
         : node.latencyMs != null
             ? '${node.latencyMs}ms'
-            : '未测速';
+            : tr('未测速');
     final egressProbeText = switch (node.ipv6Egress) {
-      NodeIPv6Egress.hasIPv6 => '有',
-      NodeIPv6Egress.noIPv6 => '无',
-      NodeIPv6Egress.unknown => '未测',
+      NodeIPv6Egress.hasIPv6 => tr('有'),
+      NodeIPv6Egress.noIPv6 => tr('无'),
+      NodeIPv6Egress.unknown => tr('未测'),
     };
     return AlertDialog(
       // 标题就是节点完整全名：允许换行、不省略。
@@ -148,42 +149,42 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _InfoRow(label: '协议', value: node.protocol.label),
+            _InfoRow(label: tr('协议'), value: node.protocol.label),
             _InfoRow(
-              label: '服务器地址',
+              label: tr('服务器地址'),
               value: node.address,
               onCopy: () => _copy(context, node.address),
             ),
             _InfoRow(
-              label: '端口',
+              label: tr('端口'),
               value: '${node.port}',
               onCopy: () => _copy(context, '${node.port}'),
             ),
-            _InfoRow(label: '延迟', value: latencyText),
+            _InfoRow(label: tr('延迟'), value: latencyText),
             _InfoRow(
-              label: 'IPv6 入站',
-              value: isIPv6Node(node) ? '有' : '无',
+              label: tr('IPv6 入站'),
+              value: isIPv6Node(node) ? tr('有') : tr('无'),
             ),
-            _InfoRow(label: 'IPv6 出口', value: egressProbeText),
-            _InfoRow(label: '订阅来源', value: _subscriptionSource(node)),
-            _InfoRow(label: '跳跃端口', value: node.hopPorts ?? '未设置'),
-            const Divider(),
+            _InfoRow(label: tr('IPv6 出口'), value: egressProbeText),
+            _InfoRow(label: tr('订阅来源'), value: _subscriptionSource(node)),
+            _InfoRow(label: tr('跳跃端口'), value: node.hopPorts ?? tr('未设置')),
+            Divider(),
             // 出口 IP：实测优先，其次解析；中转条目解析的是落地。
             if (measured != null) ...[
               IpCopyRow(label: 'IPv4', ip: measured.ipv4),
               IpCopyRow(label: 'IPv6', ip: measured.ipv6),
             ] else if (_noSibling)
-              const Text('出口 IP：未知（无直连条目可查）')
+              Text(tr('出口 IP：未知（无直连条目可查）'))
             else if (_resolving)
-              const Text('出口 IP：检测中…')
+              Text(tr('出口 IP：检测中…'))
             else if (_resolved != null) ...[
               IpCopyRow(label: 'IPv4', ip: _resolved!.ipv4),
               IpCopyRow(label: 'IPv6', ip: _resolved!.ipv6),
               if (isRelay)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    '出口为落地节点 IP（由直连条目解析）',
+                    tr('出口为落地节点 IP（由直连条目解析）'),
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
@@ -194,7 +195,7 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     );
@@ -212,7 +213,7 @@ class _InfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: EdgeInsets.symmetric(vertical: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -225,8 +226,8 @@ class _InfoRow extends StatelessWidget {
           ),
           if (onCopy != null)
             IconButton(
-              icon: const AppIcon(icon: AppIcons.copy, size: AppIconSize.sm),
-              tooltip: '复制',
+              icon: AppIcon(icon: AppIcons.copy, size: AppIconSize.sm),
+              tooltip: tr('复制'),
               onPressed: onCopy,
             ),
         ],

@@ -10,6 +10,7 @@ import '../../services/speed_result_store.dart';
 import '../../widgets/app_icon.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
+import '../../l10n/l10n.dart';
 
 /// 节点详情页：从节点行进详情（[OpenContainer]，450ms）。
 ///
@@ -114,7 +115,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
       case NodeProtocol.trojan:
         return 'UUID';
       default:
-        return '密码';
+        return tr('密码');
     }
   }
 
@@ -236,7 +237,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
     if (mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('已保存')));
+      ).showSnackBar(SnackBar(content: Text(tr('已保存'))));
     }
   }
 
@@ -258,7 +259,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
     _disposeEditControllers();
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('已恢复默认')));
+    ).showSnackBar(SnackBar(content: Text(tr('已恢复默认'))));
   }
 
   @override
@@ -301,24 +302,24 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
         child: CustomScrollView(
           slivers: [
             LiquidGlassSliverAppBar(
-              title: Text(_editing ? '编辑节点' : display.name),
+              title: Text(_editing ? tr('编辑节点') : display.name),
               actions: [
                 if (_editing)
                   IconButton(
-                    icon: const AppIcon(icon: AppIcons.x),
-                    tooltip: '取消编辑',
+                    icon: AppIcon(icon: AppIcons.x),
+                    tooltip: tr('取消编辑'),
                     onPressed: _exitEdit,
                   )
                 else
                   IconButton(
-                    icon: const AppIcon(icon: AppIcons.pencil),
-                    tooltip: '编辑',
+                    icon: AppIcon(icon: AppIcons.pencil),
+                    tooltip: tr('编辑'),
                     onPressed: () => _enterEdit(display),
                   ),
               ],
             ),
             SliverPadding(
-              padding: const EdgeInsets.all(AppTokens.spacingMd),
+              padding: EdgeInsets.all(AppTokens.spacingMd),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
             if (_editing)
@@ -326,49 +327,49 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
             else ...[
               GlassCard(
                 child: Padding(
-                  padding: const EdgeInsets.all(AppTokens.spacingMd),
+                  padding: EdgeInsets.all(AppTokens.spacingMd),
                   child: Column(
                     children: [
                       _InfoRow(
                         icon: AppIcons.globe,
-                        label: '地址',
+                        label: tr('地址'),
                         value: '${display.address}:${display.port}',
                       ),
-                      const SizedBox(height: AppTokens.spacingSm),
+                      SizedBox(height: AppTokens.spacingSm),
                       _InfoRow(
                         icon: AppIcons.layers,
-                        label: '协议',
+                        label: tr('协议'),
                         value: display.protocol.label,
                       ),
-                      const SizedBox(height: AppTokens.spacingSm),
+                      SizedBox(height: AppTokens.spacingSm),
                       _InfoRow(
                         icon: AppIcons.gauge,
-                        label: '延迟',
+                        label: tr('延迟'),
                         value: latencyMs != null
-                            ? '${latencyMs}ms${!SpeedResultStore.isFresh(latencyAt) ? '（已过期）' : ''}'
+                            ? trf('{0}ms{1}', [latencyMs, !SpeedResultStore.isFresh(latencyAt) ? tr('（已过期）') : ''])
                             : failed
-                            ? '测速失败'
-                            : '未测速',
+                            ? tr('测速失败')
+                            : tr('未测速'),
                       ),
                       if (display.subscriptionName != null) ...[
-                        const SizedBox(height: AppTokens.spacingSm),
+                        SizedBox(height: AppTokens.spacingSm),
                         _InfoRow(
                           icon: AppIcons.layers,
-                          label: '来源订阅',
+                          label: tr('来源订阅'),
                           value: display.subscriptionName!,
                         ),
                       ],
                       if (display.isPlainText) ...[
-                        const SizedBox(height: AppTokens.spacingSm),
+                        SizedBox(height: AppTokens.spacingSm),
                         _InfoRow(
                           icon: AppIcons.network,
-                          label: '传输',
-                          value: '明文',
+                          label: tr('传输'),
+                          value: tr('明文'),
                         ),
                       ],
                       // 有本地改动：标出来，并给“恢复默认”。
                       if (display.originDedupKey != null) ...[
-                        const SizedBox(height: AppTokens.spacingSm),
+                        SizedBox(height: AppTokens.spacingSm),
                         Row(
                           children: [
                             AppIcon(
@@ -376,13 +377,13 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                               size: AppIconSize.sm,
                               color: tokens.gold,
                             ),
-                            const SizedBox(width: AppTokens.spacingSm),
-                            const Expanded(
-                              child: Text('已修改（非订阅原始值）'),
+                            SizedBox(width: AppTokens.spacingSm),
+                            Expanded(
+                              child: Text(tr('已修改（非订阅原始值）')),
                             ),
                             TextButton(
                               onPressed: _restoreDefault,
-                              child: const Text('恢复默认'),
+                              child: Text(tr('恢复默认')),
                             ),
                           ],
                         ),
@@ -391,19 +392,19 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                   ),
                 ),
               ),
-              const SizedBox(height: AppTokens.spacingMd),
+              SizedBox(height: AppTokens.spacingMd),
               if (isSelected)
                 GlassCard(
                   child: Padding(
-                    padding: const EdgeInsets.all(AppTokens.spacingMd),
+                    padding: EdgeInsets.all(AppTokens.spacingMd),
                     child: Row(
                       children: [
                         AppIcon(
                           icon: AppIcons.circleCheck,
                           color: tokens.gold,
                         ),
-                        const SizedBox(width: AppTokens.spacingXs),
-                        const Text('正在使用这个节点'),
+                        SizedBox(width: AppTokens.spacingXs),
+                        Text(tr('正在使用这个节点')),
                       ],
                     ),
                   ),
@@ -426,13 +427,13 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                       }
                     }
                   },
-                  icon: const AppIcon(
+                  icon: AppIcon(
                     icon: AppIcons.circleCheck,
                     size: AppIconSize.sm,
                   ),
-                  label: const Text('设为当前节点'),
+                  label: Text(tr('设为当前节点')),
                 ),
-              const SizedBox(height: AppTokens.spacingSm),
+              SizedBox(height: AppTokens.spacingSm),
               OutlinedButton.icon(
                 onPressed: testing
                     ? null
@@ -449,11 +450,11 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                           }
                         }
                       },
-                icon: const AppIcon(
+                icon: AppIcon(
                   icon: AppIcons.gauge,
                   size: AppIconSize.sm,
                 ),
-                label: Text(testing ? '测速中…' : '测速'),
+                label: Text(testing ? tr('测速中…') : tr('测速')),
               ),
             ],
           ]),
@@ -480,25 +481,25 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
     }
     return GlassCard(
       child: Padding(
-        padding: const EdgeInsets.all(AppTokens.spacingMd),
+        padding: EdgeInsets.all(AppTokens.spacingMd),
         child: Column(
           children: [
-            _EditField(controller: _nameController, label: '名称'),
-            const SizedBox(height: AppTokens.spacingSm),
-            _EditField(controller: _addressController, label: '地址'),
-            const SizedBox(height: AppTokens.spacingSm),
+            _EditField(controller: _nameController, label: tr('名称')),
+            SizedBox(height: AppTokens.spacingSm),
+            _EditField(controller: _addressController, label: tr('地址')),
+            SizedBox(height: AppTokens.spacingSm),
             _EditField(
               controller: _portController,
-              label: '端口',
+              label: tr('端口'),
               keyboardType: TextInputType.number,
             ),
-            const SizedBox(height: AppTokens.spacingSm),
+            SizedBox(height: AppTokens.spacingSm),
             DropdownButtonFormField<NodeProtocol>(
               // 协议一变就重建下拉框（initialValue 只在首次建时生效，
               // 不换 key 的话下拉框里还显示旧协议）。
               key: ValueKey(protocol),
               initialValue: protocol,
-              decoration: const InputDecoration(labelText: '协议'),
+              decoration: InputDecoration(labelText: tr('协议')),
               items: NodeProtocol.values
                   .where((p) => p != NodeProtocol.unknown)
                   .map(
@@ -509,24 +510,24 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                 if (value != null) setState(() => _editProtocol = value);
               },
             ),
-            const SizedBox(height: AppTokens.spacingSm),
+            SizedBox(height: AppTokens.spacingSm),
             _EditField(
               controller: _uuidController,
               label: _uuidLabel,
               obscureText: true,
             ),
             if (protocol == NodeProtocol.shadowsocks) ...[
-              const SizedBox(height: AppTokens.spacingSm),
-              _EditField(controller: _methodController, label: '加密方式'),
+              SizedBox(height: AppTokens.spacingSm),
+              _EditField(controller: _methodController, label: tr('加密方式')),
             ],
-            const SizedBox(height: AppTokens.spacingSm),
+            SizedBox(height: AppTokens.spacingSm),
             _EditField(controller: _sniController, label: 'SNI'),
-            const SizedBox(height: AppTokens.spacingSm),
+            SizedBox(height: AppTokens.spacingSm),
             DropdownButtonFormField<String>(
               // 传输方式一变就重建下拉框（initialValue 只在首次建时生效）。
               key: ValueKey(transport),
               initialValue: transport,
-              decoration: const InputDecoration(labelText: '传输方式'),
+              decoration: InputDecoration(labelText: tr('传输方式')),
               items: transportOptions
                   .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                   .toList(),
@@ -535,17 +536,17 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
               },
             ),
             if (transport == 'ws') ...[
-              const SizedBox(height: AppTokens.spacingSm),
-              _EditField(controller: _wsPathController, label: 'WS 路径'),
-              const SizedBox(height: AppTokens.spacingSm),
+              SizedBox(height: AppTokens.spacingSm),
+              _EditField(controller: _wsPathController, label: tr('WS 路径')),
+              SizedBox(height: AppTokens.spacingSm),
               _EditField(controller: _wsHostController, label: 'WS Host'),
             ],
-            const SizedBox(height: AppTokens.spacingSm),
+            SizedBox(height: AppTokens.spacingSm),
             // 不用 SwitchListTile：它在 GlassCard 的 DecoratedBox
             // 里会触发 ListTile 背景断言（按压涟漪会被卡片底色盖住）。
             Row(
               children: [
-                const Expanded(child: Text('TLS')),
+                Expanded(child: Text('TLS')),
                 Switch(
                   value: _editTls,
                   onChanged: (value) => setState(() => _editTls = value),
@@ -553,25 +554,25 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
               ],
             ),
             if (protocol == NodeProtocol.vless) ...[
-              const SizedBox(height: AppTokens.spacingSm),
+              SizedBox(height: AppTokens.spacingSm),
               _EditField(controller: _flowController, label: 'flow'),
-              const SizedBox(height: AppTokens.spacingSm),
+              SizedBox(height: AppTokens.spacingSm),
               _EditField(
                 controller: _realityPublicKeyController,
-                label: 'REALITY 公钥',
+                label: tr('REALITY 公钥'),
               ),
-              const SizedBox(height: AppTokens.spacingSm),
+              SizedBox(height: AppTokens.spacingSm),
               _EditField(
                 controller: _realityShortIdController,
                 label: 'REALITY short id',
               ),
             ],
-            const SizedBox(height: AppTokens.spacingSm),
-            _EditField(controller: _fingerprintController, label: '指纹'),
-            const SizedBox(height: AppTokens.spacingSm),
+            SizedBox(height: AppTokens.spacingSm),
+            _EditField(controller: _fingerprintController, label: tr('指纹')),
+            SizedBox(height: AppTokens.spacingSm),
             _EditField(controller: _alpnController, label: 'ALPN'),
             if (_formError != null) ...[
-              const SizedBox(height: AppTokens.spacingSm),
+              SizedBox(height: AppTokens.spacingSm),
               Text(
                 _formError!,
                 style: TextStyle(
@@ -579,13 +580,13 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
                 ),
               ),
             ],
-            const SizedBox(height: AppTokens.spacingMd),
+            SizedBox(height: AppTokens.spacingMd),
             FilledButton(
               onPressed: _saveEdit,
-              child: const Text('保存'),
+              child: Text(tr('保存')),
             ),
-            const SizedBox(height: AppTokens.spacingSm),
-            TextButton(onPressed: _exitEdit, child: const Text('取消')),
+            SizedBox(height: AppTokens.spacingSm),
+            TextButton(onPressed: _exitEdit, child: Text(tr('取消'))),
           ],
         ),
       ),

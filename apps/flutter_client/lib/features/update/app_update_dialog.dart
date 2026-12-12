@@ -5,6 +5,7 @@ import '../../core/app_motion.dart';
 import '../../services/app_update/app_updater.dart';
 import '../../services/app_update/external_link_opener.dart';
 import '../../services/app_update/update_source.dart';
+import '../../l10n/l10n.dart';
 
 /// 新版提示弹窗（启动安静查与设置页手动查共用）。
 ///
@@ -100,7 +101,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
 
   String get _notes {
     final notes = widget.info.releaseNotes.trim();
-    if (notes.isEmpty) return '本次更新没有附说明。';
+    if (notes.isEmpty) return tr('本次更新没有附说明。');
     if (notes.length <= 500) return notes;
     return '${notes.substring(0, 500)}……';
   }
@@ -152,7 +153,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       _cancelToken = null;
       if (mounted) {
         setState(() {
-          _error = '下载失败：$e';
+          _error = trf('下载失败：{0}', [e]);
           _phase = _Phase.error;
         });
       }
@@ -193,7 +194,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       if (mounted) {
         setState(() {
           _openingLink = false;
-          _error = '打不开浏览器，请手动打开：${widget.info.downloadUrl}';
+          _error = trf('打不开浏览器，请手动打开：{0}', [widget.info.downloadUrl]);
           _phase = _Phase.error;
         });
       }
@@ -215,7 +216,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = '调起安装失败：$e';
+          _error = trf('调起安装失败：{0}', [e]);
           _phase = _Phase.error;
         });
       }
@@ -226,7 +227,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   Widget build(BuildContext context) {
     final info = widget.info;
     return AlertDialog(
-      title: Text('发现新版本 v${info.version}'),
+      title: Text(trf('发现新版本 v{0}', [info.version])),
       content: switch (_phase) {
         _Phase.prompt => SingleChildScrollView(
             child: Column(
@@ -235,15 +236,15 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
               children: [
                 Text(
                   info.openExternally
-                      ? '来自${info.sourceName}，点“去下载”在浏览器里打开 Windows 安装包下载页。'
+                      ? trf('来自{0}，点“去下载”在浏览器里打开 Windows 安装包下载页。', [info.sourceName])
                       : info.isWindowsZip
-                          ? '来自${info.sourceName}，点“立即更新”下载新版，下载完自动替换并重启应用。'
-                          : '来自${info.sourceName}，点“立即更新”下载安装。',
+                          ? trf('来自{0}，点“立即更新”下载新版，下载完自动替换并重启应用。', [info.sourceName])
+                          : trf('来自{0}，点“立即更新”下载安装。', [info.sourceName]),
                 ),
-                const SizedBox(height: 8),
+                SizedBox(height: 8),
                 Text(_notes),
                 if (_notice != null) ...[
-                  const SizedBox(height: 8),
+                  SizedBox(height: 8),
                   Text(_notice!),
                 ],
               ],
@@ -253,102 +254,98 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               LinearProgressIndicator(value: _progress),
-              const SizedBox(height: 8),
-              Text('正在下载… ${(_progress * 100).toStringAsFixed(0)}%'),
+              SizedBox(height: 8),
+              Text(trf('正在下载… {0}%', [(_progress * 100).toStringAsFixed(0)])),
             ],
           ),
         _Phase.noChecksumConfirm => Text(
             info.isWindowsZip
-                ? '这个版本没有提供校验值（SHA-256），无法核对安装包有没有被'
-                    '改过。确定要继续更新吗？（将替换应用文件并重启）'
-                : '这个版本没有提供校验值（SHA-256），无法核对安装包有没有被'
-                    '改过。确定要继续安装吗？',
+                ? tr('这个版本没有提供校验值（SHA-256），无法核对安装包有没有被改过。确定要继续更新吗？（将替换应用文件并重启）')
+                : tr('这个版本没有提供校验值（SHA-256），无法核对安装包有没有被改过。确定要继续安装吗？'),
           ),
         _Phase.installing => Text(
             info.isWindowsZip
-                ? '正在准备重启更新，应用即将退出并自动拉起新版…'
-                : '正在调起系统安装…',
+                ? tr('正在准备重启更新，应用即将退出并自动拉起新版…')
+                : tr('正在调起系统安装…'),
           ),
         _Phase.readyToInstall => Text(
             info.isWindowsZip
-                ? '已下载 v${info.version}，无需重新下载。\n点“更新并重启”直接替换并重启应用，点后立即退出、没法取消。'
-                : '已下载 v${info.version}，无需重新下载。\n点“安装”直接调起系统安装。',
+                ? trf('已下载 v{0}，无需重新下载。\n点“更新并重启”直接替换并重启应用，点后立即退出、没法取消。', [info.version])
+                : trf('已下载 v{0}，无需重新下载。\n点“安装”直接调起系统安装。', [info.version]),
           ),
         _Phase.done => Text(
             info.openExternally
-                ? '已在浏览器打开下载页，下载 Windows 安装包后解压，'
-                    '双击 哲学系.exe 即可运行。'
+                ? tr('已在浏览器打开下载页，下载 Windows 安装包后解压，双击 哲学系.exe 即可运行。')
                 : info.isWindowsZip
-                    ? '已拉起更新程序，应用即将退出并自动重启为新版。'
-                    : '已调起系统安装，请在系统安装界面点“安装”完成更新。'
-                        '安装完成后重新打开客户端即可。',
+                    ? tr('已拉起更新程序，应用即将退出并自动重启为新版。')
+                    : tr('已调起系统安装，请在系统安装界面点“安装”完成更新。安装完成后重新打开客户端即可。'),
           ),
-        _Phase.error => Text(_error ?? '更新失败，请稍后重试。'),
+        _Phase.error => Text(_error ?? tr('更新失败，请稍后重试。')),
       },
       actions: switch (_phase) {
         _Phase.prompt => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('稍后'),
+              child: Text(tr('稍后')),
             ),
             if (info.openExternally)
               TextButton(
                 onPressed: _openingLink ? null : _openDownloadPage,
-                child: const Text('去下载'),
+                child: Text(tr('去下载')),
               )
             else
               TextButton(
                 onPressed: _startDownload,
-                child: const Text('立即更新'),
+                child: Text(tr('立即更新')),
               ),
           ],
         _Phase.downloading => [
             TextButton(
               onPressed: _cancelDownload,
-              child: const Text('取消下载'),
+              child: Text(tr('取消下载')),
             ),
           ],
-        _Phase.installing => const [],
+        _Phase.installing => [],
         _Phase.readyToInstall => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             TextButton(
               onPressed: _startDownload,
-              child: const Text('重新下载'),
+              child: Text(tr('重新下载')),
             ),
             TextButton(
               onPressed: () => _install(_downloaded!),
-              child: Text(info.isWindowsZip ? '更新并重启' : '安装'),
+              child: Text(info.isWindowsZip ? tr('更新并重启') : tr('安装')),
             ),
           ],
         _Phase.noChecksumConfirm => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             TextButton(
               onPressed: () => _install(_downloaded!),
-              child: Text(info.isWindowsZip ? '仍要更新' : '仍要安装'),
+              child: Text(info.isWindowsZip ? tr('仍要更新') : tr('仍要安装')),
             ),
           ],
         _Phase.done => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('知道了'),
+              child: Text(tr('知道了')),
             ),
           ],
         _Phase.error => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('关闭'),
+              child: Text(tr('关闭')),
             ),
             TextButton(
               // Windows 分支重试是再开一次下载页，不是重新下载。
               onPressed:
                   info.openExternally ? _openDownloadPage : _startDownload,
-              child: const Text('重试'),
+              child: Text(tr('重试')),
             ),
           ],
       },

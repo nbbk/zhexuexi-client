@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import '../l10n/l10n.dart';
 
 /// 一帧实时流量：`up` / `down` 是字节/秒（Clash API `/traffic` 的口径）。
 class TrafficSample {
@@ -165,7 +166,7 @@ class ClashApiClient {
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
         throw HttpException(
-          'Clash API /traffic 返回 ${response.statusCode}',
+          trf('Clash API /traffic 返回 {0}', [response.statusCode]),
         );
       }
       await for (final line in response
@@ -639,22 +640,22 @@ class ClashApiClient {
       }
       final parsed = jsonDecode(body);
       if (parsed is! Map<String, dynamic>) {
-        return const DnsQueryResult(ok: false, error: '回包不是 JSON');
+        return DnsQueryResult(ok: false, error: tr('回包不是 JSON'));
       }
       final status = parsed['Status'];
       if (status is num && status != 0) {
         return DnsQueryResult(ok: false, error: 'DNS Rcode $status');
       }
       if (status is! num) {
-        return const DnsQueryResult(ok: false, error: '回包无 Status 字段');
+        return DnsQueryResult(ok: false, error: tr('回包无 Status 字段'));
       }
       return DnsQueryResult(ok: true, latencyMs: stopwatch.elapsedMilliseconds);
     } catch (e) {
       stopwatch.stop();
       if (e is TimeoutException) {
-        return const DnsQueryResult(ok: false, error: '15 秒超时');
+        return DnsQueryResult(ok: false, error: tr('15 秒超时'));
       }
-      return const DnsQueryResult(ok: false, error: '控制接口无响应');
+      return DnsQueryResult(ok: false, error: tr('控制接口无响应'));
     } finally {
       client.close();
     }
@@ -706,7 +707,7 @@ class ClashApiClient {
     final timer = Timer(timeout, () {
       if (!completer.isCompleted) {
         completer.completeError(
-          TimeoutException('Clash API /traffic 超时无帧', timeout),
+          TimeoutException(tr('Clash API /traffic 超时无帧'), timeout),
         );
         unawaited(sub.cancel());
       }
@@ -724,7 +725,7 @@ class ClashApiClient {
       onDone: () {
         if (!completer.isCompleted) {
           completer.completeError(
-            StateError('Clash API /traffic 未推帧就断开'),
+            StateError(tr('Clash API /traffic 未推帧就断开')),
           );
         }
         timer.cancel();

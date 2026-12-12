@@ -35,6 +35,7 @@ import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
 import '../core/measurement_core_tracker.dart';
 import '../core/singbox_core.dart';
+import '../l10n/l10n.dart';
 
 /// 测速 API 会话：测完须调 [release]（测量核心起过才真停，没起就是空操作）。
 class SpeedTestApiSession {
@@ -65,14 +66,15 @@ class SpeedTestCoreReadiness {
   /// 核心没在跑、移动端拉不起测量核心时的原因（0.1.31：测速入口
   /// 拿到这个原因改走直连拨测兜底，不按失败标原因——常量抽出来，
   /// 入口按它认，不按字面量字符串比对）。
-  static const coreNotStartedReason = '核心未启动，打开代理开关后再测速';
+  static String get coreNotStartedReason => tr('核心未启动，打开代理开关后再测速');
 
   /// 核心已启动、但控制接口活检不通时的原因（0.1.50）：启动探活
   /// 只在启动时跑一次，接口之后挂了旧标志看不出来；[SpeedTestCore]
   /// 发 live API 前先活检，不通就按 fail 回这个原因，不发死的
   /// 客户端。调用方拿到它不回落直连探测（只在
   /// [coreNotStartedReason] 时才回落）。
-  static const apiUnresponsiveReason = '核心已启动但控制接口无响应，请重启应用或重新打开代理开关后重试';
+  static String get apiUnresponsiveReason =>
+      tr('核心已启动但控制接口无响应，请重启应用或重新打开代理开关后重试');
 
   /// [status] 核心状态；[probeFailed]/[probeError] 启动探活位与原因；
   /// [isWindows] 平台。返回（动作，失败原因——fail 时才有）。
@@ -86,7 +88,7 @@ class SpeedTestCoreReadiness {
       return (SpeedTestCoreAction.useLiveApi, null);
     }
     if (status == CoreStatus.started && probeFailed) {
-      return (SpeedTestCoreAction.fail, probeError ?? '出站拨测失败');
+      return (SpeedTestCoreAction.fail, probeError ?? tr('出站拨测失败'));
     }
     // 核心没在跑（stopped/starting/stopping/error 都按没在跑算）。
     if (isWindows) return (SpeedTestCoreAction.startMeasurement, null);
@@ -308,7 +310,7 @@ class SpeedTestCore {
       case SpeedTestCoreAction.startMeasurement:
         final configJson = _core.currentConfigJson;
         if (configJson == null || configJson.trim().isEmpty) {
-          return (null, '没有可用配置：请先拉取订阅生成配置再测速');
+          return (null, tr('没有可用配置：请先拉取订阅生成配置再测速'));
         }
         final port = await _freePort();
         final controllerAddress = '127.0.0.1:$port';
@@ -317,7 +319,7 @@ class SpeedTestCore {
           controllerAddress: controllerAddress,
         );
         if (handle == null) {
-          return (null, '测量核心启动失败，请打开代理开关后再测速');
+          return (null, tr('测量核心启动失败，请打开代理开关后再测速'));
         }
         return (
           SpeedTestApiSession(

@@ -10,6 +10,7 @@ import 'app_icon.dart';
 import 'glass_card.dart';
 import 'liquid_glass.dart';
 import 'refractive_glass.dart';
+import '../l10n/l10n.dart';
 
 /// 多端导航壳：四个 tab（首页 / 节点 / 我的 / 设置），只导航容器分端，
 /// 页面内容同一套组件。
@@ -53,11 +54,11 @@ class _AppShellState extends State<AppShell> {
 
   /// 四个 tab 的导航项（底部栏与左侧栏共用同一份定义，
   /// 图标与文案不各写一份）。
-  static const List<({IconData icon, String label})> _tabs = [
-    (icon: AppIcons.home, label: '首页'),
-    (icon: AppIcons.globe, label: '节点'),
-    (icon: AppIcons.user, label: '我的'),
-    (icon: AppIcons.settings, label: '设置'),
+  static List<({IconData icon, String label})> get _tabs => [
+    (icon: AppIcons.home, label: tr('首页')),
+    (icon: AppIcons.globe, label: tr('节点')),
+    (icon: AppIcons.user, label: tr('我的')),
+    (icon: AppIcons.settings, label: tr('设置')),
   ];
 
   void _setTab(int index) => setState(() => _tabIndex = index);

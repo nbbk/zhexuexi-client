@@ -8,6 +8,7 @@ import 'ipv6_support.dart';
 import 'node_ipv6_egress.dart';
 import 'node_model.dart';
 import 'routing_mode.dart';
+import '../l10n/l10n.dart';
 
 /// 一次配置生成的结果。
 class SingboxConfigResult {
@@ -189,17 +190,17 @@ class SingboxConfigBuilder {
   ///
   /// 防泄漏是固定行为不是开关：DNS 只走 DoH / DoT，不回落明文
   /// UDP 53；摘要最后一行写明“不可关闭”，设置页不给关掉它的入口。
-  static const List<({String label, String value})> dnsSummary = [
-    (label: '直连解析', value: 'DoH https://223.5.5.5/dns-query'),
-    (label: '代理 DNS', value: 'DoH https://8.8.8.8/dns-query（经代理出站）'),
-    (label: '默认解析', value: '规则模式默认走代理 DNS；.cn 始终直连解析'),
+  static List<({String label, String value})> dnsSummary = [
+    (label: tr('直连解析'), value: 'DoH https://223.5.5.5/dns-query'),
+    (label: tr('代理 DNS'), value: tr('DoH https://8.8.8.8/dns-query（经代理出站）')),
+    (label: tr('默认解析'), value: tr('规则模式默认走代理 DNS；.cn 始终直连解析')),
     // 0.1.46，P2-5：解析策略不再是一句死文案——跟选中节点与设置页
     // “出口优先”走（默认 IPv4 优先）；当前生效值见设置页 DNS 配置
     // 里那行动态的“当前解析策略”（0.1.45 的静态“优先 IPv6”已撤掉，
     // 它与 0.1.45 钉死后的实际策略对不上）。
-    (label: '解析策略', value: '按选中节点与“出口优先”定（默认 IPv4 优先）'),
-    (label: '明文 UDP 53', value: '不回落（无 UDP 服务器）'),
-    (label: '防泄漏', value: '已开启，不可关闭'),
+    (label: tr('解析策略'), value: tr('按选中节点与“出口优先”定（默认 IPv4 优先）')),
+    (label: tr('明文 UDP 53'), value: tr('不回落（无 UDP 服务器）')),
+    (label: tr('防泄漏'), value: tr('已开启，不可关闭')),
   ];
 
 /// 从节点列表生成完整 sing-box 配置。
@@ -389,7 +390,7 @@ static SingboxConfigResult build(
       });
       outbounds.add({
         'type': 'urltest',
-        'tag': '自动选择',
+        'tag': tr('自动选择'),
         'outbounds': nodeTags,
         'url': 'http://www.gstatic.com/generate_204',
         'interval': '5m',
@@ -1504,21 +1505,21 @@ static SingboxConfigResult build(
   /// 同节点多入站的组名（切片 10）：备注名 `<节点名>-<入站 tag>` 里去掉
   /// 跳过原因（与 [_nodeOutbound] 的 null 分支一一对应）。
   static String _skipReason(Node node) {
-    if (node.protocol == NodeProtocol.unknown) return '未知协议';
+    if (node.protocol == NodeProtocol.unknown) return tr('未知协议');
     if (node.uuidOrPassword == null || node.uuidOrPassword!.isEmpty) {
-      return '缺少 UUID 或密码';
+      return tr('缺少 UUID 或密码');
     }
     if (node.protocol == NodeProtocol.shadowsocks && node.method == null) {
-      return '缺少加密方式';
+      return tr('缺少加密方式');
     }
     if (node.protocol == NodeProtocol.socks5 && node.username == null) {
-      return '缺少 SOCKS5 用户名';
+      return tr('缺少 SOCKS5 用户名');
     }
     if (node.protocol == NodeProtocol.tuic &&
         !node.uuidOrPassword!.contains(':')) {
-      return 'TUIC 账号格式不对';
+      return tr('TUIC 账号格式不对');
     }
-    if (!_transportSupported(node)) return '不支持的传输方式 ${node.transport}';
-    return '无法生成出站';
+    if (!_transportSupported(node)) return trf('不支持的传输方式 {0}', [node.transport]);
+    return tr('无法生成出站');
   }
 }

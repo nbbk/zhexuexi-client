@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/egress_preference.dart';
+import '../l10n/l10n.dart';
 
 /// 更新通道（0.1.37：三通道更新源，设置里可固定选一个，默认自动）。
 /// - [auto]：按顺序试阿里云 OSS → GitHub → 自家服务器，前面失败
@@ -14,13 +15,15 @@ enum UpdateChannel {
   github('github', 'GitHub'),
   selfHosted('selfhosted', '自家服务器');
 
-  const UpdateChannel(this.key, this.label);
+  const UpdateChannel(this.key, this._label);
 
   /// 持久化用的键。
   final String key;
 
-  /// 设置页显示名。
-  final String label;
+  final String _label;
+
+  /// 设置页显示名（随界面语言）。
+  String get label => tr(_label);
 
   static UpdateChannel fromKey(String? key) =>
       UpdateChannel.values.firstWhere(
@@ -45,6 +48,7 @@ class SettingsState {
     this.tun = true,
     this.updateChannel = UpdateChannel.auto,
     this.egressPreference = EgressPreference.followNode,
+    this.locale = AppLocale.zh,
   });
 
   /// 订阅自动更新（切片 5）：每天一次、仅 Wi-Fi；关掉后 App 启动
@@ -81,6 +85,10 @@ class SettingsState {
   /// 选择；生效逻辑见 [SingboxConfigBuilder.dnsStrategyForSelection]。
   final EgressPreference egressPreference;
 
+  /// 界面语言（0.1.76）：简体中文 / English，默认简体中文
+  /// （老用户升级不变）；切换立即生效，见 l10n/l10n.dart。
+  final AppLocale locale;
+
   SettingsState copyWith({
     bool? autoUpdate,
     bool? notifications,
@@ -89,6 +97,7 @@ class SettingsState {
     bool? tun,
     UpdateChannel? updateChannel,
     EgressPreference? egressPreference,
+    AppLocale? locale,
   }) {
     return SettingsState(
       autoUpdate: autoUpdate ?? this.autoUpdate,
@@ -98,6 +107,7 @@ class SettingsState {
       tun: tun ?? this.tun,
       updateChannel: updateChannel ?? this.updateChannel,
       egressPreference: egressPreference ?? this.egressPreference,
+      locale: locale ?? this.locale,
     );
   }
 }
@@ -115,6 +125,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const String _tunKey = 'settings_tun';
   static const String _updateChannelKey = 'settings_update_channel';
   static const String _egressPreferenceKey = 'settings_egress_preference';
+  static const String _localeKey = 'app_locale';
   // 0.1.47 一次性迁移标记：0.1.46 存的默认档键也是 `prefer_ipv4`，
   // 与本版显式“IPv4 优先”档的键相同。第一次启动时把旧的默认档改写
   // 成 `follow_node`（0.1.46 默认实际效果就是跟节点走，行为不变），
@@ -164,7 +175,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
         egressPreference: EgressPreference.fromKey(
           await _migratedEgressPreferenceKey(prefs),
         ),
+        locale: AppLocale.fromKey(prefs.getString(_localeKey)),
       );
+      setAppLocale(state.locale);
     });
     return const SettingsState();
   }
@@ -214,6 +227,20 @@ class SettingsNotifier extends Notifier<SettingsState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_egressPreferenceKey, preference.key);
+    } catch (_) {
+      // 持久化失败不影响本次操作：下次启动回落默认值。
+    }
+  }
+
+  /// 界面语言（0.1.76）：改全局语言并整树重建（根组件监听
+  /// appLocaleListenable），立即生效不重启；存失败不影响本次
+  /// 选择（下次启动回落简体中文）。
+  Future<void> setLocale(AppLocale locale) async {
+    state = state.copyWith(locale: locale);
+    setAppLocale(locale);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_localeKey, locale.key);
     } catch (_) {
       // 持久化失败不影响本次操作：下次启动回落默认值。
     }

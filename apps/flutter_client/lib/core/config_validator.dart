@@ -1,4 +1,5 @@
 import 'package:flutter_sing_box/flutter_sing_box.dart';
+import '../l10n/l10n.dart';
 
 /// 配置校验器（可注入 fake 做测试）。
 abstract class ConfigValidator {
@@ -40,7 +41,7 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
     } catch (e) {
       // schema 加载失败不等于配置非法，但宁可不换配置、不冒险跑坏配置：
       // 记一条错误，让调用方按校验失败处理（保留旧配置）。
-      errors.add('schema 校验器加载失败：$e');
+      errors.add(trf('schema 校验器加载失败：{0}', [e]));
     }
     return errors;
   }
@@ -56,7 +57,7 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
   static List<String> structuralErrors(Map<String, dynamic> config) {
     final errors = <String>[];
     for (final section in ['dns', 'inbounds', 'outbounds', 'route']) {
-      if (config[section] == null) errors.add('缺少 $section 段');
+      if (config[section] == null) errors.add(trf('缺少 {0} 段', [section]));
     }
     // DNS 段：legacy address 写法在 1.14 下会被核心直接拒绝。
     final dns = config['dns'];
@@ -67,10 +68,10 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
           final server = servers[i];
           if (server is Map<String, dynamic>) {
             if (server.containsKey('address')) {
-              errors.add('dns.servers[$i] 仍是 legacy address 写法');
+              errors.add(trf('dns.servers[{0}] 仍是 legacy address 写法', [i]));
             }
             if (server['type'] == null) {
-              errors.add('dns.servers[$i] 缺少 type');
+              errors.add(trf('dns.servers[{0}] 缺少 type', [i]));
             }
             // 带 detour 的 DNS 服务器必须写 IP、不能写域名：域名要先
             // 经 default_domain_resolver 解析才能建连，引导解析一死
@@ -80,16 +81,16 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
               final srv = server['server'];
               if (srv is String && !_isIpLiteral(srv)) {
                 errors.add(
-                  'dns.servers[$i] 带 detour 却用域名 $srv（须写 IP）',
+                  trf('dns.servers[{0}] 带 detour 却用域名 {1}（须写 IP）', [i, srv]),
                 );
               }
             }
           } else {
-            errors.add('dns.servers[$i] 不是对象');
+            errors.add(trf('dns.servers[{0}] 不是对象', [i]));
           }
         }
       } else {
-        errors.add('dns.servers 不是数组');
+        errors.add(tr('dns.servers 不是数组'));
       }
       // 0.1.46，P2-5；0.1.47：DNS 策略不再恒为 prefer_ipv6——默认档
       // 跟节点走（v4 入站 prefer_ipv4、v6 入站 prefer_ipv6），显式
@@ -107,14 +108,14 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
       };
       if (!legalDnsStrategies.contains(dns['strategy'])) {
         errors.add(
-          'dns.strategy 不是合法值（prefer_ipv4/prefer_ipv6/ipv4_only/ipv6_only）',
+          tr('dns.strategy 不是合法值（prefer_ipv4/prefer_ipv6/ipv4_only/ipv6_only）'),
         );
       }
     }
     final route = config['route'];
     if (route is Map<String, dynamic>) {
       if (route['default_domain_resolver'] == null) {
-        errors.add('route 缺少 default_domain_resolver');
+        errors.add(tr('route 缺少 default_domain_resolver'));
       }
     }
     // 出站 tag 必须唯一，否则核心拒绝加载。
@@ -125,9 +126,9 @@ class SingBoxSchemaConfigValidator implements ConfigValidator {
         if (ob is Map<String, dynamic>) {
           final tag = ob['tag'] as String?;
           if (tag == null || tag.isEmpty) {
-            errors.add('有出站缺少 tag');
+            errors.add(tr('有出站缺少 tag'));
           } else if (!tags.add(tag)) {
-            errors.add('出站 tag 重复：$tag');
+            errors.add(trf('出站 tag 重复：{0}', [tag]));
           }
         }
       }

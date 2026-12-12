@@ -7,6 +7,7 @@ import 'custom_rules_notifier.dart';
 import 'lan_proxy_notifier.dart';
 import 'nodes_notifier.dart';
 import 'settings_notifier.dart';
+import '../l10n/l10n.dart';
 
 /// 模式状态：当前模式＋是否正在切换＋最近一次切换失败的原因。
 class RoutingModeState {
@@ -105,8 +106,8 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
         state = state.copyWith(
           switching: false,
           errorMessage: reason.isEmpty
-              ? '配置校验失败，已保持原模式'
-              : '配置校验失败：${_shortReason(reason)}，已保持原模式',
+              ? tr('配置校验失败，已保持原模式')
+              : trf('配置校验失败：{0}，已保持原模式', [_shortReason(reason)]),
         );
         return false;
       }
@@ -130,7 +131,7 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
       } catch (_) {}
       state = state.copyWith(
         switching: false,
-        errorMessage: '切换失败，已保持原模式',
+        errorMessage: tr('切换失败，已保持原模式'),
       );
       return false;
     }

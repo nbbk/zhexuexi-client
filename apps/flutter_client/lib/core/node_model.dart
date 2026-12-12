@@ -1,6 +1,7 @@
 import 'egress_ip_version.dart';
 import 'hop_ports.dart';
 import 'node_ipv6_egress.dart';
+import '../l10n/l10n.dart';
 
 /// 统一节点模型。
 ///
@@ -30,7 +31,7 @@ extension NodeProtocolLabel on NodeProtocol {
         NodeProtocol.tuic => 'TUIC',
         NodeProtocol.anytls => 'AnyTLS',
         NodeProtocol.socks5 => 'SOCKS5',
-        NodeProtocol.unknown => '未知',
+        NodeProtocol.unknown => tr('未知'),
       };
 
   /// 圆圈里的协议简称：最多 3 个字符，放得进 44px 圆圈、不折行、
@@ -78,8 +79,8 @@ enum LatencyKind {
 extension LatencyKindLabel on LatencyKind {
   /// 界面上显示的口径名。
   String get label => switch (this) {
-    LatencyKind.proxy => '代理延迟',
-    LatencyKind.direct => '直连延迟',
+    LatencyKind.proxy => tr('代理延迟'),
+    LatencyKind.direct => tr('直连延迟'),
   };
 }
 

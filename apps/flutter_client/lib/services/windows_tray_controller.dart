@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
+import '../l10n/l10n.dart';
 
 /// Windows 系统托盘（0.1.27）：点窗口 × 藏到托盘继续跑，托盘菜单
 /// “显示窗口 / 完全退出”；只在 Windows 上接，其它平台不动。
@@ -187,17 +188,26 @@ class WindowsTrayController with WindowListener, TrayListener {
     _trayOps.addListener(this);
     await _trayOps.setIcon(trayIconAsset);
     await _trayOps.setToolTip('哲学系');
-    await _trayOps.setContextMenu(
-      Menu(
-        items: [
-          MenuItem(key: showItemKey, label: '显示窗口'),
-          MenuItem(key: quitItemKey, label: '完全退出'),
-        ],
-      ),
-    );
+    await _refreshMenu();
+    // 界面语言切换时托盘菜单文案跟随（0.1.76）。
+    appLocaleListenable.addListener(() {
+      unawaited(_refreshMenu());
+    });
     // 托盘就绪后再拦截关闭（见文件头“安全顺序”）。
     await _windowOps.ensureInitialized();
     await _windowOps.setPreventClose(true);
+  }
+
+  /// 托盘右键菜单（文案随界面语言，0.1.76）。
+  Future<void> _refreshMenu() {
+    return _trayOps.setContextMenu(
+      Menu(
+        items: [
+          MenuItem(key: showItemKey, label: tr('显示窗口')),
+          MenuItem(key: quitItemKey, label: tr('完全退出')),
+        ],
+      ),
+    );
   }
 
   @override

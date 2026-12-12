@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/node_model.dart';
+import '../l10n/l10n.dart';
 
 /// 节点本地改动（详情页编辑）的落盘存储。
 ///
@@ -177,15 +178,15 @@ class NodeOverrideStore {
   /// （只按当前协议要求必填项）。
   static String? validateFields(Map<String, dynamic> fields) {
     final name = (fields['name'] as String? ?? '').trim();
-    if (name.isEmpty) return '名称不能为空';
+    if (name.isEmpty) return tr('名称不能为空');
     final address = (fields['address'] as String? ?? '').trim();
-    if (address.isEmpty) return '地址不能为空';
+    if (address.isEmpty) return tr('地址不能为空');
     final portRaw = fields['port'];
     final port = portRaw is num
         ? portRaw.toInt()
         : int.tryParse('${portRaw ?? ''}');
     if (port == null || port < 1 || port > 65535) {
-      return '端口须是 1–65535 的整数';
+      return tr('端口须是 1–65535 的整数');
     }
     final protocol = NodeProtocolLabel.fromString(
       '${fields['protocol'] ?? ''}',
@@ -195,12 +196,12 @@ class NodeOverrideStore {
             protocol == NodeProtocol.vmess ||
             protocol == NodeProtocol.trojan) &&
         secret.isEmpty) {
-      return 'VLESS/VMess/Trojan 需要填写 UUID';
+      return tr('VLESS/VMess/Trojan 需要填写 UUID');
     }
     if ((protocol == NodeProtocol.hysteria2 ||
             protocol == NodeProtocol.tuic) &&
         secret.isEmpty) {
-      return 'Hysteria2/TUIC 需要填写密码';
+      return tr('Hysteria2/TUIC 需要填写密码');
     }
     return null;
   }

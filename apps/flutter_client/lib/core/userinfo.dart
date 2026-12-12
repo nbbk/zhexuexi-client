@@ -1,3 +1,4 @@
+import '../l10n/l10n.dart';
 /// 订阅 `subscription-userinfo` 响应头的解析。
 ///
 /// 头格式（见 docs/api/panel-adapter.md §2.1）：
@@ -129,18 +130,18 @@ String usedTotalText(SubscriptionUserinfo? info) {
   if (info == null) return '—';
   final used = info.used;
   if (used == null) return '—';
-  if (info.isUnlimited) return '${formatBytes(used)} / 不限量';
+  if (info.isUnlimited) return trf('{0} / 不限量', [formatBytes(used)]);
   return '${formatBytes(used)} / ${formatBytes(info.total!)}';
 }
 
 /// 剩余格：没有头或已用未知时“—”；不限量时“不限量”；超量时“已超量”。
 String remainingText(SubscriptionUserinfo? info) {
   if (info == null) return '—';
-  if (info.isUnlimited) return '不限量';
+  if (info.isUnlimited) return tr('不限量');
   final remaining = info.remaining;
   if (remaining == null) return '—';
-  if (remaining < 0) return '已超量';
-  if (remaining == 0) return '已用完';
+  if (remaining < 0) return tr('已超量');
+  if (remaining == 0) return tr('已用完');
   return formatBytes(remaining);
 }
 
@@ -148,15 +149,15 @@ String remainingText(SubscriptionUserinfo? info) {
 /// 否则写日期＋剩余天数（当天到期写“今天到期”，已过期写“已到期”）。
 String expireText(SubscriptionUserinfo? info) {
   if (info == null || info.expire == null) return '—';
-  if (info.expire == 0) return '永不过期';
+  if (info.expire == 0) return tr('永不过期');
   final date = info.expireDate;
   if (date == null) return '—';
-  if (info.isExpired) return '已到期';
+  if (info.isExpired) return tr('已到期');
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final days = date.difference(today).inDays;
-  if (days <= 0) return '${formatDateYmd(date)}（今天到期）';
-  return '${formatDateYmd(date)}（剩 $days 天）';
+  if (days <= 0) return trf('{0}（今天到期）', [formatDateYmd(date)]);
+  return trf('{0}（剩 {1} 天）', [formatDateYmd(date), days]);
 }
 
 /// 日期时间转 `yyyy-MM-dd HH:mm`（“上次更新”用，不引 intl）。
@@ -202,9 +203,9 @@ String? trafficLimitText(SubscriptionUserinfo? info) {
   switch (trafficLimitStatus(info)) {
     case TrafficLimitStatus.approaching:
       final percent = ((info!.usedRatio ?? 0) * 100).round();
-      return '已用 $percent%，接近限额，超量后节点可能停用';
+      return trf('已用 {0}%，接近限额，超量后节点可能停用', [percent]);
     case TrafficLimitStatus.exceeded:
-      return '已超量：面板可能已停用该订阅，节点连不上时请联系管理员';
+      return tr('已超量：面板可能已停用该订阅，节点连不上时请联系管理员');
     case TrafficLimitStatus.none:
       return null;
   }

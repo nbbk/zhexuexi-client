@@ -1,4 +1,5 @@
 import 'version_json_update_source.dart';
+import '../../l10n/l10n.dart';
 
 /// 自托管通道（0.1.37 接线；0.1.36 前只留空实现，未启用时如实报
 /// [UpdateFailureKind.notEnabled]，不假装能用）。
@@ -22,5 +23,5 @@ class SelfHostedUpdateSource extends VersionJsonUpdateSource {
     required super.versionPath,
     super.dio,
     super.windows,
-  }) : super(sourceName: '自托管');
+  }) : super(sourceName: tr('自托管'));
 }

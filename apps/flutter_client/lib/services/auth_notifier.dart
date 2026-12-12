@@ -5,6 +5,7 @@ import 'nodes_notifier.dart';
 import 'remote_config_notifier.dart';
 import 'remote_config_service.dart';
 import 'subscription_store.dart';
+import '../l10n/l10n.dart';
 
 /// 账号登录服务（可注入 fake 做测试）。
 final authServiceProvider = Provider<AuthService>((ref) => AuthService());
@@ -122,7 +123,7 @@ class AuthNotifier extends Notifier<AuthState> {
     if (resolvedDomain.isEmpty) {
       state = state.copyWith(
         loading: false,
-        errorMessage: '请先拉取远程配置或填写面板域名',
+        errorMessage: tr('请先拉取远程配置或填写面板域名'),
       );
       return false;
     }
@@ -142,7 +143,7 @@ class AuthNotifier extends Notifier<AuthState> {
       state = state.copyWith(loading: false, errorMessage: e.message);
       return false;
     } catch (_) {
-      state = state.copyWith(loading: false, errorMessage: '登录失败，请稍后再试');
+      state = state.copyWith(loading: false, errorMessage: tr('登录失败，请稍后再试'));
       return false;
     }
     await service.saveLastPanelDomain(resolvedDomain);
@@ -219,13 +220,13 @@ class AuthNotifier extends Notifier<AuthState> {
   /// 404 报“令牌不对”、410 报“已退场”；旧文案已不再出现）。
   String _bindErrorMessage(String? nodesError) {
     if (nodesError != null &&
-        (nodesError.contains('令牌不对') || nodesError.contains('已退场'))) {
-      return '订阅已失效，请重新导入或重新登录';
+        (nodesError.contains(tr('令牌不对')) || nodesError.contains(tr('已退场')))) {
+      return tr('订阅已失效，请重新导入或重新登录');
     }
     if (nodesError == null || nodesError.isEmpty) {
-      return '登录成功，但拉取订阅失败，已恢复之前的登录状态';
+      return tr('登录成功，但拉取订阅失败，已恢复之前的登录状态');
     }
-    return '登录成功，但订阅绑定失败：$nodesError，已恢复之前的登录状态';
+    return trf('登录成功，但订阅绑定失败：{0}，已恢复之前的登录状态', [nodesError]);
   }
 
   /// 回滚本次登录：删会话令牌、恢复登录前的订阅绑定。

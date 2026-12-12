@@ -1,4 +1,5 @@
 import 'version_json_update_source.dart';
+import '../../l10n/l10n.dart';
 
 /// 阿里云 OSS 通道（0.1.37）：版本描述文件是 OSS 上的静态 JSON。
 ///
@@ -18,7 +19,7 @@ class OssUpdateSource extends VersionJsonUpdateSource {
     super.dio,
     super.windows,
   }) : super(
-          sourceName: '阿里云 OSS',
+          sourceName: tr('阿里云 OSS'),
           versionPath: versionPath.isEmpty ? '/version.json' : versionPath,
         );
 }

@@ -1,3 +1,4 @@
+import '../l10n/l10n.dart';
 /// 分流模式（三档，见 DEV-PLAN.md §4.3 1-9 与客户端方案 §7）。
 ///
 /// - [rule] 规则模式（默认）：TikTok / 社交 / 流媒体 / 测 IP 走代理，
@@ -16,9 +17,9 @@ enum RoutingMode {
 
   /// 界面上的三段式标签。
   String get label => switch (this) {
-    rule => '规则模式',
-    global => '全局模式',
-    direct => '直连模式',
+    rule => tr('规则模式'),
+    global => tr('全局模式'),
+    direct => tr('直连模式'),
   };
 
   /// 持久化用的值（shared_preferences 里只存这个短串）。

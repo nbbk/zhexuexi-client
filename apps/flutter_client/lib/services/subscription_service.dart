@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/node_model.dart';
 import '../core/userinfo.dart';
 import 'subscription_parser.dart';
+import '../l10n/l10n.dart';
 
 /// 订阅拉取服务（切片 1：拉取＋三种格式解析＋回退链）。
 ///
@@ -69,16 +70,16 @@ class SubscriptionService {
     final uri = Uri.parse(link.trim());
     final segments = uri.pathSegments;
     if (segments.isEmpty) {
-      throw const SubscriptionException(
+      throw SubscriptionException(
         kind: SubscriptionErrorKind.invalid,
-        message: '订阅链接不对，找不到令牌',
+        message: tr('订阅链接不对，找不到令牌'),
       );
     }
     final token = segments.last;
     if (!token.startsWith('sub_')) {
-      throw const SubscriptionException(
+      throw SubscriptionException(
         kind: SubscriptionErrorKind.invalid,
-        message: '订阅链接不对，令牌应以 sub_ 开头',
+        message: tr('订阅链接不对，令牌应以 sub_ 开头'),
       );
     }
     final base = uri.replace(pathSegments: segments.sublist(0, segments.length - 1)).toString();
@@ -201,9 +202,9 @@ class SubscriptionService {
         subscriptionUrl,
       ).timeout(fetchNodesTimeout);
     } on TimeoutException {
-      throw const SubscriptionException(
+      throw SubscriptionException(
         kind: SubscriptionErrorKind.network,
-        message: '网络不通，稍后重试',
+        message: tr('网络不通，稍后重试'),
       );
     }
   }
@@ -227,9 +228,9 @@ class SubscriptionService {
       }
     }
     throw lastError ??
-        const SubscriptionException(
+        SubscriptionException(
           kind: SubscriptionErrorKind.parseFailed,
-          message: '订阅内容解析失败',
+          message: tr('订阅内容解析失败'),
         );
   }
 
@@ -266,9 +267,9 @@ class SubscriptionService {
       // 0 个节点且有解析失败 = 该格式没读懂正文，继续回退；
       // 合法空订阅是 0 节点 0 失败，不触发回退。
       if (parsed.nodes.isEmpty && parsed.failedCount > 0) {
-        throw const SubscriptionException(
+        throw SubscriptionException(
           kind: SubscriptionErrorKind.parseFailed,
-          message: '订阅内容解析失败',
+          message: tr('订阅内容解析失败'),
         );
       }
       return NodeListResult(
@@ -285,9 +286,9 @@ class SubscriptionService {
         ),
       );
     } on FormatException {
-      throw const SubscriptionException(
+      throw SubscriptionException(
         kind: SubscriptionErrorKind.parseFailed,
-        message: '订阅内容解析失败',
+        message: tr('订阅内容解析失败'),
       );
     } on DioException catch (e) {
       throw _mapDioError(e);
@@ -302,43 +303,43 @@ class SubscriptionService {
         // 面板语义：令牌查无此人（轮换后旧链接、错令牌）或路由不对。
         // 0.1.24 起按 brief 与 404/410 同按“链接已失效”提示：用户要的是
         // 重新导入最新链接，或找管理员在面板里轮换一次。
-        return const SubscriptionException(
+        return SubscriptionException(
           kind: SubscriptionErrorKind.invalid,
-          message: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
+          message: tr('订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次'),
         );
       case 410:
         // 面板 1.4.27 语义：410 = 该订阅已退场（通用/合并订阅退场）。
         // 0.1.24 起按 brief 与 404 同按“链接已失效”提示（旧文案“该订阅
         // 已退场，请使用订阅用户的新订阅链接”改为同一句）：退场订阅的
         // 用户同样要重新导入新链接，或找管理员轮换。
-        return const SubscriptionException(
+        return SubscriptionException(
           kind: SubscriptionErrorKind.retired,
-          message: '订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次',
+          message: tr('订阅链接已失效，请重新导入最新链接，或联系管理员在面板里轮换一次'),
         );
       case 401:
         // 面板语义：订阅令牌不对。0.1.24 新增：401 此前落入 default 被
         // 误报成网络问题，现在单独一种类、单独一句话。
-        return const SubscriptionException(
+        return SubscriptionException(
           kind: SubscriptionErrorKind.unauthorized,
-          message: '订阅令牌不对，请重新导入链接',
+          message: tr('订阅令牌不对，请重新导入链接'),
         );
       case 429:
         return SubscriptionException(
           kind: SubscriptionErrorKind.rateLimited,
-          message: '请求太频繁，请稍后再试',
+          message: tr('请求太频繁，请稍后再试'),
           retryAfterSeconds: int.tryParse(retryAfter ?? '') ?? 600,
         );
       case 400:
-        return const SubscriptionException(
+        return SubscriptionException(
           kind: SubscriptionErrorKind.badRequest,
-          message: '订阅请求参数不对，请联系管理员',
+          message: tr('订阅请求参数不对，请联系管理员'),
         );
       default:
         // 没收到响应（超时/断网）或未列出的状态码：先按网络问题报，
         // 让用户检查网络后重试，不猜订阅本身的原因。
-        return const SubscriptionException(
+        return SubscriptionException(
           kind: SubscriptionErrorKind.network,
-          message: '网络不通，稍后重试',
+          message: tr('网络不通，稍后重试'),
         );
     }
   }

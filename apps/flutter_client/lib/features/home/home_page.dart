@@ -37,6 +37,7 @@ import '../../widgets/egress_detail_dialog.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
 import '../../widgets/power_button.dart';
+import '../../l10n/l10n.dart';
 
 /// 首页：一个大开关 + 当前节点 + 实时速率 + 流量三格 + 模式切换 + 公告栏。
 ///
@@ -144,7 +145,7 @@ class _HomePageState extends ConsumerState<HomePage> {
       if (status == CoreStatus.error) {
         final reason = core.lastError;
         if (reason != null && reason.isNotEmpty) {
-          _showSnack('连接失败：${_readableError(reason)}');
+          _showSnack(trf('连接失败：{0}', [_readableError(reason)]));
         }
       }
     });
@@ -250,12 +251,12 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// （见 [egressResultValid]）：切节点后旧结果不复用，显示入口
   /// 说明而不是上一个节点的 IP。
   String _egressSubtitle(EgressCheckState egress, String? nodeKey) {
-    if (egress.checking) return '检测中…';
+    if (egress.checking) return tr('检测中…');
     final result =
         egressResultValid(egress, nodeKey) ? egress.result : null;
-    if (result == null) return '点“检测”查当前两族出口';
-    final via = result.viaTunnel ? '经隧道' : '直连';
-    return 'IPv4 ${result.ipv4 ?? '无'} · IPv6 ${result.ipv6 ?? '无'}（$via）';
+    if (result == null) return tr('点“检测”查当前两族出口');
+    final via = result.viaTunnel ? tr('经隧道') : tr('直连');
+    return trf('IPv4 {0} · IPv6 {1}（{2}）', [result.ipv4 ?? tr('无'), result.ipv6 ?? tr('无'), via]);
   }
 
   /// 点“当前出口”卡片弹详情弹窗（0.1.48）：顶上是当前节点全名
@@ -323,7 +324,7 @@ class _HomePageState extends ConsumerState<HomePage> {
       try {
         await core.stop();
       } catch (e) {
-        _showSnack('断开失败：$e');
+        _showSnack(trf('断开失败：{0}', [e]));
       } finally {
         if (mounted) setState(() => _busy = false);
       }
@@ -331,7 +332,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
     final nodesState = ref.read(nodesProvider);
     if (nodesState.nodes.isEmpty) {
-      _showSnack('请先绑定订阅，再开启代理');
+      _showSnack(tr('请先绑定订阅，再开启代理'));
       widget.onGoToMe();
       return;
     }
@@ -339,7 +340,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 核心即使起来了流量也进不去（假运行，问题 6）。
     if (!ref.read(settingsProvider).tun) {
       await ref.read(settingsProvider.notifier).setTun(true);
-      _showSnack('已自动开启 TUN，否则无法代理');
+      _showSnack(tr('已自动开启 TUN，否则无法代理'));
     }
     setState(() => _busy = true);
     try {
@@ -374,19 +375,19 @@ class _HomePageState extends ConsumerState<HomePage> {
         final reason = result.errors.isNotEmpty ? result.errors.first : '';
         _showSnack(
           reason.isEmpty
-              ? '配置生成失败，已保持上次连接'
-              : '配置生成失败：${_shortReason(reason)}，已保持上次连接',
+              ? tr('配置生成失败，已保持上次连接')
+              : trf('配置生成失败：{0}，已保持上次连接', [_shortReason(reason)]),
         );
         return;
       }
       if (result.skipped.isNotEmpty) {
-        _showSnack('${result.skipped.length} 个节点暂不支持，已跳过');
+        _showSnack(trf('{0} 个节点暂不支持，已跳过', [result.skipped.length]));
       }
       await core.start();
     } on StateError catch (e) {
-      _showSnack('启动失败：${e.message}');
+      _showSnack(trf('启动失败：{0}', [e.message]));
     } catch (e) {
-      _showSnack('启动失败：$e');
+      _showSnack(trf('启动失败：{0}', [e]));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -401,7 +402,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final ok = await ref.read(routingModeProvider.notifier).setMode(next);
     if (!ok && mounted) {
       final reason = ref.read(routingModeProvider).errorMessage;
-      _showSnack(reason ?? '切换失败，已保持原模式');
+      _showSnack(reason ?? tr('切换失败，已保持原模式'));
     }
   }
 
@@ -409,10 +410,13 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// （手机 IP:端口，IP 拿不到时只显示“已开启”）。
   String _lanProxyCellValue() {
     final lan = ref.watch(lanProxyProvider);
-    if (lan.switching) return '切换中…';
-    if (!lan.enabled) return '关闭';
+    if (lan.switching) return tr('切换中…');
+    // 状态义的「关闭」英文是 Off，与弹窗按钮 Close 不同义，单独给。
+    if (!lan.enabled) {
+      return appLocale == AppLocale.en ? 'Off' : tr('关闭');
+    }
     final ip = ref.watch(lanIpProvider).valueOrNull;
-    if (ip == null) return '已开启';
+    if (ip == null) return tr('已开启');
     return '$ip:${lan.port}';
   }
 
@@ -429,12 +433,12 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (!mounted) return;
     if (!ok) {
       await ref.read(lanProxyProvider.notifier).setEnabled(prev);
-      _showSnack('局域网代理切换失败，已保持原设置');
+      _showSnack(tr('局域网代理切换失败，已保持原设置'));
       return;
     }
     if (ref.read(nodesProvider).nodes.isEmpty) {
       _showSnack(
-        next ? '局域网代理已开启，下次启动核心时生效' : '局域网代理已关闭，下次启动核心时生效',
+        next ? tr('局域网代理已开启，下次启动核心时生效') : tr('局域网代理已关闭，下次启动核心时生效'),
       );
     }
   }
@@ -460,16 +464,16 @@ class _HomePageState extends ConsumerState<HomePage> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: const Text('需要升级客户端'),
+        title: Text(tr('需要升级客户端')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(config.forceUpdateMessage ?? '当前版本无法解析新订阅格式，请升级到最新版。'),
+            Text(config.forceUpdateMessage ?? tr('当前版本无法解析新订阅格式，请升级到最新版。')),
             if (downloadUrl.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.spacingSm),
-              const Text('下载地址（长按复制）：'),
-              const SizedBox(height: 4),
+              SizedBox(height: AppTokens.spacingSm),
+              Text(tr('下载地址（长按复制）：')),
+              SizedBox(height: 4),
               SelectableText(downloadUrl),
             ],
           ],
@@ -477,7 +481,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('知道了'),
+            child: Text(tr('知道了')),
           ),
         ],
       ),
@@ -520,7 +524,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 没节点时不弹，只提示去绑定订阅。
   Future<void> _showNodePicker() async {
     if (ref.read(nodesProvider).nodes.isEmpty) {
-      _showSnack('请先绑定订阅，再选择节点');
+      _showSnack(tr('请先绑定订阅，再选择节点'));
       widget.onGoToMe();
       return;
     }
@@ -540,12 +544,12 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 时按默认规则（第一个直连节点，没有时第一个）；测速在切片 4，
   /// 测过的节点在这里显示延迟。
   String _currentNodeSubtitle(Node? currentNode) {
-    if (currentNode == null) return '绑定订阅后自动选择最快的节点';
+    if (currentNode == null) return tr('绑定订阅后自动选择最快的节点');
     if (currentNode.latencyMs != null) {
-      return '延迟 ${currentNode.latencyMs}ms';
+      return trf('延迟 {0}ms', [currentNode.latencyMs]);
     }
-    if (currentNode.latencyFailed) return '测速失败';
-    return '未测速';
+    if (currentNode.latencyFailed) return tr('测速失败');
+    return tr('未测速');
   }
 
   /// 大开关状态文案（用户 2026-11-25 定稿，优雅简短、不要说明书口吻）：
@@ -557,22 +561,22 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 红字失败区只在真 error（核心停了/崩了）时显示，不在这里复用。
   (String, String) _statusTexts() {
     if (_status == CoreStatus.started && _probeFailed) {
-      final reason = _probeError ?? '出站拨测失败';
-      return ('运行中', '出站拨测失败：$reason（代理可能不通）');
+      final reason = _probeError ?? tr('出站拨测失败');
+      return (tr('运行中'), trf('出站拨测失败：{0}（代理可能不通）', [reason]));
     }
     // 换端口重试中（0.1.42，②）：主标题仍是「运行中」，副标题显示
     // 正在尝试的端口与次数；重建会闪断 1-2 秒，不吱声用户会以为断网了。
     if (_status == CoreStatus.started &&
         !_probeFailed &&
         _probeHopStatus != null) {
-      return ('运行中', _probeHopStatus!);
+      return (tr('运行中'), _probeHopStatus!);
     }
     return switch (_status) {
-      CoreStatus.stopped => ('静候连接', '轻触开启'),
-      CoreStatus.starting => ('正在连接…', '稍等片刻'),
-      CoreStatus.started => ('运行中', _connectedDurationText()),
-      CoreStatus.stopping => ('正在断开…', '稍等片刻'),
-      CoreStatus.error => ('连接失败', '轻触重试'),
+      CoreStatus.stopped => (tr('静候连接'), tr('轻触开启')),
+      CoreStatus.starting => (tr('正在连接…'), tr('稍等片刻')),
+      CoreStatus.started => (tr('运行中'), _connectedDurationText()),
+      CoreStatus.stopping => (tr('正在断开…'), tr('稍等片刻')),
+      CoreStatus.error => (tr('连接失败'), tr('轻触重试')),
     };
   }
 
@@ -581,7 +585,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 新版原生告警已带人话原因（见 BoxService.stopAndAlert），原样显示。
   String _readableError(String error) {
     if (error.startsWith('PlatformException(Stopped, null')) {
-      return '服务启动失败（没有返回原因），请重试或重新拉取订阅';
+      return tr('服务启动失败（没有返回原因），请重试或重新拉取订阅');
     }
     return error;
   }
@@ -589,12 +593,12 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 已连接时长：`已连接 HH:MM:SS`。
   String _connectedDurationText() {
     final since = _connectedSince;
-    if (since == null) return '已连接';
+    if (since == null) return tr('已连接');
     final d = DateTime.now().difference(since);
     final h = d.inHours.toString().padLeft(2, '0');
     final m = (d.inMinutes % 60).toString().padLeft(2, '0');
     final s = (d.inSeconds % 60).toString().padLeft(2, '0');
-    return '已连接 $h:$m:$s';
+    return trf('已连接 {0}:{1}:{2}', [h, m, s]);
   }
 
   /// 已用 / 总量格、剩余格、到期格的文案见 `userinfo.dart` 的同名
@@ -637,7 +641,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         if (narrow)
           LiquidGlassSliverAppBar(title: Text(widget.appName)),
         SliverPadding(
-          padding: const EdgeInsets.all(AppTokens.spacingMd),
+          padding: EdgeInsets.all(AppTokens.spacingMd),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
         // 远程配置状态条（切片 7）：拉不到配置时给一句提示，不静默；
@@ -647,18 +651,18 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 不设省略号，允许换行，卡片高度由内容定（不固定 72）。
         if (remoteState.forceUpdateRequired)
           GlassCard(
-            margin: const EdgeInsets.only(bottom: AppTokens.spacingXs),
+            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
             child: ListTile(
-              leading: const AppIcon(icon: AppIcons.download),
-              title: const Text(
-                '当前版本过低，请升级后使用',
+              leading: AppIcon(icon: AppIcons.download),
+              title: Text(
+                tr('当前版本过低，请升级后使用'),
               ),
               subtitle: Text(
-                '最低可用版本 ${remoteState.config.minAppVersion}',
+                trf('最低可用版本 {0}', [remoteState.config.minAppVersion]),
               ),
               trailing: TextButton(
                 onPressed: _showForceUpdateDialog,
-                child: const Text('查看详情'),
+                child: Text(tr('查看详情')),
               ),
             ),
           ),
@@ -669,15 +673,15 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 拉成功变 fresh，offline 变 false，提示条消失。
         if (remoteState.offline && !remoteState.checking)
           GlassCard(
-            margin: const EdgeInsets.only(bottom: AppTokens.spacingXs),
+            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
             child: ListTile(
-              leading: const AppIcon(icon: AppIcons.cloudOff),
-              title: const Text(
-                '配置中心暂时连不上，正在用上次的配置',
+              leading: AppIcon(icon: AppIcons.cloudOff),
+              title: Text(
+                tr('配置中心暂时连不上，正在用上次的配置'),
               ),
               trailing: TextButton(
                 onPressed: _retryConfig,
-                child: const Text('重试'),
+                child: Text(tr('重试')),
               ),
             ),
           ),
@@ -692,24 +696,24 @@ class _HomePageState extends ConsumerState<HomePage> {
         if (remoteState.source == RemoteConfigSource.bundled &&
             !_bundledHintDismissed)
           GlassCard(
-            margin: const EdgeInsets.only(bottom: AppTokens.spacingXs),
+            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
             child: ListTile(
-              leading: const AppIcon(icon: AppIcons.cloudOff),
-              title: const Text('首次启动需要联网拉取配置'),
-              subtitle: const Text('拉不到配置也能先手动粘贴订阅使用'),
+              leading: AppIcon(icon: AppIcons.cloudOff),
+              title: Text(tr('首次启动需要联网拉取配置')),
+              subtitle: Text(tr('拉不到配置也能先手动粘贴订阅使用')),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   TextButton(
                     onPressed: _retryConfig,
-                    child: const Text('重试'),
+                    child: Text(tr('重试')),
                   ),
                   IconButton(
-                    icon: const AppIcon(
+                    icon: AppIcon(
                       icon: AppIcons.x,
                       size: AppIconSize.sm,
                     ),
-                    tooltip: '关闭提示',
+                    tooltip: tr('关闭提示'),
                     onPressed: _dismissBundledConfigHint,
                   ),
                 ],
@@ -723,7 +727,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         if (announcementList != null && announcementList.isNotEmpty)
           GlassCard(
             height: _homeCardHeight,
-            margin: const EdgeInsets.only(bottom: AppTokens.spacingXs),
+            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
             child: Material(
               color: Colors.transparent,
               child: InkWell(
@@ -732,17 +736,17 @@ class _HomePageState extends ConsumerState<HomePage> {
                   context,
                   appPageRoute(
                     context,
-                    (_) => const AnnouncementListPage(),
+                    (_) => AnnouncementListPage(),
                   ),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
+                  padding: EdgeInsets.symmetric(
                     horizontal: AppTokens.spacingMd,
                   ),
                   child: Row(
                     children: [
-                      const AppIcon(icon: AppIcons.megaphone),
-                      const SizedBox(width: AppTokens.spacingSm),
+                      AppIcon(icon: AppIcons.megaphone),
+                      SizedBox(width: AppTokens.spacingSm),
                       Expanded(
                         child: AnnouncementMarquee(
                           lines: announcementList
@@ -750,14 +754,14 @@ class _HomePageState extends ConsumerState<HomePage> {
                               .toList(),
                         ),
                       ),
-                      const AppIcon(icon: AppIcons.chevronRight),
+                      AppIcon(icon: AppIcons.chevronRight),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-        const SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
+        SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
         // 大开关：深蓝渐变＋呼吸动效（开）/灰色静态（关），
         // 中心图标是真实 Logo 图（0.1.30 起，不再用手绘近似版）。
         Center(
@@ -773,11 +777,11 @@ class _HomePageState extends ConsumerState<HomePage> {
             onPressed: _onToggle,
           ),
         ),
-        const SizedBox(height: AppTokens.spacingXs),
+        SizedBox(height: AppTokens.spacingXs),
         Center(
           child: Text(_statusTexts().$1, style: theme.textTheme.titleMedium),
         ),
-        const SizedBox(height: 2),
+        SizedBox(height: 2),
         Center(
           child: Text(
             _statusTexts().$2,
@@ -794,19 +798,19 @@ class _HomePageState extends ConsumerState<HomePage> {
         if (_status == CoreStatus.started && _probeFailed)
           TextButton(
             onPressed: _probing ? null : _retryProbe,
-            child: Text(_probing ? '拨测中…' : '重新拨测'),
+            child: Text(_probing ? tr('拨测中…') : tr('重新拨测')),
           ),
         // 失败原因常驻显示（2026-11-26）：只在失败态显示 CoreService
         // 记下的最后一次错误原因；只读，不改状态机。
         if (_status == CoreStatus.error) ...[
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Padding(
-            padding: const EdgeInsets.symmetric(
+            padding: EdgeInsets.symmetric(
               horizontal: AppTokens.spacingMd,
             ),
             child: Text(
               _readableError(
-                ref.read(coreServiceProvider).lastError ?? '连接失败，请重试',
+                ref.read(coreServiceProvider).lastError ?? tr('连接失败，请重试'),
               ),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.error,
@@ -817,7 +821,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             ),
           ),
         ],
-        const SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
+        SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
         // 当前节点：点一下弹节点列表弹窗选节点（问题 5）。
         // ListTile 的 onTap 要有 Material 祖先才能画按压墨水，
         // GlassCard 的底色 DecoratedBox 会盖住它（会抛断言）；
@@ -830,11 +834,11 @@ class _HomePageState extends ConsumerState<HomePage> {
               borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
               onTap: _showNodePicker,
               child: ListTile(
-                leading: const AppIcon(icon: AppIcons.globe),
+                leading: AppIcon(icon: AppIcons.globe),
                 title: Text(
                   currentNode == null
-                      ? '当前节点：未选择'
-                      : '当前节点：${currentNode.name}',
+                      ? tr('当前节点：未选择')
+                      : trf('当前节点：{0}', [currentNode.name]),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -846,14 +850,14 @@ class _HomePageState extends ConsumerState<HomePage> {
                 trailing: currentNode == null
                     ? TextButton(
                         onPressed: widget.onGoToMe,
-                        child: const Text('去订阅'),
+                        child: Text(tr('去订阅')),
                       )
-                    : const AppIcon(icon: AppIcons.chevronRight),
+                    : AppIcon(icon: AppIcons.chevronRight),
               ),
             ),
           ),
         ),
-        const SizedBox(height: AppTokens.spacingMd),
+        SizedBox(height: AppTokens.spacingMd),
         // 当前出口（0.1.46，P2-5；0.1.47 改走核心）：同时查 v4 与 v6
         // 的出口 IP，分别显示两族出口或“无”。核心在跑时经本地 mixed
         // 入站查当前节点的出口，核心没跑时直连查本机出口，副标题里
@@ -869,8 +873,8 @@ class _HomePageState extends ConsumerState<HomePage> {
               borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
               onTap: _showEgressDetail,
               child: ListTile(
-                leading: const AppIcon(icon: AppIcons.globe),
-                title: const Text('当前出口'),
+                leading: AppIcon(icon: AppIcons.globe),
+                title: Text(tr('当前出口')),
                 subtitle: Text(
                   _egressSubtitle(egress, currentNode?.dedupKey),
                   maxLines: 1,
@@ -878,62 +882,62 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ),
                 trailing: TextButton(
                   onPressed: egress.checking ? null : _onEgressCheck,
-                  child: Text(egress.checking ? '检测中…' : '检测'),
+                  child: Text(egress.checking ? tr('检测中…') : tr('检测')),
                 ),
               ),
             ),
           ),
         ),
-        const SizedBox(height: AppTokens.spacingMd),
+        SizedBox(height: AppTokens.spacingMd),
         // 实时速率 + 流量三格（userinfo 头，中转口径）。
         // 格子之间留 8px 缝隙（问题 8），不改卡片高度与内容。
         Row(
           children: [
             Expanded(
-              child: _StatCell(label: '实时速率', value: rateText),
+              child: _StatCell(label: tr('实时速率'), value: rateText),
             ),
-            const SizedBox(width: AppTokens.spacingXs),
+            SizedBox(width: AppTokens.spacingXs),
             Expanded(
-              child: _StatCell(label: '已用 / 总量', value: _usedTotalText(info)),
+              child: _StatCell(label: tr('已用 / 总量'), value: _usedTotalText(info)),
             ),
-            const SizedBox(width: AppTokens.spacingXs),
+            SizedBox(width: AppTokens.spacingXs),
             Expanded(
-              child: _StatCell(label: '剩余流量', value: _remainingText(info)),
+              child: _StatCell(label: tr('剩余流量'), value: _remainingText(info)),
             ),
           ],
         ),
-        const SizedBox(height: AppTokens.spacingXs),
+        SizedBox(height: AppTokens.spacingXs),
         Row(
           children: [
             Expanded(
-              child: _StatCell(label: '到期日', value: _expireText(info)),
+              child: _StatCell(label: tr('到期日'), value: _expireText(info)),
             ),
-            const SizedBox(width: AppTokens.spacingXs),
-            const Expanded(
-              child: _StatCell(label: '流量口径', value: '全部节点'),
+            SizedBox(width: AppTokens.spacingXs),
+            Expanded(
+              child: _StatCell(label: tr('流量口径'), value: tr('全部节点')),
             ),
-            const SizedBox(width: AppTokens.spacingXs),
+            SizedBox(width: AppTokens.spacingXs),
             Expanded(
               child: _StatCell(
-                label: '局域网代理',
+                label: tr('局域网代理'),
                 value: _lanProxyCellValue(),
                 onTap: _onLanProxyCellTap,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 4),
+        SizedBox(height: 4),
         Text(
           info == null
-              ? '未拉到流量数据，刷新订阅后显示；流量按全部节点算'
-              : '流量口径：全部节点（限流按全部节点流量算，以面板用量为准）',
+              ? tr('未拉到流量数据，刷新订阅后显示；流量按全部节点算')
+              : tr('流量口径：全部节点（限流按全部节点流量算，以面板用量为准）'),
           style: theme.textTheme.bodySmall,
           textAlign: TextAlign.center,
         ),
         // 限流状态行（切片 8）：只在接近限额 / 已超量时出现，
         // 文案与我的页订阅卡片同一套口径。
         if (trafficLimitText(info) != null) ...[
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Text(
             trafficLimitText(info)!,
             style: theme.textTheme.bodySmall?.copyWith(
@@ -944,7 +948,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             textAlign: TextAlign.center,
           ),
         ],
-        const SizedBox(height: AppTokens.spacingMd),
+        SizedBox(height: AppTokens.spacingMd),
         // 模式切换（三档，切换后重载配置，失败回滚旧模式）。
         // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动），
         // 选中文字用主题深蓝（白片上可读）；行为与旧 SegmentedButton
@@ -953,10 +957,10 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 触摸目标补 8；LiquidGlassSegmented 内层高 40，总高
         // 40＋内边距 6＋边框 2＝48）。
         LiquidGlassSegmented<String>(
-          segments: const [
-            (value: 'rule', label: '规则模式'),
-            (value: 'global', label: '全局模式'),
-            (value: 'direct', label: '直连模式'),
+          segments: [
+            (value: 'rule', label: tr('规则模式')),
+            (value: 'global', label: tr('全局模式')),
+            (value: 'direct', label: tr('直连模式')),
           ],
           selected: modeState.mode.storageValue,
           onChanged: modeState.switching
@@ -1041,7 +1045,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     if (id != null && id.isNotEmpty) {
       return (key: id, title: id);
     }
-    return (key: '', title: '未命名订阅');
+    return (key: '', title: tr('未命名订阅'));
   }
 
   /// 点一行：调 selectNode 切过去；成功关弹窗，失败把原因留在弹窗里。
@@ -1053,7 +1057,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
       return;
     }
     setState(() {
-      _error = ref.read(nodesProvider).selectionReason ?? '切换失败，请重试';
+      _error = ref.read(nodesProvider).selectionReason ?? tr('切换失败，请重试');
     });
   }
 
@@ -1075,7 +1079,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
       _testing = false;
       if (!ok) {
         _error =
-            ref.read(nodesProvider).speedTestError ?? '正在测速，请稍后再试';
+            ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
       }
     });
   }
@@ -1096,7 +1100,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
       _testingAll = false;
       if (!ok) {
         _error =
-            ref.read(nodesProvider).speedTestError ?? '测速失败，请稍后再试';
+            ref.read(nodesProvider).speedTestError ?? tr('测速失败，请稍后再试');
       }
     });
   }
@@ -1114,7 +1118,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     if (!ok) {
       setState(() {
         _error =
-            ref.read(nodesProvider).speedTestError ?? '正在测速，请稍后再试';
+            ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
       });
     }
   }
@@ -1131,7 +1135,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     if (!ok) {
       setState(() {
         _error =
-            ref.read(nodesProvider).speedTestError ?? '正在测速，请稍后再试';
+            ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
       });
     }
   }
@@ -1174,10 +1178,10 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
               color: theme.colorScheme.error,
             ),
           ),
-          const SizedBox(width: 6),
+          SizedBox(width: 6),
           Flexible(
             child: Text(
-              node.latencyFailureReason ?? '测速失败',
+              node.latencyFailureReason ?? tr('测速失败'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: theme.colorScheme.error),
@@ -1186,7 +1190,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
         ],
       );
     }
-    return const Text('未测速');
+    return Text(tr('未测速'));
   }
 
   @override
@@ -1200,8 +1204,8 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     final theme = Theme.of(context);
     final groups = _groupNodes(nodes);
     return AlertDialog(
-      title: const Text('选择节点'),
-      actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      title: Text(tr('选择节点')),
+      actionsPadding: EdgeInsets.fromLTRB(8, 0, 8, 8),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -1209,7 +1213,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
           children: [
             if (_error != null)
               Padding(
-                padding: const EdgeInsets.only(bottom: AppTokens.spacingXs),
+                padding: EdgeInsets.only(bottom: AppTokens.spacingXs),
                 child: Text(
                   _error!,
                   style: TextStyle(color: theme.colorScheme.error),
@@ -1280,7 +1284,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
                         ref.read(nodesProvider.notifier).cancelSpeedTest()
                   : _testAll,
               style: _dialogActionStyle,
-              child: Text(testingAll ? '取消测速' : '测速全部'),
+              child: Text(testingAll ? tr('取消测速') : tr('测速全部')),
             ),
             TextButton(
               onPressed:
@@ -1290,12 +1294,12 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
                   ? null
                   : _testSelected,
               style: _dialogActionStyle,
-              child: Text(_testing ? '测速中…' : '测当前节点'),
+              child: Text(_testing ? tr('测速中…') : tr('测当前节点')),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
               style: _dialogActionStyle,
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
           ],
         ),
@@ -1352,7 +1356,7 @@ class _GroupHeader extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(
+        padding: EdgeInsets.symmetric(
           vertical: AppTokens.spacingXs,
           horizontal: AppTokens.spacingXs,
         ),
@@ -1360,14 +1364,14 @@ class _GroupHeader extends StatelessWidget {
           children: [
             AnimatedRotation(
               turns: expanded ? 0.25 : 0,
-              duration: const Duration(milliseconds: 150),
+              duration: Duration(milliseconds: 150),
               child: AppIcon(
                 icon: AppIcons.chevronRight,
                 size: AppIconSize.sm,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(width: AppTokens.spacingXs),
+            SizedBox(width: AppTokens.spacingXs),
             Expanded(
               child: Text(
                 title,
@@ -1377,7 +1381,7 @@ class _GroupHeader extends StatelessWidget {
               ),
             ),
             Text(
-              '$count 个节点',
+              trf('{0} 个节点', [count]),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -1389,10 +1393,10 @@ class _GroupHeader extends StatelessWidget {
                   ? null
                   : onTestGroup,
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: Text(testingGroup ? '取消' : '测速'),
+              child: Text(testingGroup ? tr('取消') : tr('测速')),
             ),
           ],
         ),
@@ -1439,13 +1443,13 @@ class _NodeRow extends StatelessWidget {
       ),
       subtitle: Tooltip(
         message: testingThis
-            ? '正在测速…'
-            : '点一下只测这一个节点',
+            ? tr('正在测速…')
+            : tr('点一下只测这一个节点'),
         child: InkWell(
           borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
           onTap: canTestSingle ? onTestSingle : null,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: EdgeInsets.symmetric(vertical: 4),
             child: latencyLabel,
           ),
         ),

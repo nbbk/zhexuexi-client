@@ -1,3 +1,4 @@
+import '../l10n/l10n.dart';
 /// 自定义分流规则（切片 6：设置页“自定义规则”管理）。
 ///
 /// 一条规则 = 一个域名后缀 + 一个动作（走代理 / 直连），插在内置
@@ -11,8 +12,8 @@ enum CustomRuleAction {
 
   /// 界面上的动作标签。
   String get label => switch (this) {
-    proxy => '走代理',
-    direct => '直连',
+    proxy => tr('走代理'),
+    direct => tr('直连'),
   };
 
   /// 持久化用的值（shared_preferences 里只存这个短串）。

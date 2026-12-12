@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/l10n.dart';
 
 /// 一条订阅（多订阅：主订阅＋用户手动加的订阅共用这个模型）。
 ///
@@ -178,7 +179,7 @@ class SubscriptionStore {
     if (error != null) return (entry: null, error: error);
     final entries = await listCustom();
     if (entries.any((e) => e.url == trimmed)) {
-      return (entry: null, error: '这个订阅已经加过了');
+      return (entry: null, error: tr('这个订阅已经加过了'));
     }
     var id = 'custom_${DateTime.now().millisecondsSinceEpoch}';
     while (entries.any((e) => e.id == id)) {
@@ -234,19 +235,19 @@ class SubscriptionStore {
     required String name,
   }) async {
     if (id == SubscriptionEntry.primaryId) {
-      return '主订阅的链接由登录绑定管理，不能在这里改';
+      return tr('主订阅的链接由登录绑定管理，不能在这里改');
     }
     final trimmedUrl = url.trim();
-    if (trimmedUrl.isEmpty) return '订阅链接不能为空';
+    if (trimmedUrl.isEmpty) return tr('订阅链接不能为空');
     final urlError = validateCustomUrl(trimmedUrl);
     if (urlError != null) return urlError;
     final trimmedName = name.trim();
-    if (trimmedName.isEmpty) return '订阅名字不能为空';
+    if (trimmedName.isEmpty) return tr('订阅名字不能为空');
     final entries = await listCustom();
     final index = entries.indexWhere((e) => e.id == id);
-    if (index < 0) return '这个订阅已经不在了';
+    if (index < 0) return tr('这个订阅已经不在了');
     if (entries.any((e) => e.id != id && e.url == trimmedUrl)) {
-      return '这个订阅已经加过了';
+      return tr('这个订阅已经加过了');
     }
     entries[index] = SubscriptionEntry(
       id: entries[index].id,
@@ -299,7 +300,7 @@ class SubscriptionStore {
     if (uri == null ||
         !(uri.scheme == 'http' || uri.scheme == 'https') ||
         uri.host.isEmpty) {
-      return '订阅链接不对，要以 http:// 或 https:// 开头';
+      return tr('订阅链接不对，要以 http:// 或 https:// 开头');
     }
     return null;
   }

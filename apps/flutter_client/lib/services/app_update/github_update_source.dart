@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'semver.dart';
 import 'update_http.dart';
 import 'update_source.dart';
+import '../../l10n/l10n.dart';
 
 /// GitHub 通道：调公开仓最新 Release 取 arm64 APK。
 ///
@@ -78,27 +79,27 @@ class GitHubUpdateSource implements UpdateSource {
         ),
       );
       if (response.statusCode != 200 || response.data == null) {
-        throw const UpdateException.notFound('GitHub 上还没有发布新版本。');
+        throw UpdateException.notFound(tr('GitHub 上还没有发布新版本。'));
       }
       json = response.data!;
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
-        throw const UpdateException.notFound(
-          'GitHub 上还没有 Release（发版时须把 APK 挂到 Release 上）。',
+        throw UpdateException.notFound(
+          tr('GitHub 上还没有 Release（发版时须把 APK 挂到 Release 上）。'),
         );
       }
-      throw UpdateException.network('连不上 GitHub：${_dioErrorReason(e)}');
+      throw UpdateException.network(trf('连不上 GitHub：{0}', [_dioErrorReason(e)]));
     } on UpdateException {
       rethrow;
     } catch (e) {
-      throw UpdateException.network('连不上 GitHub：$e');
+      throw UpdateException.network(trf('连不上 GitHub：{0}', [e]));
     }
     if (windows) {
       // Windows 分支（0.1.26）：取 zip 下载地址＋拉 zip 的 .sha256。
       final info = parseReleaseJsonWindows(json);
       if (info == null) {
-        throw const UpdateException.parse(
-          'GitHub Release 里没有找到 Windows 安装包。',
+        throw UpdateException.parse(
+          tr('GitHub Release 里没有找到 Windows 安装包。'),
         );
       }
       // .sha256 资产有地址时拉一次文本（很小，10 秒超时）；
@@ -121,8 +122,8 @@ class GitHubUpdateSource implements UpdateSource {
     }
     final info = parseReleaseJson(json);
     if (info == null) {
-      throw const UpdateException.parse(
-        'GitHub Release 里没有找到 arm64 安装包。',
+      throw UpdateException.parse(
+        tr('GitHub Release 里没有找到 arm64 安装包。'),
       );
     }
     // .sha256 资产有地址时拉一次文本（很小，10 秒超时）；
@@ -295,12 +296,12 @@ class GitHubUpdateSource implements UpdateSource {
     if (e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.sendTimeout ||
         e.type == DioExceptionType.receiveTimeout) {
-      return '连接超时';
+      return tr('连接超时');
     }
-    if (e.type == DioExceptionType.connectionError) return '网络不通';
+    if (e.type == DioExceptionType.connectionError) return tr('网络不通');
     final code = e.response?.statusCode;
-    if (code == 403) return 'GitHub 限流（未鉴权每小时 60 次），请稍后再试';
-    if (code != null) return 'GitHub 返回 $code';
+    if (code == 403) return tr('GitHub 限流（未鉴权每小时 60 次），请稍后再试');
+    if (code != null) return trf('GitHub 返回 {0}', [code]);
     return e.message ?? e.toString();
   }
 }

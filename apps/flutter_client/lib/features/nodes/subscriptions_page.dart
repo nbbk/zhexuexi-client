@@ -15,6 +15,7 @@ import '../../services/subscriptions_notifier.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
 import 'scan_page.dart';
+import '../../l10n/l10n.dart';
 
 /// 订阅管理页：订阅列表（名字、地址 host、启用开关、节点数、
 /// 流量/到期摘要、上次刷新/报错）＋添加＋启用/停用
@@ -159,16 +160,16 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               child: CustomScrollView(
                 slivers: [
                   LiquidGlassSliverAppBar(
-                    title: const Text('管理订阅'),
+                    title: Text(tr('管理订阅')),
                     actions: [
                       IconButton(
-                        icon: const AppIcon(icon: AppIcons.refresh),
-                        tooltip: '全部刷新',
+                        icon: AppIcon(icon: AppIcons.refresh),
+                        tooltip: tr('全部刷新'),
                         onPressed: () async {
                           await ref
                               .read(subscriptionsProvider.notifier)
                               .refreshAll();
-                          if (mounted) _showSnack('已刷新全部订阅');
+                          if (mounted) _showSnack(tr('已刷新全部订阅'));
                         },
                       ),
                     ],
@@ -182,7 +183,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                           child: SizedBox(
                             key: _addCardKey,
                             child: Padding(
-                              padding: const EdgeInsets.fromLTRB(
+                              padding: EdgeInsets.fromLTRB(
                                 AppTokens.spacingMd,
                                 AppTokens.spacingMd,
                                 AppTokens.spacingMd,
@@ -195,14 +196,14 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                       ),
                     ),
                   ),
-                  const SliverToBoxAdapter(
+                  SliverToBoxAdapter(
                     child: SizedBox(height: AppTokens.spacingXs),
                   ),
                   if (_entries.isEmpty)
                     SliverFillRemaining(
                       child: Center(
                         child: Text(
-                          '还没有订阅，在上面粘贴订阅链接或扫码添加，\n或在节点页绑定主订阅。',
+                          tr('还没有订阅，在上面粘贴订阅链接或扫码添加，\n或在节点页绑定主订阅。'),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: appThemeTokensOf(context).secondaryText,
@@ -227,14 +228,14 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 AppTokens.spacingMd,
                 AppTokens.spacingXs,
                 AppTokens.spacingMd,
                 AppTokens.spacingMd,
               ),
               child: Text(
-                '订阅链接只存本机，令牌进系统密钥库，不会明文保存。',
+                tr('订阅链接只存本机，令牌进系统密钥库，不会明文保存。'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12,
@@ -267,7 +268,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     } else {
       setState(() => _addError = null);
       _addController.clear();
-      _showSnack(result.rebuildFailed ? '已添加订阅，但重建配置失败，拨一次开关再试' : '已添加订阅');
+      _showSnack(result.rebuildFailed ? tr('已添加订阅，但重建配置失败，拨一次开关再试') : tr('已添加订阅'));
     }
   }
 
@@ -279,7 +280,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     if (pasted) {
       _addFocusNode.requestFocus();
     } else {
-      setState(() => _addError = '剪贴板是空的，先复制订阅链接再粘贴');
+      setState(() => _addError = tr('剪贴板是空的，先复制订阅链接再粘贴'));
     }
   }
 
@@ -300,7 +301,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
 
   Widget _buildAddCard() {
     return GlassCard(
-      padding: const EdgeInsets.all(AppTokens.spacingSm),
+      padding: EdgeInsets.all(AppTokens.spacingSm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -311,8 +312,8 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                 child: TextField(
                   controller: _addController,
                   focusNode: _addFocusNode,
-                  decoration: const InputDecoration(
-                    hintText: '粘贴完整订阅链接（如机场订阅）',
+                  decoration: InputDecoration(
+                    hintText: tr('粘贴完整订阅链接（如机场订阅）'),
                     border: OutlineInputBorder(),
                   ),
                   // 链接是 URL：键盘给 URL 布局；点“粘贴”按钮直接读剪贴板
@@ -324,12 +325,12 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                   minLines: 1,
                 ),
               ),
-              const SizedBox(width: AppTokens.spacingSm),
-              OutlinedButton(onPressed: _pasteAdd, child: const Text('粘贴')),
+              SizedBox(width: AppTokens.spacingSm),
+              OutlinedButton(onPressed: _pasteAdd, child: Text(tr('粘贴'))),
             ],
           ),
           if (_addError != null) ...[
-            const SizedBox(height: AppTokens.spacingXs),
+            SizedBox(height: AppTokens.spacingXs),
             // 报错文字走统一错误色（与首页/我的页/登录页同一口径）；
             // 项目里没有单独的错误色 token，不在这里写死红色。
             Text(
@@ -337,26 +338,26 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ],
-          const SizedBox(height: AppTokens.spacingSm),
+          SizedBox(height: AppTokens.spacingSm),
           Row(
             children: [
               Expanded(
                 child: FilledButton.icon(
                   onPressed: _submitAdd,
-                  icon: const AppIcon(
+                  icon: AppIcon(
                     icon: AppIcons.plus,
                     size: AppIconSize.sm,
                   ),
-                  label: const Text('添加订阅'),
+                  label: Text(tr('添加订阅')),
                 ),
               ),
-              const SizedBox(width: AppTokens.spacingSm),
+              SizedBox(width: AppTokens.spacingSm),
               // 扫码添加（第 6 项）：扫订阅链接或节点链接的二维码，
               // 内容分流见 [handleContent]，扫到节点链接走单节点流程。
               OutlinedButton.icon(
                 onPressed: _scanAndAdd,
-                icon: const AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
-                label: const Text('扫码'),
+                icon: AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
+                label: Text(tr('扫码')),
               ),
             ],
           ),
@@ -379,7 +380,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
       setState(() => _addError = result.error);
     } else {
       setState(() => _addError = null);
-      _showSnack(result.message ?? '已添加');
+      _showSnack(result.message ?? tr('已添加'));
     }
   }
 
@@ -389,8 +390,8 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
   ) {
     final refreshing = _refreshingIds.contains(entry.id);
     return GlassCard(
-      margin: const EdgeInsets.only(bottom: AppTokens.spacingXs),
-      padding: const EdgeInsets.all(AppTokens.spacingSm),
+      margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
+      padding: EdgeInsets.all(AppTokens.spacingSm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -399,7 +400,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               Expanded(
                 child: Text(
                   entry.name,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
                   ),
@@ -407,7 +408,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               ),
               if (entry.isPrimary)
                 Container(
-                  padding: const EdgeInsets.symmetric(
+                  padding: EdgeInsets.symmetric(
                     horizontal: 6,
                     vertical: 2,
                   ),
@@ -429,7 +430,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                     ),
                   ),
                 ),
-              const SizedBox(width: 4),
+              SizedBox(width: 4),
               Switch(
                 value: entry.enabled,
                 onChanged: (value) => _onToggle(entry, value),
@@ -443,10 +444,10 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               color: appThemeTokensOf(context).secondaryText,
             ),
           ),
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Text(_summaryLine(entry, summary)),
           if (summary?.errorMessage != null) ...[
-            const SizedBox(height: 4),
+            SizedBox(height: 4),
             Text(
               summary!.errorMessage!,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -454,7 +455,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
           ],
           if (summary?.lastUpdated != null)
             Text(
-              '上次更新 ${formatDateTime(summary!.lastUpdated!)}',
+              trf('上次更新 {0}', [formatDateTime(summary!.lastUpdated!)]),
               style: TextStyle(
                 fontSize: 12,
                 color: appThemeTokensOf(context).secondaryText,
@@ -465,16 +466,16 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               TextButton.icon(
                 onPressed: refreshing ? null : () => _onRefreshOne(entry),
                 icon: refreshing
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 16,
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const AppIcon(
+                    : AppIcon(
                         icon: AppIcons.refresh,
                         size: AppIconSize.sm,
                       ),
-                label: const Text('刷新'),
+                label: Text(tr('刷新')),
               ),
               _buildEditMenuButton(entry),
             ],
@@ -486,10 +487,10 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
 
   /// 摘要行：节点数 · 已用/总量 · 到期；没拉到 userinfo 头时对应项是“—”。
   String _summaryLine(SubscriptionEntry entry, SubscriptionSummary? summary) {
-    if (!entry.enabled) return '已停用';
-    if (summary == null) return '还没拉过';
+    if (!entry.enabled) return tr('已停用');
+    if (summary == null) return tr('还没拉过');
     final info = summary.userinfo;
-    return '${summary.nodeCount} 个节点 · ${usedTotalText(info)} · ${expireText(info)}';
+    return trf('{0} 个节点 · {1} · {2}', [summary.nodeCount, usedTotalText(info), expireText(info)]);
   }
 
   Future<void> _onToggle(SubscriptionEntry entry, bool value) async {
@@ -497,16 +498,16 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
       final ok = await showAppDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('停用这个订阅？'),
-          content: Text('停用后暂时不拉取「${entry.name}」，它的节点会从列表里消失，随时可以再打开。'),
+          title: Text(tr('停用这个订阅？')),
+          content: Text(trf('停用后暂时不拉取「{0}」，它的节点会从列表里消失，随时可以再打开。', [entry.name])),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('停用'),
+              child: Text(tr('停用')),
             ),
           ],
         ),
@@ -523,7 +524,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         .refreshOne(entry.id);
     if (!mounted) return;
     setState(() => _refreshingIds.remove(entry.id));
-    if (!ok) _showSnack('「${entry.name}」刷新失败，原因见列表');
+    if (!ok) _showSnack(trf('「{0}」刷新失败，原因见列表', [entry.name]));
   }
 
   /// 每条订阅的操作菜单（0.1.23）：原来一排的改名／删除收进“编辑”
@@ -549,7 +550,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                 title: null,
                 isDivider: false,
                 value: 'rename',
-                label: '改名',
+                label: tr('改名'),
                 key: null,
               )
             else
@@ -557,14 +558,14 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                 title: null,
                 isDivider: false,
                 value: 'edit',
-                label: '编辑订阅',
+                label: tr('编辑订阅'),
                 key: null,
               ),
             (
               title: null,
               isDivider: false,
               value: 'copy',
-              label: '复制链接',
+              label: tr('复制链接'),
               key: null,
             ),
             if (!entry.isPrimary)
@@ -572,7 +573,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                 title: null,
                 isDivider: false,
                 value: 'delete',
-                label: '删除订阅',
+                label: tr('删除订阅'),
                 key: null,
               ),
           ],
@@ -580,7 +581,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         if (value != null) _onMenuSelected(entry, value);
       },
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -589,8 +590,8 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               size: AppIconSize.sm,
               color: primary,
             ),
-            const SizedBox(width: 4),
-            Text('编辑', style: TextStyle(color: primary)),
+            SizedBox(width: 4),
+            Text(tr('编辑'), style: TextStyle(color: primary)),
           ],
         ),
       ),
@@ -614,7 +615,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
   Future<void> _onCopyLink(SubscriptionEntry entry) async {
     await Clipboard.setData(ClipboardData(text: entry.url));
     if (!mounted) return;
-    _showSnack('已复制');
+    _showSnack(tr('已复制'));
   }
 
   /// 编辑一条手动加的订阅（链接＋名字，菜单“编辑订阅”入口）：
@@ -647,7 +648,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         .read(subscriptionsProvider.notifier)
         .refreshOne(entry.id);
     if (!mounted) return;
-    if (!ok) _showSnack('「${result.name}」刷新失败，原因见列表');
+    if (!ok) _showSnack(trf('「{0}」刷新失败，原因见列表', [result.name]));
   }
 
   Future<void> _onRename(SubscriptionEntry entry) async {
@@ -655,11 +656,11 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     final name = await showAppDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('改名'),
+        title: Text(tr('改名')),
         content: TextField(
           controller: controller,
-          decoration: const InputDecoration(
-            hintText: '订阅名字',
+          decoration: InputDecoration(
+            hintText: tr('订阅名字'),
             border: OutlineInputBorder(),
           ),
           autofocus: true,
@@ -667,11 +668,11 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -685,16 +686,16 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('删除这个订阅？'),
-        content: Text('删除后「${entry.name}」的节点不再显示，订阅链接也会一起删掉。'),
+        title: Text(tr('删除这个订阅？')),
+        content: Text(trf('删除后「{0}」的节点不再显示，订阅链接也会一起删掉。', [entry.name])),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
+            child: Text(tr('删除')),
           ),
         ],
       ),
@@ -719,11 +720,11 @@ class _EditSubscriptionDialog extends StatefulWidget {
   /// 编辑弹窗的校验（与加订阅同一套口径）：链接必填、格式合法、
   /// 不与别的订阅重复；名字不能为空。合法返回 null。
   static String? validate(String url, String name, List<String> otherUrls) {
-    if (url.isEmpty) return '订阅链接不能为空';
+    if (url.isEmpty) return tr('订阅链接不能为空');
     final urlError = SubscriptionStore.validateCustomUrl(url);
     if (urlError != null) return urlError;
-    if (otherUrls.contains(url)) return '这个订阅已经加过了';
-    if (name.isEmpty) return '订阅名字不能为空';
+    if (otherUrls.contains(url)) return tr('这个订阅已经加过了');
+    if (name.isEmpty) return tr('订阅名字不能为空');
     return null;
   }
 
@@ -758,7 +759,7 @@ class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
     // 改走滚动，不报 RenderFlex 溢出（黄黑条）。
     return AlertDialog(
       scrollable: true,
-      title: const Text('编辑订阅'),
+      title: Text(tr('编辑订阅')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -766,36 +767,36 @@ class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
           TextField(
             controller: _linkController,
             decoration: InputDecoration(
-              hintText: '订阅链接',
-              border: const OutlineInputBorder(),
+              hintText: tr('订阅链接'),
+              border: OutlineInputBorder(),
               suffixIcon: IconButton(
-                tooltip: '复制链接',
+                tooltip: tr('复制链接'),
                 onPressed: () async {
                   final text = _linkController.text.trim();
                   if (text.isEmpty) return;
                   await Clipboard.setData(ClipboardData(text: text));
                   if (context.mounted) {
                     ScaffoldMessenger.of(context)
-                        .showSnackBar(const SnackBar(content: Text('已复制')));
+                        .showSnackBar(SnackBar(content: Text(tr('已复制'))));
                   }
                 },
-                icon: const AppIcon(icon: AppIcons.copy, size: AppIconSize.sm),
+                icon: AppIcon(icon: AppIcons.copy, size: AppIconSize.sm),
               ),
             ),
             keyboardType: TextInputType.url,
             maxLines: 3,
             minLines: 1,
           ),
-          const SizedBox(height: AppTokens.spacingSm),
+          SizedBox(height: AppTokens.spacingSm),
           TextField(
             controller: _nameController,
-            decoration: const InputDecoration(
-              hintText: '订阅名字',
+            decoration: InputDecoration(
+              hintText: tr('订阅名字'),
               border: OutlineInputBorder(),
             ),
           ),
           if (_error != null) ...[
-            const SizedBox(height: AppTokens.spacingXs),
+            SizedBox(height: AppTokens.spacingXs),
             Text(
               _error!,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -806,7 +807,7 @@ class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () {
@@ -823,7 +824,7 @@ class _EditSubscriptionDialogState extends State<_EditSubscriptionDialog> {
             }
             Navigator.pop(context, (url: url, name: name));
           },
-          child: const Text('保存'),
+          child: Text(tr('保存')),
         ),
       ],
     );

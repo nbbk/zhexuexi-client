@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_proxy_name">哲学系 Proxy Switch</string>
+    <string name="widget_proxy_description">Shows the current node and connection status; tap to toggle the proxy</string>
+</resources>

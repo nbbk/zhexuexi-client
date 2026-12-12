@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/node_model.dart';
 import 'subscription_parser.dart';
+import '../l10n/l10n.dart';
 
 /// 手动加的单节点（粘贴/扫码一条节点链接，不走订阅）。
 ///
@@ -69,11 +70,11 @@ class SingleNodeStore {
     final trimmed = link.trim();
     final node = parseNodeLink(trimmed);
     if (node == null) {
-      return (node: null, error: '这条节点链接解析不出来，检查是不是复制全了');
+      return (node: null, error: tr('这条节点链接解析不出来，检查是不是复制全了'));
     }
     final existing = await listNodes();
     if (existing.any((n) => n.dedupKey == node.dedupKey)) {
-      return (node: null, error: '这个节点已经加过了');
+      return (node: null, error: tr('这个节点已经加过了'));
     }
     final texts = await listRawTexts();
     texts.add(trimmed);
@@ -89,17 +90,17 @@ class SingleNodeStore {
     try {
       nodes = parseSubscription(trimmed).nodes;
     } catch (_) {
-      return (addedCount: 0, error: '内容里没有能识别的节点');
+      return (addedCount: 0, error: tr('内容里没有能识别的节点'));
     }
     if (nodes.isEmpty) {
-      return (addedCount: 0, error: '内容里没有能识别的节点');
+      return (addedCount: 0, error: tr('内容里没有能识别的节点'));
     }
     final existing = await listNodes();
     final fresh = nodes
         .where((n) => !existing.any((e) => e.dedupKey == n.dedupKey))
         .toList();
     if (fresh.isEmpty) {
-      return (addedCount: 0, error: '这些节点已经加过了');
+      return (addedCount: 0, error: tr('这些节点已经加过了'));
     }
     final texts = await listRawTexts();
     texts.add(trimmed);

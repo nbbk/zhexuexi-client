@@ -1,3 +1,4 @@
+import '../l10n/l10n.dart';
 /// 出口优先（0.1.46，P2-5：抄 Hiddify/Loon 的命名；0.1.47：四档）。
 ///
 /// 全局开关，改两层，不碰已钉死的节点选择：
@@ -35,20 +36,22 @@ enum EgressPreference {
   preferIPv4('prefer_ipv4', 'IPv4 优先'),
   preferIPv6('prefer_ipv6', 'IPv6 优先');
 
-  const EgressPreference(this.key, this.label);
+  const EgressPreference(this.key, this._label);
 
   /// 持久化用的键。
   final String key;
 
-  /// 设置页显示名。
-  final String label;
+  final String _label;
+
+  /// 设置页显示名（随界面语言）。
+  String get label => tr(_label);
 
   /// 设置页开关的副文案（一句话说明这档改什么）。
   String get description => switch (this) {
-        EgressPreference.ipv4Only => '不解析 IPv6，只走 IPv4',
-        EgressPreference.followNode => '跟选中入站的族走（默认）',
-        EgressPreference.preferIPv4 => '显式覆盖：双栈目标先试 IPv4',
-        EgressPreference.preferIPv6 => '显式覆盖：双栈目标先试 IPv6',
+        EgressPreference.ipv4Only => tr('不解析 IPv6，只走 IPv4'),
+        EgressPreference.followNode => tr('跟选中入站的族走（默认）'),
+        EgressPreference.preferIPv4 => tr('显式覆盖：双栈目标先试 IPv4'),
+        EgressPreference.preferIPv6 => tr('显式覆盖：双栈目标先试 IPv6'),
       };
 
   /// 0.1.47 迁移注意：0.1.46 存的默认档键也是 `prefer_ipv4`，

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/egress_check.dart';
 import '../services/nodes_notifier.dart';
 import 'ip_copy_row.dart';
+import '../l10n/l10n.dart';
 
 /// 首页“当前出口”卡片点开的详情弹窗（0.1.48）。
 ///
@@ -25,21 +26,20 @@ class EgressDetailDialog extends ConsumerWidget {
     final valid = egressResultValid(egress, selected?.dedupKey);
     final result = valid ? egress.result : null;
     // 口径只在有有效结果时写（没结果时没有口径可标）。
-    final scope = result == null ? null : (result.viaTunnel ? '经隧道' : '直连');
+    final scope = result == null ? null : (result.viaTunnel ? tr('经隧道') : tr('直连'));
     return AlertDialog(
-      title: const Text('当前出口'),
+      title: Text(tr('当前出口')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 当前节点全名：允许换行、不省略。
           Text(
-            '当前节点：${selected?.name ?? '未选择'}'
-            '${scope == null ? '' : ' · $scope'}',
+            trf('当前节点：{0}{1}', [selected?.name ?? tr('未选择'), scope == null ? '' : ' · $scope']),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           if (result == null)
-            const Text('还没检测，点卡片上的检测先测一次')
+            Text(tr('还没检测，点卡片上的检测先测一次'))
           else ...[
             IpCopyRow(label: 'IPv4', ip: result.ipv4),
             IpCopyRow(label: 'IPv6', ip: result.ipv6),
@@ -49,7 +49,7 @@ class EgressDetailDialog extends ConsumerWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
+          child: Text(tr('关闭')),
         ),
       ],
     );

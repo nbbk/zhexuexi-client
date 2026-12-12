@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'semver.dart';
 import 'update_http.dart';
 import 'update_source.dart';
+import '../../l10n/l10n.dart';
 
 /// 版本描述 JSON 通道（0.1.37：三通道更新的阿里云 OSS 与自托管共用）。
 ///
@@ -63,7 +64,7 @@ class VersionJsonUpdateSource implements UpdateSource {
   Future<UpdateReleaseInfo> checkLatest() async {
     if (!enabled) {
       throw UpdateException.notEnabled(
-        '$sourceName 更新通道尚未启用（远程配置里没填地址），不影响其他通道。',
+        trf('{0} 更新通道尚未启用（远程配置里没填地址），不影响其他通道。', [sourceName]),
       );
     }
     final url = _join(baseUrl, versionPath);
@@ -78,26 +79,26 @@ class VersionJsonUpdateSource implements UpdateSource {
       );
       if (response.statusCode == 404) {
         throw UpdateException.notFound(
-          '$sourceName 上还没有版本信息（$url 回 404）。',
+          trf('{0} 上还没有版本信息（{1} 回 404）。', [sourceName, url]),
         );
       }
       if (response.statusCode != 200 || response.data == null) {
         throw UpdateException.network(
-          '$sourceName 返回 ${response.statusCode ?? '未知状态'}。',
+          trf('{0} 返回 {1}。', [sourceName, response.statusCode ?? tr('未知状态')]),
         );
       }
       json = response.data!;
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
         throw UpdateException.notFound(
-          '$sourceName 上还没有版本信息（$url 回 404）。',
+          trf('{0} 上还没有版本信息（{1} 回 404）。', [sourceName, url]),
         );
       }
-      throw UpdateException.network('连不上 $sourceName：${_dioErrorReason(e)}');
+      throw UpdateException.network(trf('连不上 {0}：{1}', [sourceName, _dioErrorReason(e)]));
     } on UpdateException {
       rethrow;
     } catch (e) {
-      throw UpdateException.network('连不上 $sourceName：$e');
+      throw UpdateException.network(trf('连不上 {0}：{1}', [sourceName, e]));
     }
     final info = parseVersionJson(
       json,
@@ -105,8 +106,8 @@ class VersionJsonUpdateSource implements UpdateSource {
       sourceName: sourceName,
     );
     if (info == null) {
-      throw const UpdateException.parse(
-        '版本信息解析不了（字段缺失或格式不对）。',
+      throw UpdateException.parse(
+        tr('版本信息解析不了（字段缺失或格式不对）。'),
       );
     }
     return info;
@@ -158,11 +159,11 @@ class VersionJsonUpdateSource implements UpdateSource {
     if (e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.sendTimeout ||
         e.type == DioExceptionType.receiveTimeout) {
-      return '连接超时';
+      return tr('连接超时');
     }
-    if (e.type == DioExceptionType.connectionError) return '网络不通';
+    if (e.type == DioExceptionType.connectionError) return tr('网络不通');
     final code = e.response?.statusCode;
-    if (code != null) return '服务器返回 $code';
+    if (code != null) return trf('服务器返回 {0}', [code]);
     return e.message ?? e.toString();
   }
 }

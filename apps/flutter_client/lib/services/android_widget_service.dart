@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/singbox_core.dart';
+import '../l10n/l10n.dart';
 
 /// 安卓桌面小组件要显示/使用的状态快照（0.1.75）。
 ///
@@ -26,17 +27,17 @@ class AndroidWidgetState {
   bool get running => status == CoreStatus.started;
 
   String get statusText => switch (status) {
-    CoreStatus.started => '运行中',
-    CoreStatus.starting => '正在连接',
-    CoreStatus.stopping => '正在断开',
-    CoreStatus.error => '连接失败',
-    CoreStatus.stopped => '未连接',
+    CoreStatus.started => tr('运行中'),
+    CoreStatus.starting => tr('正在连接'),
+    CoreStatus.stopping => tr('正在断开'),
+    CoreStatus.error => tr('连接失败'),
+    CoreStatus.stopped => tr('未连接'),
   };
 
   Map<String, Object> toChannelMap({required bool includeStatus}) => {
     if (includeStatus) 'status': status.name,
     if (includeStatus) 'statusText': statusText,
-    'nodeName': nodeName.trim().isEmpty ? '未选择节点' : nodeName.trim(),
+    'nodeName': nodeName.trim().isEmpty ? tr('未选择节点') : nodeName.trim(),
     'canStart': canStart,
   };
 }
@@ -53,7 +54,7 @@ AndroidWidgetState deriveAndroidWidgetState({
     status: status,
     nodeName: selectedNodeName?.trim().isNotEmpty == true
         ? selectedNodeName!.trim()
-        : '未选择节点',
+        : tr('未选择节点'),
     canStart: hasNodes && tunEnabled && !forceUpdateRequired,
   );
 }

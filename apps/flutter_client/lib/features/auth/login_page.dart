@@ -9,6 +9,7 @@ import '../../widgets/liquid_glass.dart';
 import '../../services/auth_notifier.dart';
 import '../../services/remote_config_notifier.dart';
 import '../../services/remote_config_service.dart';
+import '../../l10n/l10n.dart';
 
 /// 账号密码登录页（切片 9，DEV-PLAN §10.2；0.1.3 改域名栏做法）。
 ///
@@ -138,58 +139,57 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       body: GlassBackground(
         child: CustomScrollView(
           slivers: [
-            const LiquidGlassSliverAppBar(title: Text('账号登录')),
+            LiquidGlassSliverAppBar(title: Text(tr('账号登录'))),
             SliverPadding(
-              padding: const EdgeInsets.all(AppTokens.spacingMd),
+              padding: EdgeInsets.all(AppTokens.spacingMd),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-          const Text(
-            '用面板账号登录，登录后自动绑定该账号的订阅；'
-            '换设备登上去就回来，不用重新导链接。',
+          Text(
+            tr('用面板账号登录，登录后自动绑定该账号的订阅；换设备登上去就回来，不用重新导链接。'),
           ),
-          const SizedBox(height: AppTokens.spacingMd),
+          SizedBox(height: AppTokens.spacingMd),
           if (showDomainField) ...[
             TextField(
               controller: _domainController,
               enabled: _domainLoaded,
-              decoration: const InputDecoration(
-                labelText: '面板域名',
-                hintText: '如 panel.example.com',
+              decoration: InputDecoration(
+                labelText: tr('面板域名'),
+                hintText: tr('如 panel.example.com'),
               ),
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.next,
-              autofillHints: const [AutofillHints.url],
+              autofillHints: [AutofillHints.url],
             ),
             if (_domainLoaded && _domainController.text.isEmpty) ...[
-              const SizedBox(height: AppTokens.spacingXs),
+              SizedBox(height: AppTokens.spacingXs),
               Text(
-                '面板地址未配置，请填写面板域名',
+                tr('面板地址未配置，请填写面板域名'),
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ],
-            const SizedBox(height: AppTokens.spacingXs),
-            const Text(
-              '登录走 9870–9880 端口，默认 9876，端口被封会自动换端口重试。',
+            SizedBox(height: AppTokens.spacingXs),
+            Text(
+              tr('登录走 9870–9880 端口，默认 9876，端口被封会自动换端口重试。'),
               style: TextStyle(fontSize: 12),
             ),
-            const SizedBox(height: AppTokens.spacingMd),
+            SizedBox(height: AppTokens.spacingMd),
           ],
           TextField(
             controller: _usernameController,
-            decoration: const InputDecoration(
-              labelText: '账号',
-              hintText: '面板登录用户名',
+            decoration: InputDecoration(
+              labelText: tr('账号'),
+              hintText: tr('面板登录用户名'),
             ),
             textInputAction: TextInputAction.next,
-            autofillHints: const [AutofillHints.username],
+            autofillHints: [AutofillHints.username],
           ),
-          const SizedBox(height: AppTokens.spacingMd),
+          SizedBox(height: AppTokens.spacingMd),
           TextField(
             controller: _passwordController,
             obscureText: !_passwordVisible,
             decoration: InputDecoration(
-              labelText: '密码',
-              hintText: '面板登录密码',
+              labelText: tr('密码'),
+              hintText: tr('面板登录密码'),
               suffixIcon: IconButton(
                 icon: AppIcon(
                   icon: _passwordVisible ? AppIcons.eyeOff : AppIcons.eye,
@@ -199,23 +199,23 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               ),
             ),
             textInputAction: TextInputAction.done,
-            autofillHints: const [AutofillHints.password],
+            autofillHints: [AutofillHints.password],
             onSubmitted: (_) => _onLogin(),
           ),
-          const SizedBox(height: AppTokens.spacingXs),
-          const Text('忘记密码？请联系管理员找回，客户端不做找回页面。'),
+          SizedBox(height: AppTokens.spacingXs),
+          Text(tr('忘记密码？请联系管理员找回，客户端不做找回页面。')),
           if (error != null) ...[
-            const SizedBox(height: AppTokens.spacingMd),
+            SizedBox(height: AppTokens.spacingMd),
             Text(
               error,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ],
-          const SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
+          SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
           FilledButton(
             onPressed: loading ? null : _onLogin,
             child: loading
-                ? const Row(
+                ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SizedBox(
@@ -224,10 +224,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                       SizedBox(width: AppTokens.spacingXs),
-                      Text('登录中…'),
+                      Text(tr('登录中…')),
                     ],
                   )
-                : const Text('登录'),
+                : Text(tr('登录')),
           ),
           // 域名栏藏起来时，右下角留一个小入口给自建面板的人。
           if (!showDomainField)
@@ -248,7 +248,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                     _userEditedDomain = true;
                   }
                 }),
-                child: const Text('使用其他面板'),
+                child: Text(tr('使用其他面板')),
               ),
             ),
                 ]),
