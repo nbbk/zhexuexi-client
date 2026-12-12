@@ -40,20 +40,30 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
     proxyPort: lan.port,
     proxyCredentials: lan.authCredentials,
   );
+  const macosReleasePageUrl =
+      'https://github.com/${GitHubUpdateSource.repoOwner}/${GitHubUpdateSource.repoName}/releases/latest';
   final oss = OssUpdateSource(
     http: http,
     baseUrl: config.updateOssBaseUrl,
     versionPath: config.updateOssVersionPath,
     windows: Platform.isWindows,
+    macos: Platform.isMacOS,
+    macosReleasePageUrl: macosReleasePageUrl,
   );
   // Windows 上 GitHub 通道走 Windows 分支：0.1.26 起取 Windows zip
   // 应用内下载（下载 → 解压 → 脚本替换重启），不再只给下载链接；
   // 安卓流程不动。
-  final github = GitHubUpdateSource(http: http, windows: Platform.isWindows);
+  final github = GitHubUpdateSource(
+    http: http,
+    windows: Platform.isWindows,
+    macos: Platform.isMacOS,
+  );
   final selfHosted = SelfHostedUpdateSource(
     baseUrl: config.updateServerBaseUrl,
     versionPath: config.updateVersionPath,
     windows: Platform.isWindows,
+    macos: Platform.isMacOS,
+    macosReleasePageUrl: macosReleasePageUrl,
   );
   // 固定到某一通道后只走它（失败不换通道、如实报错，方便定位问题）；
   // 自动时按 OSS → GitHub → 自托管顺序兜底。

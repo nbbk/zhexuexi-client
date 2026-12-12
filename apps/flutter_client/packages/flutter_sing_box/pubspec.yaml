@@ -65,6 +65,8 @@ flutter:
       ios:
         pluginClass: FlutterSingBoxPlugin
         dartPluginClass: MethodChannelFlutterSingBox
+      macos:
+        dartPluginClass: FlutterSingBoxMacOS
 
   # To add assets to your plugin package, add an assets section, like this:
   assets:
@@ -81,6 +83,11 @@ flutter:
     - path: assets/windows/arm64/
       platforms:
         - windows
+    # macOS 二进制不分架构目录：CI 按 DMG 目标架构（arm64 / x64 分开出）
+    # 把对应架构的打补丁版 sing-box 放到 assets/macos/sing-box。
+    - path: assets/macos/
+      platforms:
+        - macos
 
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg

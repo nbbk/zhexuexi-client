@@ -1272,12 +1272,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           .read(settingsProvider.notifier)
                           .setKeepAlive(value),
                     ),
-                  SwitchListTile(
-                    title: Text(tr('TUN 模式')),
-                    subtitle: Text(tr('系统级 TUN 接管流量，不开就没有代理；切换后重载配置')),
-                    value: settings.tun,
-                    onChanged: _onTunChanged,
-                  ),
+                  if (Platform.isMacOS)
+                    ListTile(
+                      title: Text(tr('系统代理模式')),
+                      subtitle: Text(
+                        tr('macOS 版走系统代理：开开关自动设置，关开关自动恢复；不认系统代理的应用不走代理'),
+                      ),
+                    )
+                  else
+                    SwitchListTile(
+                      title: Text(tr('TUN 模式')),
+                      subtitle: Text(tr('系统级 TUN 接管流量，不开就没有代理；切换后重载配置')),
+                      value: settings.tun,
+                      onChanged: _onTunChanged,
+                    ),
                 ],
               ),
               SizedBox(height: 24),
@@ -1503,7 +1511,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 ? trf('已下载 v{0}，点击更新并重启', [updateState.pendingVersion])
                                 : trf('已下载 v{0}，点击安装', [updateState.pendingVersion])
                           : settings.updateChannel == UpdateChannel.auto
-                          ? Platform.isWindows
+                          ? Platform.isMacOS
+                                ? tr('按更新通道检查新版本，有新版打开下载页手动下载 DMG')
+                                : Platform.isWindows
                                 ? tr('按更新通道检查 Windows 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启')
                                 : tr('按更新通道检查新版本（阿里云 OSS → GitHub → 自家服务器）')
                           : Platform.isWindows

@@ -43,7 +43,7 @@ class GitHubUpdateSource implements UpdateSource {
   /// 查版与 .sha256 拉取都走 [UpdateHttp]：核心开着先走本机
   /// 127.0.0.1:2080 代理，代理不通回落直连（见 [UpdateHttp]）。
   /// [windows] 为真时走 Windows 分支（取 zip 下载链接、不下载）。
-  GitHubUpdateSource({UpdateHttp? http, Dio? dio, this.windows = false})
+  GitHubUpdateSource({UpdateHttp? http, Dio? dio, this.windows = false, this.macos = false})
       : _http = http ??
             UpdateHttp(coreRunning: () => false, directDio: dio);
 
@@ -51,6 +51,11 @@ class GitHubUpdateSource implements UpdateSource {
 
   /// Windows 分支开关（provider 按 Platform.isWindows 传；测试注入）。
   final bool windows;
+
+  /// macOS 分支开关（0.1.77 第一批）：只查版、给 Release 页地址，
+  /// 弹窗在浏览器打开手动下载 DMG，不做应用内下载安装
+  /// （更新通道等用户定，见 077 记录）。
+  final bool macos;
 
   static const String repoOwner = 'nbbk';
   static const String repoName = 'zhexuexi-client';
@@ -93,6 +98,15 @@ class GitHubUpdateSource implements UpdateSource {
       rethrow;
     } catch (e) {
       throw UpdateException.network(trf('连不上 GitHub：{0}', [e]));
+    }
+    if (macos) {
+      final info = parseReleaseJsonMacos(json);
+      if (info == null) {
+        throw UpdateException.parse(
+          tr('GitHub Release 信息不完整。'),
+        );
+      }
+      return info;
     }
     if (windows) {
       // Windows 分支（0.1.26）：取 zip 下载地址＋拉 zip 的 .sha256。
@@ -201,6 +215,25 @@ class GitHubUpdateSource implements UpdateSource {
       sha256Url: sha256Url,
       releaseNotes: json['body'] as String? ?? '',
       sourceName: 'GitHub',
+    );
+  }
+
+  /// macOS 分支（0.1.77）：不找安装包资产，只取版本号与 Release
+  /// 页地址（html_url），openExternally 让弹窗去浏览器下载 DMG。
+  static UpdateReleaseInfo? parseReleaseJsonMacos(
+    Map<String, dynamic> json,
+  ) {
+    final tag = json['tag_name'] as String?;
+    if (tag == null || tag.isEmpty) return null;
+    final pageUrl = json['html_url'] as String?;
+    return UpdateReleaseInfo(
+      version: normalizeSemver(tag),
+      downloadUrl: (pageUrl != null && pageUrl.isNotEmpty)
+          ? pageUrl
+          : 'https://github.com/$repoOwner/$repoName/releases/latest',
+      releaseNotes: json['body'] as String? ?? '',
+      sourceName: 'GitHub',
+      openExternally: true,
     );
   }
 

@@ -35,6 +35,8 @@ class VersionJsonUpdateSource implements UpdateSource {
     UpdateHttp? http,
     Dio? dio,
     this.windows = false,
+    this.macos = false,
+    this.macosReleasePageUrl = '',
   }) : _http = http ?? UpdateHttp(coreRunning: () => false, directDio: dio);
 
   /// 通道名（`阿里云 OSS` / `自托管`）。
@@ -49,6 +51,13 @@ class VersionJsonUpdateSource implements UpdateSource {
 
   /// Windows 分支开关（provider 按 Platform.isWindows 传；测试注入）。
   final bool windows;
+
+  /// macOS 分支开关（0.1.77 第一批）：version.json 还没有 macos 节，
+  /// 只拿版本号，下载地址给 GitHub Release 页、openExternally 手动下。
+  final bool macos;
+
+  /// macOS 手动下载页（provider 按配置仓库拼，换品牌跟着走）。
+  final String macosReleasePageUrl;
 
   final UpdateHttp _http;
 
@@ -103,6 +112,8 @@ class VersionJsonUpdateSource implements UpdateSource {
     final info = parseVersionJson(
       json,
       windows: windows,
+      macos: macos,
+      macosReleasePageUrl: macosReleasePageUrl,
       sourceName: sourceName,
     );
     if (info == null) {
@@ -125,10 +136,23 @@ class VersionJsonUpdateSource implements UpdateSource {
   static UpdateReleaseInfo? parseVersionJson(
     Map<String, dynamic> json, {
     required bool windows,
+    bool macos = false,
+    String macosReleasePageUrl = '',
     required String sourceName,
   }) {
     final version = json['version'] as String?;
     if (version == null || version.trim().isEmpty) return null;
+    if (macos) {
+      // macOS 第一批：不取 android/windows 下载地址（那是 APK/zip），
+      // 只报版本，弹窗打开 Release 页手动下载 DMG。
+      return UpdateReleaseInfo(
+        version: normalizeSemver(version),
+        downloadUrl: macosReleasePageUrl,
+        releaseNotes: json['release_notes'] as String? ?? '',
+        sourceName: sourceName,
+        openExternally: true,
+      );
+    }
     Map<String, dynamic>? branch;
     final rawBranch = json[windows ? 'windows' : 'android'];
     if (rawBranch is Map<String, dynamic>) branch = rawBranch;

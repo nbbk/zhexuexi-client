@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 0.1.77 macOS 第一批：不开 App Sandbox。系统代理模式要起 sing-box
+	     子进程、调 networksetup 改系统代理、写应用支持目录，沙箱下都做不了；
+	     未签名 DMG 分发也不走 App Store。TUN helper 第二批再评估。 -->
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+</dict>
+</plist>

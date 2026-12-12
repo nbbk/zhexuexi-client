@@ -22,6 +22,16 @@ class WindowsExternalLinkOpener implements ExternalLinkOpener {
 
   @override
   Future<void> open(String url) async {
+    if (Platform.isMacOS) {
+      // macOS（0.1.77）：open 调系统默认浏览器打开 Release 页。
+      final result = await Process.run('/usr/bin/open', [url]);
+      if (result.exitCode != 0) {
+        throw UpdateException.install(
+          trf('打不开浏览器，请手动打开：{0}', [url]),
+        );
+      }
+      return;
+    }
     if (!Platform.isWindows) {
       throw UpdateException.unsupported(
         tr('当前平台不支持在浏览器里打开下载页。'),

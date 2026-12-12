@@ -401,7 +401,7 @@ void main() {
               core: core,
               liveApi: () => ClashApiClient(baseUrl: baseUrl),
               ops: measurementOps,
-              isWindows: () => isWindowsValue,
+              canStartMeasurement: () => isWindowsValue,
             ),
           ),
           // 订阅列表走假存储＋测试偏好：不碰真安全存储的 MethodChannel。

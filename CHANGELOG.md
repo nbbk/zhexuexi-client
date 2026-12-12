@@ -576,6 +576,14 @@
 - 测试与验证：见本版改动记录（analyze、全量 flutter test、英文 Impeller 窄屏截图与 dry-run）。
 - 未核实：真机（英文界面逐页观感与长文案溢出、小组件与托盘菜单跟随、切换手感，Windows＋安卓）。
 
+### v0.1.77 macOS 版第一批：系统代理模式＋未签名 DMG（2026-12-13）
+
+- 背景（用户 2026-12-12 拍板顺序最后一件）：日志页＋小组件（0.1.75）、英语（0.1.76）之后做 macOS。第一批系统代理模式，不做 TUN、不做 Network Extension、不要付费开发者账号；TUN helper 第二批。
+- 做法：新增 `macos/` 工程（应用名哲学系、bundle id `com.zhexuexi.client`、窗口 480×920 与 Windows 同口径、图标用品牌 Logo、不开 App Sandbox）；界面与 Windows 同一套（二十套主题、中英双语、订阅/节点/测速/日志页复用）。插件新增 macOS 纯 Dart 实现：打补丁版 sing-box darwin 二进制以子进程直跑（CI 从源码编，arm64/x64 分开出 DMG），mixed 入站当本地代理，`networksetup` 把系统代理指过去——开启前备份每个网络服务的原设置、关闭逐项恢复，异常退出下次启动自愈（杀遗留核心＋恢复系统代理），退出 app 前停核心恢复代理。macOS 不写 TUN 入站（单点收口）、设置页 TUN 开关换成系统代理说明行；测速测量核心扩到 macOS（开关关着也能测）；更新只查版、弹窗打开 Release 页手动下载 DMG（更新通道等用户定）。CI 新增 macOS job（macos runner，品牌注入 Python 版与 Windows/Android 同口径，ad-hoc 签名后 hdiutil 打 DMG），打包表单 platform 加 macos 选项，五项必填口径不变。
+- 升版：`pubspec.yaml` `0.1.76+77` → `0.1.77+78`、`lib/brand/remote_config.dart` `appVersion` → `0.1.77`、`test/settings_page_test.dart` 4 处同步。TUTORIAL.md 新增 macOS 安装与使用（未签名打开方法、系统代理与 TUN 区别）。配置生成只压 macOS 的 TUN 入站、其余不动，未改生成逻辑本身，不跑 sing-box check。
+- 测试与验证：见本版改动记录（analyze、全量 flutter test、宽屏截图与 dry-run；沙箱 Linux 编不了 macOS，CI 是第一道真编译）。
+- 未核实：CI macOS job 首跑、真机（DMG 打开与 Gatekeeper、系统代理生效与恢复、开关/测速/订阅/日志）。
+
 ### v0.1.65 真折射液态玻璃（夜晚主题先行）＋六格框里排布钉死＋主题弹窗样图做法（2026-12-11）
 
 - 背景（用户 2026-12-11 11:34–11:36 安卓雾蓝真机差评 0.1.64）：①“额，没眼看”；②“下面六个框，这都什么”；③“也没有液态玻璃的效果，全是透明度在调整”。用户 12:14 拍板先按原先大布局出样图（Space「客户端样图」）、看过样图后做客户端；同日追加主题选择改样图弹窗做法；14:06 定范围——不用一次做多个主题，只打磨默认夜晚主题，其它主题保持 0.1.64 现状，等用户真机验过夜晚主题再往其它主题铺；14:24 再补硬约束——不要影响现有功能，业务逻辑一字不动，全量测试必须全过。

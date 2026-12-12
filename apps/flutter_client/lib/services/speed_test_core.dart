@@ -82,7 +82,7 @@ class SpeedTestCoreReadiness {
     required CoreStatus status,
     required bool probeFailed,
     required String? probeError,
-    required bool isWindows,
+    required bool canStartMeasurement,
   }) {
     if (status == CoreStatus.started && !probeFailed) {
       return (SpeedTestCoreAction.useLiveApi, null);
@@ -91,7 +91,7 @@ class SpeedTestCoreReadiness {
       return (SpeedTestCoreAction.fail, probeError ?? tr('出站拨测失败'));
     }
     // 核心没在跑（stopped/starting/stopping/error 都按没在跑算）。
-    if (isWindows) return (SpeedTestCoreAction.startMeasurement, null);
+    if (canStartMeasurement) return (SpeedTestCoreAction.startMeasurement, null);
     return (SpeedTestCoreAction.fail, coreNotStartedReason);
   }
 }
@@ -150,7 +150,8 @@ class MeasurementCoreHandle {
   final Future<void> Function() dispose;
 }
 
-/// Windows 测量核心：另起 sing-box 子进程（不走服务、不碰主开关）。
+/// 桌面测量核心（Windows / macOS）：另起 sing-box 子进程
+///（Windows 不走服务、macOS 不碰系统代理，都不碰主开关）。
 class WindowsMeasurementCoreOps implements MeasurementCoreOps {
   @override
   Future<MeasurementCoreHandle?> start({
@@ -163,7 +164,7 @@ class WindowsMeasurementCoreOps implements MeasurementCoreOps {
       final dir = await ProfileStorage().getStorageDirectory();
       // 文件名与插件的 WindowsConstants.singBoxFileName 同源（插件
       // 没把它 export 出来，这里写字面量；插件改名时这里要一起改）。
-      const singBoxFileName = 'sing-box.exe';
+      final singBoxFileName = Platform.isMacOS ? 'sing-box' : 'sing-box.exe';
       final exe = File(p.join(dir.path, singBoxFileName));
       if (!await exe.exists()) return null;
       tmpDir = await Directory.systemTemp.createTemp(
@@ -259,14 +260,15 @@ class SpeedTestCore {
     required this._liveApi,
     MeasurementCoreOps? ops,
     ClashApiClient Function(String baseUrl)? apiClientFactory,
-    bool Function()? isWindows,
+    bool Function()? canStartMeasurement,
     // 0.1.50：live API 活检（默认对 127.0.0.1:9090/version 做一次
     // 短超时 ping）；测试可注入 fake，不碰真接口。
     Future<bool> Function()? liveApiProbe,
   }) : _ops = ops ?? WindowsMeasurementCoreOps(),
        _apiClientFactory =
            apiClientFactory ?? ((url) => ClashApiClient(baseUrl: url)),
-       _isWindows = isWindows ?? (() => Platform.isWindows),
+       _canStartMeasurement = canStartMeasurement ??
+            (() => Platform.isWindows || Platform.isMacOS),
        _liveApiProbe = liveApiProbe ?? (() => _liveApi().ping());
 
   final CoreService _core;
@@ -274,7 +276,7 @@ class SpeedTestCore {
   final Future<bool> Function() _liveApiProbe;
   final MeasurementCoreOps _ops;
   final ClashApiClient Function(String baseUrl) _apiClientFactory;
-  final bool Function() _isWindows;
+  final bool Function() _canStartMeasurement;
 
   /// 拿一个能测速的 Clash API 会话。
   ///
@@ -287,7 +289,7 @@ class SpeedTestCore {
       status: _core.status,
       probeFailed: _core.probeFailed,
       probeError: _core.lastProbeError,
-      isWindows: _isWindows(),
+      canStartMeasurement: _canStartMeasurement(),
     );
     switch (action) {
       case SpeedTestCoreAction.useLiveApi:

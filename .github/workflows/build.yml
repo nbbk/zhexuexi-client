@@ -45,7 +45,7 @@
 #   构建。五项里只要填了一个、其余没填，构建直接报错（不出一半换了
 #   品牌、一半还指着旧仓的包）。
 #
-# 自动触发：push tag v* 时也跑（version 取 tag 名；platform 为空时两个任务都跑）。
+# 自动触发：push tag v* 时也跑（version 取 tag 名；platform 为空时三个任务都跑）。
 #
 # Secrets（仓库 Settings → Secrets and variables → Actions 里填，
 # 绝不写进代码、不打日志；fork 不会带走 Secrets，新仓须重填）：
@@ -75,6 +75,10 @@
 #     拒收），Windows job 在构建前从打补丁的源码交叉编译 1.14.4
 #     （见 tool/sing-box-patches/README.md；未打补丁的上游版握不过
 #     Xray v26.11.9 的 REALITY）；helper（自研小二进制）在仓里。
+#   macOS（0.1.77 第一批）：系统代理模式、未签名 DMG，arm64 与
+#     x64 分开出（zhexuexi-macos-<版本>-arm64.dmg / -x64.dmg，
+#     各带 .sha256）；核心同法从打补丁源码编 darwin 版放进资产。
+#     未签名首次打开会被 Gatekeeper 拦，安装说明见 TUTORIAL。
 #
 # 注意：流程已多次跑绿；跑不通时先看 Actions 日志，不要声称 CI 跑过。
 #
@@ -117,7 +121,7 @@ on:
         required: true
         type: string
       platform:
-        description: "打包平台（all：Windows＋安卓一起打；windows：只打 Windows 版（zip 便携版＋安装包）；android：只打安卓 APK）。打 tag 发版时此项为空，按全部处理，两个任务都跑。"
+        description: "打包平台（all：Windows＋安卓＋macOS 一起打；windows：只打 Windows 版（zip 便携版＋安装包）；android：只打安卓 APK；macos：只打 macOS DMG（arm64＋x64 两个））。打 tag 发版时此项为空，按全部处理，三个任务都跑。"
         required: false
         default: "all"
         type: choice
@@ -125,6 +129,7 @@ on:
           - all
           - windows
           - android
+          - macos
   push:
     tags:
       - "v*"
@@ -653,4 +658,136 @@ jobs:
           path: |
             apps/flutter_client/build/app/outputs/flutter-apk/*.apk
             apps/flutter_client/build/app/outputs/flutter-apk/*.sha256
+          retention-days: 90
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    # 平台门控：与 Windows/Android 任务同理（见上）。
+    if: ${{ github.event_name == 'push' || inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos' }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            goarch: arm64
+            target: darwin-arm64
+          - arch: x64
+            goarch: amd64
+            target: darwin-x64
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/flutter_client
+    steps:
+      - name: 拉代码
+        uses: actions/checkout@v4
+
+      - name: 装 Flutter（版本见 docs/versions.md，阶段 0 钉死 3.50.1）
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: 品牌注入（与 Windows/Android job 同口径，Python 版）
+        # 五项全空跳过（push tag）、填一半报错，见 tool/brand_inject.py。
+        run: |
+          python3 tool/brand_inject.py \
+            --brand-name "${{ inputs.brand_name }}" \
+            --remote-config-domain "${{ inputs.remote_config_domain }}" \
+            --panel-api-base "${{ inputs.panel_api_base }}" \
+            --config-repo "${{ inputs.config_repo }}" \
+            --verify-public-key "${{ inputs.verify_public_key }}"
+
+      - name: Logo 注入
+        # logo_url 为空用仓里自带的；填了下载转 PNG 替换，并重编
+        # macOS 图标（tool/regen_macos_icons.py）。
+        run: |
+          if [ -n "${{ inputs.logo_url }}" ]; then
+            curl -fsSL "${{ inputs.logo_url }}" -o logo-download.bin
+            python3 -m pip install --quiet --break-system-packages pillow
+            python3 tool/normalize_logo.py logo-download.bin assets/logo/logo.png
+            rm -f logo-download.bin
+            python3 tool/regen_macos_icons.py assets/logo/logo.png
+            echo "Logo 已替换，macOS 图标已重编"
+          else
+            echo "Logo 跳过：用仓里自带的 Logo"
+          fi
+
+      - name: 装 Go 1.26.10（编打补丁的 sing-box 内核）
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.10"
+
+      - name: 编 sing-box 内核（macOS 资产，打补丁版）
+        # 与 Windows job 同法：下 sing-box 1.14.4 + utls v1.8.7 源码
+        # （自家 fork，见 tool/UPSTREAM.md）→ 打两份补丁 → replace
+        # → 编 darwin 版（CGO_ENABLED=0 静态链接、tags 与 libbox 一致）
+        # → 放进插件资产 assets/macos/sing-box（不进仓，CI 现编）。
+        run: |
+          set -euo pipefail
+          tags="with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api"
+          ldflags="-X github.com/sagernet/sing-box/constant.Version=1.14.4-patched -s -w -buildid="
+          mkdir -p sb-src
+          curl -fsSL "https://github.com/nbbk/sing-box/archive/refs/tags/v1.14.4.tar.gz" -o sb-src/sing-box-1.14.4.tar.gz
+          curl -fsSL "https://github.com/nbbk/utls/archive/refs/tags/v1.8.7.tar.gz" -o sb-src/utls-1.8.7.tar.gz
+          tar -xzf sb-src/sing-box-1.14.4.tar.gz -C sb-src
+          tar -xzf sb-src/utls-1.8.7.tar.gz -C sb-src
+          (cd sb-src/sing-box-1.14.4 && git apply --check ../../tool/sing-box-patches/reality-xray.patch && git apply ../../tool/sing-box-patches/reality-xray.patch)
+          (cd sb-src/utls-1.8.7 && git apply --check ../../tool/sing-box-patches/utls-presets.patch && git apply ../../tool/sing-box-patches/utls-presets.patch)
+          cd sb-src/sing-box-1.14.4
+          go mod edit -replace github.com/metacubex/utls=../utls-1.8.7
+          grep -q "github.com/metacubex/utls => ../utls-1.8.7" go.mod
+          CGO_ENABLED=0 GOTOOLCHAIN=local GOOS=darwin GOARCH=${{ matrix.goarch }} \
+            go build -tags "$tags" -trimpath -ldflags "$ldflags" \
+            -o "../../packages/flutter_sing_box/assets/macos/sing-box" ./cmd/sing-box
+          cd ../..
+          chmod +x packages/flutter_sing_box/assets/macos/sing-box
+          file packages/flutter_sing_box/assets/macos/sing-box
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            ver_out="$(packages/flutter_sing_box/assets/macos/sing-box version)"
+            echo "$ver_out"
+            echo "$ver_out" | grep -q "1.14.4-patched"
+            echo "$ver_out" | grep -q "with_utls"
+          fi
+          rm -rf sb-src
+          echo "sing-box 1.14.4-patched darwin/${{ matrix.goarch }} 已编好"
+
+      - name: 编 macOS
+        run: flutter build macos --release --target-platform=${{ matrix.target }}
+
+      - name: ad-hoc 签名并打 DMG
+        # 未签名分发（不要付费开发者账号）：ad-hoc 签名（--sign -）
+        # 是 Apple Silicon 能跑的前提（无签名 arm64 二进制直接被杀），
+        # Gatekeeper 仍会拦首次打开，用户按 TUTORIAL 走“仍要打开”
+        # 或去隔离属性。DMG 里放 .app + Applications 快捷方式。
+        run: |
+          set -euo pipefail
+          ver="${{ inputs.version || github.ref_name }}"
+          ver="${ver#v}"
+          if ! echo "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "版本号不像 x.y.z：'$ver'（tag 名或 version 输入）" >&2
+            exit 1
+          fi
+          app="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)"
+          if [ -z "$app" ]; then echo "没找到构建产物 .app" >&2; exit 1; fi
+          echo "app: $app"
+          codesign --force --deep --sign - "$app"
+          codesign -dv "$app" 2>&1 | head -5
+          mkdir -p dmg-staging dmg-out
+          cp -R "$app" dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          dmg="dmg-out/zhexuexi-macos-$ver-${{ matrix.arch }}.dmg"
+          hdiutil create -volname "哲学系" -srcfolder dmg-staging -ov -format UDZO "$dmg"
+          (cd dmg-out && shasum -a 256 "$(basename "$dmg")" | awk '{print toupper($1)}' > "$(basename "$dmg").sha256")
+          ls -lh dmg-out
+
+      - name: 上传 macOS 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-${{ inputs.version || github.ref_name }}
+          path: |
+            apps/flutter_client/dmg-out/*.dmg
+            apps/flutter_client/dmg-out/*.sha256
           retention-days: 90

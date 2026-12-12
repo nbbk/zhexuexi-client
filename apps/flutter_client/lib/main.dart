@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -123,6 +124,24 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     if (Platform.isWindows) {
       WindowsTrayController.instance.onBeforeQuit =
           () => ref.read(coreServiceProvider).shutdownForExit();
+    }
+    // macOS 退出收尾（0.1.77）：关窗即退（AppDelegate 同口径），
+    // 退之前停核心＋恢复系统代理，不留孤儿进程占端口、更不留
+    // 指向死端口的系统代理。Windows 走托盘“完全退出”那条，不动。
+    if (Platform.isMacOS) {
+      AppLifecycleListener(
+        onExitRequested: () async {
+          try {
+            await ref
+                .read(coreServiceProvider)
+                .shutdownForExit()
+                .timeout(const Duration(seconds: 8));
+          } catch (_) {
+            // 收尾失败不拦退出；系统代理遗留靠下次启动自愈。
+          }
+          return AppExitResponse.exit;
+        },
+      );
     }
     // 远程配置（切片 7）：先读缓存立刻生效，后台再拉新版；
     // 失败不阻断界面，首页按来源给一句提示。

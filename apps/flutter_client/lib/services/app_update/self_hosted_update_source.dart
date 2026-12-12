@@ -23,5 +23,7 @@ class SelfHostedUpdateSource extends VersionJsonUpdateSource {
     required super.versionPath,
     super.dio,
     super.windows,
+    super.macos,
+    super.macosReleasePageUrl,
   }) : super(sourceName: tr('自托管'));
 }

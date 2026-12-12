@@ -243,7 +243,7 @@ void main() {
     expect(find.text('清除缓存'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.76'), findsOneWidget);
+    expect(find.text('0.1.77'), findsOneWidget);
     // 分区顺序自上而下：外观 < 代理 < 通用 < 高级 < 关于。
     final tops = [
       for (final title in ['外观', '代理', '通用', '高级', '关于'])
@@ -441,7 +441,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.76'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.77'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -474,7 +474,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.76'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.77'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -512,7 +512,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.76'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.77'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 

@@ -9,6 +9,7 @@ export '../src/storage/index.dart';
 // 通过主 library 访问并调用其 registerWith()（pubspec 中已声明 dartPluginClass）。
 export 'flutter_sing_box_method_channel.dart';
 export 'flutter_sing_box_windows.dart';
+export 'flutter_sing_box_macos.dart';
 
 import 'flutter_sing_box.dart';
 import 'flutter_sing_box_platform_interface.dart';

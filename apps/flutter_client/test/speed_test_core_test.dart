@@ -139,7 +139,7 @@ void main() {
         status: CoreStatus.started,
         probeFailed: false,
         probeError: null,
-        isWindows: true,
+        canStartMeasurement: true,
       );
       expect(action, SpeedTestCoreAction.useLiveApi);
       expect(reason, isNull);
@@ -150,7 +150,7 @@ void main() {
         status: CoreStatus.started,
         probeFailed: true,
         probeError: '代理出站拨测失败：拨测超时（10 秒无响应）',
-        isWindows: true,
+        canStartMeasurement: true,
       );
       expect(action, SpeedTestCoreAction.fail);
       expect(reason, '代理出站拨测失败：拨测超时（10 秒无响应）');
@@ -161,7 +161,7 @@ void main() {
         status: CoreStatus.started,
         probeFailed: true,
         probeError: null,
-        isWindows: true,
+        canStartMeasurement: true,
       );
       expect(action, SpeedTestCoreAction.fail);
       expect(reason, '出站拨测失败');
@@ -178,7 +178,7 @@ void main() {
           status: status,
           probeFailed: false,
           probeError: null,
-          isWindows: true,
+          canStartMeasurement: true,
         );
         expect(action, SpeedTestCoreAction.startMeasurement);
         expect(reason, isNull);
@@ -190,7 +190,7 @@ void main() {
         status: CoreStatus.stopped,
         probeFailed: false,
         probeError: null,
-        isWindows: false,
+        canStartMeasurement: false,
       );
       expect(action, SpeedTestCoreAction.fail);
       expect(reason, '核心未启动，打开代理开关后再测速');
@@ -210,13 +210,13 @@ void main() {
       factoryClient = ClashApiClient(baseUrl: 'http://127.0.0.1:9091');
     });
 
-    SpeedTestCore build({required bool isWindows, bool liveApiOk = true}) =>
+    SpeedTestCore build({required bool canStartMeasurement, bool liveApiOk = true}) =>
         SpeedTestCore(
           core: core,
           liveApi: () => liveClient,
           ops: ops,
           apiClientFactory: (_) => factoryClient,
-          isWindows: () => isWindows,
+          canStartMeasurement: () => canStartMeasurement,
           // 0.1.50：活检默认注入“通”（真接口 127.0.0.1:9090 在测试
           // 环境里不存在，默认真 ping 会把“核心在跑”的测试拖垮）；
           // 验活检本身的那一项单独传 false。
@@ -225,7 +225,7 @@ void main() {
 
     test('核心在跑：返回 live API，release 是空操作', () async {
       core.statusValue = CoreStatus.started;
-      final (session, reason) = await build(isWindows: true).ensureApi();
+      final (session, reason) = await build(canStartMeasurement: true).ensureApi();
       expect(reason, isNull);
       expect(session, isNotNull);
       expect(identical(session!.client, liveClient), isTrue);
@@ -237,7 +237,7 @@ void main() {
     test('核心在跑但活检不通：不发 live 客户端，返回控制接口无响应（0.1.50）', () async {
       core.statusValue = CoreStatus.started;
       final (session, reason) = await build(
-        isWindows: true,
+        canStartMeasurement: true,
         liveApiOk: false,
       ).ensureApi();
       expect(session, isNull);
@@ -248,7 +248,7 @@ void main() {
     test('核心没在跑（Windows）：起测量核心，release 停掉它', () async {
       core.statusValue = CoreStatus.stopped;
       core.configJsonValue = _sourceConfig;
-      final (session, reason) = await build(isWindows: true).ensureApi();
+      final (session, reason) = await build(canStartMeasurement: true).ensureApi();
       expect(reason, isNull);
       expect(session, isNotNull);
       expect(identical(session!.client, factoryClient), isTrue);
@@ -267,7 +267,7 @@ void main() {
     test('没有可用配置：测量核心不起，返回原因', () async {
       core.statusValue = CoreStatus.stopped;
       core.configJsonValue = null;
-      final (session, reason) = await build(isWindows: true).ensureApi();
+      final (session, reason) = await build(canStartMeasurement: true).ensureApi();
       expect(session, isNull);
       expect(reason, '没有可用配置：请先拉取订阅生成配置再测速');
       expect(ops.starts, 0);
@@ -277,7 +277,7 @@ void main() {
       core.statusValue = CoreStatus.stopped;
       core.configJsonValue = _sourceConfig;
       ops.failStart = true;
-      final (session, reason) = await build(isWindows: true).ensureApi();
+      final (session, reason) = await build(canStartMeasurement: true).ensureApi();
       expect(session, isNull);
       expect(reason, '测量核心启动失败，请打开代理开关后再测速');
       expect(ops.starts, 1);
@@ -286,7 +286,7 @@ void main() {
     test('核心没在跑（非 Windows）：不调 ops，直接返回原因', () async {
       core.statusValue = CoreStatus.stopped;
       core.configJsonValue = _sourceConfig;
-      final (session, reason) = await build(isWindows: false).ensureApi();
+      final (session, reason) = await build(canStartMeasurement: false).ensureApi();
       expect(session, isNull);
       expect(reason, '核心未启动，打开代理开关后再测速');
       expect(ops.starts, 0);
@@ -296,7 +296,7 @@ void main() {
       core.statusValue = CoreStatus.started;
       core.probeFailedValue = true;
       core.probeErrorValue = '核心已启动但控制接口无响应';
-      final (session, reason) = await build(isWindows: true).ensureApi();
+      final (session, reason) = await build(canStartMeasurement: true).ensureApi();
       expect(session, isNull);
       expect(reason, '核心已启动但控制接口无响应');
       expect(ops.starts, 0);

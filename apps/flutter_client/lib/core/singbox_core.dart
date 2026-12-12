@@ -532,6 +532,10 @@ class CoreService {
     String? lanProxyUsername,
     String? lanProxyPassword,
   }) async {
+    // macOS 第一批（0.1.77）系统代理模式：不写 TUN 入站（要管理员
+    // helper，第二批）。调用点传什么都压成 false，单点收口，
+    // 设置页也不显示 TUN 开关（见 settings_page）。
+    if (Platform.isMacOS) tunEnabled = false;
     // 规则模式有节点时先确保 geoip 与 geosite 规则集落盘（0.1.36
     // geoip、0.1.37 geosite）：任一库拷不出来就 loud 失败——返回
     // ok:false（不写文件、不重载，旧配置继续跑，界面显示原因），绝不
