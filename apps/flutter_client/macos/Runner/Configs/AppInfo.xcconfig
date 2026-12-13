@@ -5,7 +5,9 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = zhexuexi
+// 0.1.80：改中文品牌名，与 Windows「哲学系.exe」、安卓桌面名一致，
+// 产物为「哲学系.app」；换品牌打包时 brand_inject.py 同步替换此值。
+PRODUCT_NAME = 哲学系
 
 // The application's bundle identifier
 PRODUCT_BUNDLE_IDENTIFIER = com.zhexuexi.client

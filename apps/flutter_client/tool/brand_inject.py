@@ -78,6 +78,11 @@ def main():
     replace_in("macos/Runner/Info.plist",
                r"(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)",
                lambda m: m.group(1) + a.brand_name + m.group(2), "macOS 显示名")
+    # PRODUCT_NAME 决定 .app 文件名与可执行文件名（0.1.80 起品牌名），
+    # 换品牌跟着换，不写死。
+    replace_in("macos/Runner/Configs/AppInfo.xcconfig",
+               r"(?m)^(PRODUCT_NAME = ).*$",
+               lambda m: m.group(1) + a.brand_name, "macOS PRODUCT_NAME")
     # 远程配置域名 / 面板地址 / Raw 地址
     replace_in("lib/services/remote_config_service.dart",
                r"(workerConfigUrl =\s*')https://cc\.jiankong\.cf(/client-config\.json')",

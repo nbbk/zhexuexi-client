@@ -601,6 +601,14 @@
 - 测试与验证：见本版改动记录（analyze、全量 flutter test、英文设置页截图与 dry-run）。
 - 未核实：真机（英文设置页六分区、更新通道弹窗、高级分区出口优先四档）。
 
+### v0.1.80 macOS 应用改名「哲学系.app」（2026-12-13）
+
+- 背景（用户拍板）：macOS 版程序坞与菜单栏显示「哲学系」，但「应用程序」文件夹里文件叫 `zhexuexi.app`，与 Windows「哲学系.exe」、安卓桌面名不一致。
+- 做法：`macos/Runner/Configs/AppInfo.xcconfig` 的 `PRODUCT_NAME` 改「哲学系」，产物为「哲学系.app」（可执行文件同名，`CFBundleName`/`CFBundleDisplayName` 本来就是哲学系）；CI 打 DMG 时 lipo 架构核查与 DMG 卷名从 .app 名推导、不写死，DMG 文件名仍 `zhexuexi-macos-<版本>-arm64.dmg`/`-x64.dmg` 不变；品牌注入（`tool/brand_inject.py`）同步替换 `PRODUCT_NAME`，换品牌打包时 .app 名随品牌名走。教程 macOS 节 xattr 命令路径改 `/Applications/哲学系.app`。
+- 升版：`pubspec.yaml` `0.1.79+80` → `0.1.80+81`、`appVersion` → `0.1.80`、`test/settings_page_test.dart` 4 处同步。纯改名，不改核心配置生成，不跑 sing-box check。
+- 测试与验证：见本版改动记录（analyze、全量 flutter test、品牌注入副本实测与 dry-run；沙箱编不了 macOS，CI 是第一道真编译）。
+- 未核实：真机（DMG 里拖出「哲学系.app」、首次打开「仍要打开」、覆盖旧版后旧 `zhexuexi.app` 需手动删）。
+
 ### v0.1.65 真折射液态玻璃（夜晚主题先行）＋六格框里排布钉死＋主题弹窗样图做法（2026-12-11）
 
 - 背景（用户 2026-12-11 11:34–11:36 安卓雾蓝真机差评 0.1.64）：①“额，没眼看”；②“下面六个框，这都什么”；③“也没有液态玻璃的效果，全是透明度在调整”。用户 12:14 拍板先按原先大布局出样图（Space「客户端样图」）、看过样图后做客户端；同日追加主题选择改样图弹窗做法；14:06 定范围——不用一次做多个主题，只打磨默认夜晚主题，其它主题保持 0.1.64 现状，等用户真机验过夜晚主题再往其它主题铺；14:24 再补硬约束——不要影响现有功能，业务逻辑一字不动，全量测试必须全过。

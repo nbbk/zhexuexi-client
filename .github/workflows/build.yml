@@ -782,15 +782,18 @@ jobs:
           app="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)"
           if [ -z "$app" ]; then echo "没找到构建产物 .app" >&2; exit 1; fi
           echo "app: $app"
-          echo "app 架构: $(lipo -archs "$app/Contents/MacOS/zhexuexi")"
-          lipo -archs "$app/Contents/MacOS/zhexuexi" | grep -qw "${{ matrix.xarch }}"
+          # 可执行文件名随 PRODUCT_NAME（品牌名，0.1.80 起中文），
+          # 从 .app 名推导，不写死。
+          exe="$(basename "$app" .app)"
+          echo "app 架构: $(lipo -archs "$app/Contents/MacOS/$exe")"
+          lipo -archs "$app/Contents/MacOS/$exe" | grep -qw "${{ matrix.xarch }}"
           codesign --force --deep --sign - "$app"
           codesign -dv "$app" 2>&1 | head -5
           mkdir -p dmg-staging dmg-out
           cp -R "$app" dmg-staging/
           ln -s /Applications dmg-staging/Applications
           dmg="dmg-out/zhexuexi-macos-$ver-${{ matrix.arch }}.dmg"
-          hdiutil create -volname "哲学系" -srcfolder dmg-staging -ov -format UDZO "$dmg"
+          hdiutil create -volname "$exe" -srcfolder dmg-staging -ov -format UDZO "$dmg"
           (cd dmg-out && shasum -a 256 "$(basename "$dmg")" | awk '{print toupper($1)}' > "$(basename "$dmg").sha256")
           ls -lh dmg-out
 
