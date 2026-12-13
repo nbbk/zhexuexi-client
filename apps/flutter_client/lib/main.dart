@@ -12,10 +12,10 @@ import 'core/app_theme.dart';
 import 'core/core_provider.dart';
 import 'features/update/app_update_dialog.dart';
 import 'core/singbox_core.dart';
-import 'services/android_widget_service.dart';
-import 'services/app_update/app_update_provider.dart';
+import 'services/android_widget_service.dart';import 'services/app_update/app_update_provider.dart';
 import 'services/app_update/app_updater.dart';
 import 'services/app_update/semver.dart';
+import 'services/heartbeat_service.dart';
 import 'services/nodes_notifier.dart';
 import 'services/remote_config_notifier.dart';
 import 'services/settings_notifier.dart';
@@ -96,6 +96,7 @@ class ZhexuexiApp extends ConsumerStatefulWidget {
 
 class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   StreamSubscription<CoreStatus>? _widgetStatusSub;
+  StreamSubscription<CoreStatus>? _heartbeatStatusSub;
   bool _coreReadyForWidget = false;
 
   /// 启动安静查已为哪个版本弹过新版提示（同一版本只弹一次，
@@ -105,6 +106,17 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   @override
   void initState() {
     super.initState();
+    // 登录会话保活上报（0.1.81）：核心状态流驱动，运行中周期
+    // 上报、停下即停；服务内部静默处理一切失败，不影响界面
+    // 与代理本身（见 services/heartbeat_service.dart）。
+    _heartbeatStatusSub = ref
+        .read(coreServiceProvider)
+        .statusStream
+        .listen(
+          (status) => ref
+              .read(heartbeatServiceProvider)
+              .setProxyRunning(status == CoreStatus.started),
+        );
     // 安卓桌面小组件状态同步（0.1.75）：核心状态流一变就刷新小组件；
     // 节点/设置/远程配置变化在 build 的 ref.listen 里同步元数据。
     if (Platform.isAndroid) {
@@ -184,6 +196,13 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     }
     _coreReadyForWidget = true;
     _syncAndroidWidget(includeStatus: true);
+    // 冷启动时核心可能已在跑（小组件直启等）：状态流未必再推，
+    // 按当前状态同步一次保活上报周期。
+    ref
+        .read(heartbeatServiceProvider)
+        .setProxyRunning(
+          ref.read(coreServiceProvider).status == CoreStatus.started,
+        );
   }
 
   void _syncAndroidWidget({required bool includeStatus}) {
@@ -210,6 +229,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   @override
   void dispose() {
     _widgetStatusSub?.cancel();
+    _heartbeatStatusSub?.cancel();
     super.dispose();
   }
 
