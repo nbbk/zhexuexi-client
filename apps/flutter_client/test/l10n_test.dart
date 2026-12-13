@@ -12,9 +12,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zhexuexi_client/core/app_theme.dart';
+import 'package:zhexuexi_client/core/egress_preference.dart';
+import 'package:zhexuexi_client/features/settings/core_log_page.dart';
 import 'package:zhexuexi_client/l10n/en_strings.dart';
 import 'package:zhexuexi_client/l10n/l10n.dart';
 import 'package:zhexuexi_client/main.dart';
+import 'package:zhexuexi_client/services/settings_notifier.dart';
 
 /// 裸中文白名单文件（整文件不扫）：
 /// - diagnostics_service：诊断包导出文本，保持中文（发给排障方看）；
@@ -40,7 +43,16 @@ const _whitelistStrings = {
   '哲学系.exe',
   '哲学系.exe.sha256',
   '简体中文',
-  // 枚举 label 的中文数据源（显示处经 tr(_label) 查表）：
+};
+
+/// 动态查表的中文数据源（显示处经 tr(_label) 等变量查表，字面量
+/// 扫描抓不到）：枚举 label（更新通道/出口优先/日志过滤）＋系统
+/// 默认订阅名。0.1.79 前这组只在裸中文白名单里放行、没要求英文
+/// 表有译文，结果「自动」等 8 条漏译。现在单独成组：必须在
+/// enStrings 里有译文，且不算无主 key。
+const _dynamicLabelStrings = {
+  '主订阅',
+  '手动添加',
   '自动',
   '阿里云 OSS',
   '自家服务器',
@@ -124,8 +136,17 @@ void main() {
     for (final name in themeNames) {
       expect(enStrings.containsKey(name), isTrue, reason: '主题名缺英文: $name');
     }
+    // 动态查表的数据源（枚举 label 等）字面量扫描抓不到，单独核
+    // 英文表里必须有译文（0.1.79：「自动」等 8 条就是这么漏的）。
+    for (final name in _dynamicLabelStrings) {
+      expect(enStrings.containsKey(name), isTrue,
+          reason: '动态 label 缺英文: $name');
+    }
     final extra = enStrings.keys
-        .where((k) => !keys.contains(k) && !themeNames.contains(k))
+        .where((k) =>
+            !keys.contains(k) &&
+            !themeNames.contains(k) &&
+            !_dynamicLabelStrings.contains(k))
         .toList();
     expect(extra, isEmpty, reason: '英文表多出无主 key: $extra');
   });
@@ -163,6 +184,7 @@ void main() {
           final inner = literal.substring(1, literal.length - 1);
           if (!_cjk.hasMatch(inner)) continue;
           if (_whitelistStrings.contains(inner)) continue;
+          if (_dynamicLabelStrings.contains(inner)) continue;
           // tr('...') / trf('...') 的 key 本身是中文，合法。
           final before = line.substring(0, m.start).trimRight();
           if (before.endsWith('tr(') || before.endsWith('trf(')) continue;
@@ -172,6 +194,19 @@ void main() {
     }
     expect(offenders, isEmpty,
         reason: '裸中文字符串（应走 tr() 或加白名单说明）:\n${offenders.join('\n')}');
+  });
+
+  test('英文下枚举 label 无中文残留（更新通道/出口优先/日志过滤）', () {
+    setAppLocale(AppLocale.en);
+    addTearDown(() => setAppLocale(AppLocale.zh));
+    final labels = [
+      for (final c in UpdateChannel.values) c.label,
+      for (final e in EgressPreference.values) e.label,
+      for (final f in CoreLogFilter.values) f.label,
+    ];
+    for (final label in labels) {
+      expect(_cjk.hasMatch(label), isFalse, reason: 'label 未译: $label');
+    }
   });
 
   testWidgets('英文界面渲染：底栏与状态文案是英文', (tester) async {

@@ -737,4 +737,13 @@ const Map<String, String> enStrings = {
   '系统代理模式': 'System proxy mode',
   'macOS 版走系统代理：开开关自动设置，关开关自动恢复；不认系统代理的应用不走代理': 'The macOS version uses the system proxy: turning the switch on sets it automatically, and turning it off restores your previous settings. Apps that ignore the system proxy will not use the proxy.',
   '按更新通道检查新版本，有新版打开下载页手动下载 DMG': 'Checks for a new version through the update channel; if one is available, opens the download page to get the DMG manually',
+  // 枚举 label 动态查表（tr(_label)），0.1.79 补齐：
+  '自动': 'Auto',
+  '自家服务器': 'Own server',
+  '关闭（仅 IPv4）': 'Off (IPv4 only)',
+  'IPv4 优先': 'Prefer IPv4',
+  'IPv6 优先': 'Prefer IPv6',
+  '全部': 'All',
+  '警告': 'Warnings',
+  '错误': 'Errors',
 };

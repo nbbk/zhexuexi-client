@@ -190,7 +190,9 @@ class SingboxConfigBuilder {
   ///
   /// 防泄漏是固定行为不是开关：DNS 只走 DoH / DoT，不回落明文
   /// UDP 53；摘要最后一行写明“不可关闭”，设置页不给关掉它的入口。
-  static List<({String label, String value})> dnsSummary = [
+  /// getter 不是 static 列表（0.1.79）：文案走 tr()，语言切换后
+  /// 每次读都按当前语言现算，static 列表只在首次访问时定格。
+  static List<({String label, String value})> get dnsSummary => [
     (label: tr('直连解析'), value: 'DoH https://223.5.5.5/dns-query'),
     (label: tr('代理 DNS'), value: tr('DoH https://8.8.8.8/dns-query（经代理出站）')),
     (label: tr('默认解析'), value: tr('规则模式默认走代理 DNS；.cn 始终直连解析')),
