@@ -129,9 +129,18 @@ class AuthNotifier extends Notifier<AuthState> {
     }
     final service = ref.read(authServiceProvider);
     // 先记下登录前的订阅绑定：绑定新订阅失败时要恢复它。
+    // 读取失败（钥匙串）也要分型提示，不能抛到界面外变成无反应。
     final subscriptionService = ref.read(subscriptionServiceProvider);
-    final oldSubscriptionUrl =
-        await subscriptionService.readSubscriptionUrl();
+    final String? oldSubscriptionUrl;
+    try {
+      oldSubscriptionUrl = await subscriptionService.readSubscriptionUrl();
+    } catch (_) {
+      state = state.copyWith(
+        loading: false,
+        errorMessage: tr('本机钥匙串读取失败，请重启应用后再试'),
+      );
+      return false;
+    }
     AuthLoginResult result;
     try {
       result = await service.login(
@@ -150,20 +159,14 @@ class AuthNotifier extends Notifier<AuthState> {
     // 账号下没有订阅：登录成功，不绑定，用户可再手动绑链接。
     final subscriptionUrl = result.subscriptionUrl;
     if (subscriptionUrl == null || subscriptionUrl.isEmpty) {
-      state = AuthState(
-        username: result.username,
-        planName: result.planName,
-      );
+      state = AuthState(username: result.username, planName: result.planName);
       return true;
     }
     // 该订阅已经绑过：节点已经在列表里，不用再拉一次，订阅列表里
     // 也不再多一条重复项。跳过绑定时登录仍算成功；旧订阅就是当前
     // 订阅，不用回滚。
     if (await _isAlreadyBound(subscriptionUrl)) {
-      state = AuthState(
-        username: result.username,
-        planName: result.planName,
-      );
+      state = AuthState(username: result.username, planName: result.planName);
       return true;
     }
     // 绑定该账号的订阅；失败回滚本次登录，不留半登录态。
@@ -177,10 +180,7 @@ class AuthNotifier extends Notifier<AuthState> {
       );
       return false;
     }
-    state = AuthState(
-      username: result.username,
-      planName: result.planName,
-    );
+    state = AuthState(username: result.username, planName: result.planName);
     return true;
   }
 
@@ -198,9 +198,7 @@ class AuthNotifier extends Notifier<AuthState> {
         return true;
       }
       final custom = await ref.read(subscriptionStoreProvider).listCustom();
-      return custom.any(
-        (e) => _normalizeSubscriptionUrl(e.url) == normalized,
-      );
+      return custom.any((e) => _normalizeSubscriptionUrl(e.url) == normalized);
     } catch (_) {
       return false;
     }

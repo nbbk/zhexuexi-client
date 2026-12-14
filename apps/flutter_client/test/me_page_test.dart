@@ -342,7 +342,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('换绑订阅'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'https://example.com/bad');
+    // 0.1.83：第三方链接改走手动订阅添加，换绑失败用主订阅链接测。
+    await tester.enterText(
+      find.byType(TextField),
+      'https://example.com/x9f2/sub_0123456789abcdef',
+    );
     await tester.tap(find.text('绑定'));
     await tester.pumpAndSettle();
     expect(find.text('订阅链接不对，令牌应以 sub_ 开头'), findsOneWidget);

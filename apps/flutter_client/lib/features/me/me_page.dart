@@ -11,6 +11,8 @@ import '../../core/userinfo.dart';
 import '../../features/announcements/announcement_list_page.dart';
 import '../../services/announcement_service.dart';
 import '../../services/auth_notifier.dart';
+import '../../services/content_intake.dart';
+import '../../services/subscriptions_notifier.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/subscription_auto_refresh.dart';
 import '../../widgets/glass_card.dart';
@@ -136,15 +138,32 @@ class _MePageState extends ConsumerState<MePage> {
             ),
             FilledButton(
               onPressed: () async {
-                final link = controller.text.trim();
+                final link = normalizeSubscriptionUrlInput(controller.text);
                 if (link.isEmpty) {
                   setDialogState(() => error = tr('先粘贴订阅链接'));
+                  return;
+                }
+                // 第三方订阅链接（非自家 sub_ 令牌）不进主订阅绑定，
+                // 直接按手动订阅添加，不让用户卡在令牌格式报错上
+                //（0.1.83：macOS 真机粘贴机场链接被 sub_ 口径拦下）。
+                if (classifyContent(link) ==
+                    ScannedContentKind.subscriptionUrl) {
+                  final result = await ref
+                      .read(subscriptionsProvider.notifier)
+                      .add(link);
+                  if (result.error != null) {
+                    setDialogState(() => error = result.error);
+                    return;
+                  }
+                  if (context.mounted) Navigator.pop(context, true);
                   return;
                 }
                 await ref.read(nodesProvider.notifier).bindAndRefresh(link);
                 final state = ref.read(nodesProvider);
                 if (state.status == NodesStatus.error) {
-                  setDialogState(() => error = state.errorMessage ?? tr('绑定失败'));
+                  setDialogState(
+                    () => error = state.errorMessage ?? tr('绑定失败'),
+                  );
                   return;
                 }
                 if (context.mounted) Navigator.pop(context, true);
@@ -243,208 +262,212 @@ class _MePageState extends ConsumerState<MePage> {
     final narrow = liquidGlassPageOwnsAppBar(context);
     return CustomScrollView(
       slivers: [
-        if (narrow)
-          LiquidGlassSliverAppBar(title: Text(widget.appName)),
+        if (narrow) LiquidGlassSliverAppBar(title: Text(widget.appName)),
         SliverPadding(
           padding: EdgeInsets.all(AppTokens.spacingMd),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-      // 账号区：已登录显示账号名；未登录显示绑定状态。
-      GlassCard(
-        child: ListTile(
-          leading: CircleAvatar(child: AppIcon(icon: AppIcons.user)),
-          title: Text(
-            username != null
-                ? trf('已登录：{0}', [username])
-                : (bound ? tr('已绑定订阅') : tr('未登录（免登录模式）')),
-          ),
-          subtitle: Text(
-            username != null
-                ? tr('账号登录')
-                : (bound
-                      ? (_subscriptionHost ?? tr('绑定订阅即可使用，无需注册账号'))
-                      : tr('绑定订阅即可使用，无需注册账号')),
-          ),
-        ),
-      ),
-      // 账号登录入口（切片 9）：只在未登录时显示。
-      if (username == null) ...[
-        SizedBox(height: AppTokens.spacingMd),
-        GlassCard(
-          child: ListTile(
-            leading: AppIcon(icon: AppIcons.logIn),
-            title: Text(tr('账号登录')),
-            subtitle: Text(tr('用面板账号登录，换设备不用重新导链接')),
-            onTap: () => Navigator.push(
-              context,
-              appPageRoute(context, (_) => LoginPage()),
-            ),
-          ),
-        ),
-      ],
-      SizedBox(height: AppTokens.spacingMd),
-      // 订阅卡片：剩余流量大字 + 已用/总量 + 到期日（userinfo 口径）。
-      GlassCard(
-        child: Padding(
-          padding: EdgeInsets.all(AppTokens.spacingMd),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                tr('我的订阅'),
-                style: Theme.of(context).textTheme.titleMedium,
+              // 账号区：已登录显示账号名；未登录显示绑定状态。
+              GlassCard(
+                child: ListTile(
+                  leading: CircleAvatar(child: AppIcon(icon: AppIcons.user)),
+                  title: Text(
+                    username != null
+                        ? trf('已登录：{0}', [username])
+                        : (bound ? tr('已绑定订阅') : tr('未登录（免登录模式）')),
+                  ),
+                  subtitle: Text(
+                    username != null
+                        ? tr('账号登录')
+                        : (bound
+                              ? (_subscriptionHost ?? tr('绑定订阅即可使用，无需注册账号'))
+                              : tr('绑定订阅即可使用，无需注册账号')),
+                  ),
+                ),
               ),
-              SizedBox(height: AppTokens.spacingSm),
-              if (!bound) ...[
-                Text(tr('未绑定订阅')),
-                SizedBox(height: AppTokens.spacingSm),
-                ElevatedButton(
-                  onPressed: () => _showBindDialog(isRebind: false),
-                  child: Text(tr('绑定订阅')),
-                ),
-              ] else ...[
-                Text(
-                  remainingText(info),
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-                SizedBox(height: 4),
-                Text(tr('剩余流量')),
-                SizedBox(height: AppTokens.spacingSm),
-                Text(trf('已用 / 总量：{0}', [usedTotalText(info)])),
-                SizedBox(height: 4),
-                Text(trf('到期日：{0}', [expireText(info)])),
-                // 套餐档位名（0.1.12）：登录回包 plan_name / plan.name；
-                // 未登录或没有档位时这一行不显示，不留占位。
-                if (planName != null && planName.isNotEmpty) ...[
-                  SizedBox(height: 4),
-                  Text(trf('套餐：{0}', [planName])),
-                ],
-                SizedBox(height: 4),
-                // 限流展示（切片 8）：进度条 + 状态文案，只按 userinfo 头
-                // 里已有的数算；不限量或没拉到用量时不显示这一段。
-                if (info != null && info.usedRatio != null) ...[
-                  SizedBox(height: AppTokens.spacingXs),
-                  LinearProgressIndicator(value: info.usedRatio),
-                  if (trafficLimitText(info) != null) ...[
-                    SizedBox(height: AppTokens.spacingXs),
-                    Text(
-                      trafficLimitText(info)!,
-                      style: TextStyle(
-                        color:
-                            trafficLimitStatus(info) ==
-                                TrafficLimitStatus.exceeded
-                            ? Theme.of(context).colorScheme.error
-                            : Theme.of(context).colorScheme.onSurface,
-                      ),
+              // 账号登录入口（切片 9）：只在未登录时显示。
+              if (username == null) ...[
+                SizedBox(height: AppTokens.spacingMd),
+                GlassCard(
+                  child: ListTile(
+                    leading: AppIcon(icon: AppIcons.logIn),
+                    title: Text(tr('账号登录')),
+                    subtitle: Text(tr('用面板账号登录，换设备不用重新导链接')),
+                    onTap: () => Navigator.push(
+                      context,
+                      appPageRoute(context, (_) => LoginPage()),
                     ),
-                  ],
-                ],
-                SizedBox(height: 4),
-                Text(
-                  tr('限流按全部节点流量算'),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      SizedBox(height: AppTokens.spacingMd),
-      // 订阅更新：上次更新时间 + 手动刷新；失败原因常驻显示。
-      GlassCard(
-        child: Padding(
-          padding: EdgeInsets.all(AppTokens.spacingMd),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                tr('订阅更新'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: AppTokens.spacingXs),
-              Text(
-                trf('上次更新：{0}', [nodesState.lastUpdated == null ? tr('尚未更新') : formatDateTime(nodesState.lastUpdated!)]),
-              ),
-              SizedBox(height: 4),
-              Text(tr('每天自动更新一次（仅 Wi-Fi）')),
-              if (nodesState.status == NodesStatus.error &&
-                  nodesState.errorMessage != null) ...[
-                SizedBox(height: AppTokens.spacingXs),
-                Text(
-                  trf('更新失败：{0}', [nodesState.errorMessage]),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
                   ),
                 ),
               ],
-              SizedBox(height: AppTokens.spacingSm),
-              Row(
-                children: [
-                  ElevatedButton(
-                    onPressed: (_refreshing || loading) ? null : _onRefresh,
-                    child: Text(_refreshing ? tr('刷新中…') : tr('刷新订阅')),
+              SizedBox(height: AppTokens.spacingMd),
+              // 订阅卡片：剩余流量大字 + 已用/总量 + 到期日（userinfo 口径）。
+              GlassCard(
+                child: Padding(
+                  padding: EdgeInsets.all(AppTokens.spacingMd),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr('我的订阅'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      SizedBox(height: AppTokens.spacingSm),
+                      if (!bound) ...[
+                        Text(tr('未绑定订阅')),
+                        SizedBox(height: AppTokens.spacingSm),
+                        ElevatedButton(
+                          onPressed: () => _showBindDialog(isRebind: false),
+                          child: Text(tr('绑定订阅')),
+                        ),
+                      ] else ...[
+                        Text(
+                          remainingText(info),
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                        SizedBox(height: 4),
+                        Text(tr('剩余流量')),
+                        SizedBox(height: AppTokens.spacingSm),
+                        Text(trf('已用 / 总量：{0}', [usedTotalText(info)])),
+                        SizedBox(height: 4),
+                        Text(trf('到期日：{0}', [expireText(info)])),
+                        // 套餐档位名（0.1.12）：登录回包 plan_name / plan.name；
+                        // 未登录或没有档位时这一行不显示，不留占位。
+                        if (planName != null && planName.isNotEmpty) ...[
+                          SizedBox(height: 4),
+                          Text(trf('套餐：{0}', [planName])),
+                        ],
+                        SizedBox(height: 4),
+                        // 限流展示（切片 8）：进度条 + 状态文案，只按 userinfo 头
+                        // 里已有的数算；不限量或没拉到用量时不显示这一段。
+                        if (info != null && info.usedRatio != null) ...[
+                          SizedBox(height: AppTokens.spacingXs),
+                          LinearProgressIndicator(value: info.usedRatio),
+                          if (trafficLimitText(info) != null) ...[
+                            SizedBox(height: AppTokens.spacingXs),
+                            Text(
+                              trafficLimitText(info)!,
+                              style: TextStyle(
+                                color:
+                                    trafficLimitStatus(info) ==
+                                        TrafficLimitStatus.exceeded
+                                    ? Theme.of(context).colorScheme.error
+                                    : Theme.of(context).colorScheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ],
+                        SizedBox(height: 4),
+                        Text(
+                          tr('限流按全部节点流量算'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
                   ),
-                ],
+                ),
               ),
-            ],
-          ),
-        ),
-      ),
-      SizedBox(height: AppTokens.spacingMd),
-      // 公告（0.1.2）：有公告才渲染，副标题“共 N 条，点击查看”，
-      // chevron 变活、点进列表页；空/加载中整个 Card＋其后
-      // SizedBox 都不渲染。
-      if (announcementList != null && announcementList.isNotEmpty) ...[
-        GlassCard(
-          child: ListTile(
-            leading: AppIcon(icon: AppIcons.megaphone),
-            title: Text(tr('公告')),
-            subtitle: Text(trf('共 {0} 条，点击查看', [announcementList.length])),
-            trailing: AppIcon(icon: AppIcons.chevronRight),
-            onTap: () => Navigator.push(
-              context,
-              appPageRoute(
-                context,
-                (_) => AnnouncementListPage(),
+              SizedBox(height: AppTokens.spacingMd),
+              // 订阅更新：上次更新时间 + 手动刷新；失败原因常驻显示。
+              GlassCard(
+                child: Padding(
+                  padding: EdgeInsets.all(AppTokens.spacingMd),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr('订阅更新'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      SizedBox(height: AppTokens.spacingXs),
+                      Text(
+                        trf('上次更新：{0}', [
+                          nodesState.lastUpdated == null
+                              ? tr('尚未更新')
+                              : formatDateTime(nodesState.lastUpdated!),
+                        ]),
+                      ),
+                      SizedBox(height: 4),
+                      Text(tr('每天自动更新一次（仅 Wi-Fi）')),
+                      if (nodesState.status == NodesStatus.error &&
+                          nodesState.errorMessage != null) ...[
+                        SizedBox(height: AppTokens.spacingXs),
+                        Text(
+                          trf('更新失败：{0}', [nodesState.errorMessage]),
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      SizedBox(height: AppTokens.spacingSm),
+                      Row(
+                        children: [
+                          ElevatedButton(
+                            onPressed: (_refreshing || loading)
+                                ? null
+                                : _onRefresh,
+                            child: Text(_refreshing ? tr('刷新中…') : tr('刷新订阅')),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
-        SizedBox(height: AppTokens.spacingMd),
-      ],
-      GlassCard(
-        child: ListTile(
-          leading: AppIcon(icon: AppIcons.swap),
-          title: Text(tr('换绑订阅')),
-          subtitle: Text(tr('更换订阅链接或账号')),
-          onTap: () => _showBindDialog(isRebind: true),
-        ),
-      ),
-      // 退出登录（0.1.82）：只在已登录时显示，只清会话。
-      if (username != null) ...[
-        SizedBox(height: AppTokens.spacingMd),
-        GlassCard(
-          child: ListTile(
-            leading: AppIcon(icon: AppIcons.logOut),
-            title: Text(tr('退出登录')),
-            subtitle: Text(tr('只清除本地登录会话，订阅与节点不受影响')),
-            onTap: _onLogout,
-          ),
-        ),
-      ],
-      // 清除主订阅绑定（0.1.82 独立入口）：只在有主订阅绑定时
-      // 显示；手动导入的订阅不受影响。
-      if (hasPrimaryBinding) ...[
-        SizedBox(height: AppTokens.spacingMd),
-        GlassCard(
-          child: ListTile(
-            leading: AppIcon(icon: AppIcons.trash),
-            title: Text(tr('清除主订阅绑定')),
-            subtitle: Text(tr('手动导入的订阅不受影响')),
-            onTap: _onClearPrimaryBinding,
-          ),
-        ),
-      ],
+              SizedBox(height: AppTokens.spacingMd),
+              // 公告（0.1.2）：有公告才渲染，副标题“共 N 条，点击查看”，
+              // chevron 变活、点进列表页；空/加载中整个 Card＋其后
+              // SizedBox 都不渲染。
+              if (announcementList != null && announcementList.isNotEmpty) ...[
+                GlassCard(
+                  child: ListTile(
+                    leading: AppIcon(icon: AppIcons.megaphone),
+                    title: Text(tr('公告')),
+                    subtitle: Text(
+                      trf('共 {0} 条，点击查看', [announcementList.length]),
+                    ),
+                    trailing: AppIcon(icon: AppIcons.chevronRight),
+                    onTap: () => Navigator.push(
+                      context,
+                      appPageRoute(context, (_) => AnnouncementListPage()),
+                    ),
+                  ),
+                ),
+                SizedBox(height: AppTokens.spacingMd),
+              ],
+              GlassCard(
+                child: ListTile(
+                  leading: AppIcon(icon: AppIcons.swap),
+                  title: Text(tr('换绑订阅')),
+                  subtitle: Text(tr('更换订阅链接或账号')),
+                  onTap: () => _showBindDialog(isRebind: true),
+                ),
+              ),
+              // 退出登录（0.1.82）：只在已登录时显示，只清会话。
+              if (username != null) ...[
+                SizedBox(height: AppTokens.spacingMd),
+                GlassCard(
+                  child: ListTile(
+                    leading: AppIcon(icon: AppIcons.logOut),
+                    title: Text(tr('退出登录')),
+                    subtitle: Text(tr('只清除本地登录会话，订阅与节点不受影响')),
+                    onTap: _onLogout,
+                  ),
+                ),
+              ],
+              // 清除主订阅绑定（0.1.82 独立入口）：只在有主订阅绑定时
+              // 显示；手动导入的订阅不受影响。
+              if (hasPrimaryBinding) ...[
+                SizedBox(height: AppTokens.spacingMd),
+                GlassCard(
+                  child: ListTile(
+                    leading: AppIcon(icon: AppIcons.trash),
+                    title: Text(tr('清除主订阅绑定')),
+                    subtitle: Text(tr('手动导入的订阅不受影响')),
+                    onTap: _onClearPrimaryBinding,
+                  ),
+                ),
+              ],
             ]),
           ),
         ),

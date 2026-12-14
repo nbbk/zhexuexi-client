@@ -28,6 +28,8 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSCameraUsageDescription</key>
+	<string>需要使用相机扫描订阅链接或节点链接的二维码</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

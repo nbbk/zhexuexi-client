@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/node_model.dart';
 import '../l10n/l10n.dart';
+import 'secure_storage.dart';
 
 /// 节点本地改动（详情页编辑）的落盘存储。
 ///
@@ -22,7 +23,7 @@ import '../l10n/l10n.dart';
 /// 不写明文文件、不进日志”）；一条覆盖一个 key。
 class NodeOverrideStore {
   NodeOverrideStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? createSecureStorage();
 
   final FlutterSecureStorage _storage;
 

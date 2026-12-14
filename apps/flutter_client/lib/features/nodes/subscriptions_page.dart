@@ -16,6 +16,7 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/liquid_glass.dart';
 import 'scan_page.dart';
 import '../../l10n/l10n.dart';
+import '../../core/platform_support.dart';
 
 /// 订阅管理页：订阅列表（名字、地址 host、启用开关、节点数、
 /// 流量/到期摘要、上次刷新/报错）＋添加＋启用/停用
@@ -203,7 +204,9 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                     SliverFillRemaining(
                       child: Center(
                         child: Text(
-                          tr('还没有订阅，在上面粘贴订阅链接或扫码添加，\n或在节点页绑定主订阅。'),
+                          scanSupported
+                              ? tr('还没有订阅，在上面粘贴订阅链接或扫码添加，\n或在节点页绑定主订阅。')
+                              : tr('还没有订阅，在上面粘贴订阅链接添加，\n或在节点页绑定主订阅。'),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: appThemeTokensOf(context).secondaryText,
@@ -259,8 +262,11 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
   /// 添加成功但自动重建失败时也算添加成功（输入框照常清空），只把
   /// 提示换成重建失败、拨一次开关再试（0.1.57）。
   Future<void> _submitAdd() async {
-    final link = _addController.text.trim();
-    if (link.isEmpty) return;
+    final link = normalizeSubscriptionUrlInput(_addController.text);
+    if (link.isEmpty) {
+      setState(() => _addError = tr('先粘贴订阅链接'));
+      return;
+    }
     final result = await ref.read(subscriptionsProvider.notifier).add(link);
     if (!mounted) return;
     if (result.error != null) {
@@ -268,7 +274,9 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     } else {
       setState(() => _addError = null);
       _addController.clear();
-      _showSnack(result.rebuildFailed ? tr('已添加订阅，但重建配置失败，拨一次开关再试') : tr('已添加订阅'));
+      _showSnack(
+        result.rebuildFailed ? tr('已添加订阅，但重建配置失败，拨一次开关再试') : tr('已添加订阅'),
+      );
     }
   }
 
@@ -344,21 +352,21 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               Expanded(
                 child: FilledButton.icon(
                   onPressed: _submitAdd,
-                  icon: AppIcon(
-                    icon: AppIcons.plus,
-                    size: AppIconSize.sm,
-                  ),
+                  icon: AppIcon(icon: AppIcons.plus, size: AppIconSize.sm),
                   label: Text(tr('添加订阅')),
                 ),
               ),
-              SizedBox(width: AppTokens.spacingSm),
-              // 扫码添加（第 6 项）：扫订阅链接或节点链接的二维码，
-              // 内容分流见 [handleContent]，扫到节点链接走单节点流程。
-              OutlinedButton.icon(
-                onPressed: _scanAndAdd,
-                icon: AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
-                label: Text(tr('扫码')),
-              ),
+              if (scanSupported) ...[
+                SizedBox(width: AppTokens.spacingSm),
+                // 扫码添加（第 6 项）：扫订阅链接或节点链接的二维码，
+                // 内容分流见 [handleContent]，扫到节点链接走单节点流程。
+                // Windows/Linux 插件无实现，入口隐藏（0.1.83）。
+                OutlinedButton.icon(
+                  onPressed: _scanAndAdd,
+                  icon: AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
+                  label: Text(tr('扫码')),
+                ),
+              ],
             ],
           ),
         ],
@@ -400,18 +408,12 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
               Expanded(
                 child: Text(
                   entry.displayName,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
               if (entry.isPrimary)
                 Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
                     color: appThemeTokensOf(context).gold
                         .withValues(alpha: 0.18),
@@ -471,10 +473,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : AppIcon(
-                        icon: AppIcons.refresh,
-                        size: AppIconSize.sm,
-                      ),
+                    : AppIcon(icon: AppIcons.refresh, size: AppIconSize.sm),
                 label: Text(tr('刷新')),
               ),
               _buildEditMenuButton(entry),
@@ -490,7 +489,11 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
     if (!entry.enabled) return tr('已停用');
     if (summary == null) return tr('还没拉过');
     final info = summary.userinfo;
-    return trf('{0} 个节点 · {1} · {2}', [summary.nodeCount, usedTotalText(info), expireText(info)]);
+    return trf('{0} 个节点 · {1} · {2}', [
+      summary.nodeCount,
+      usedTotalText(info),
+      expireText(info),
+    ]);
   }
 
   Future<void> _onToggle(SubscriptionEntry entry, bool value) async {
@@ -499,7 +502,9 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(tr('停用这个订阅？')),
-          content: Text(trf('停用后暂时不拉取「{0}」，它的节点会从列表里消失，随时可以再打开。', [entry.displayName])),
+          content: Text(
+            trf('停用后暂时不拉取「{0}」，它的节点会从列表里消失，随时可以再打开。', [entry.displayName]),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),

@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../core/node_model.dart';
 import 'subscription_parser.dart';
 import '../l10n/l10n.dart';
+import 'secure_storage.dart';
 
 /// 手动加的单节点（粘贴/扫码一条节点链接，不走订阅）。
 ///
@@ -18,7 +19,7 @@ import '../l10n/l10n.dart';
 /// [NodesNotifier] 把它拼在订阅节点后面（见 nodes_notifier.dart）。
 class SingleNodeStore {
   SingleNodeStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? createSecureStorage();
 
   final FlutterSecureStorage _storage;
 

@@ -26,6 +26,7 @@ import 'node_detail_page.dart';
 import 'scan_page.dart';
 import 'subscriptions_page.dart';
 import '../../l10n/l10n.dart';
+import '../../core/platform_support.dart';
 
 /// 节点页：搜索框 + 分组 + 一键测速 / 自动选择 + 节点列表。
 ///
@@ -661,6 +662,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     LatencyKind? speedKind, {
     required bool directFallback,
   }) {
+    // ignore: lines_longer_than_80_chars
+    // ignore: lines_longer_than_80_chars
     final modes = tr('测速走核心的真实端到端拨测（代理延迟）；开关关着时 Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。');
     if (testedAt == null) return modes;
     final kind = speedKind ?? LatencyKind.proxy;
@@ -713,7 +716,10 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   Future<void> _submitPastedLink([TextEditingController? controller]) async {
     final field = controller ?? _linkController;
     final link = field.text.trim();
-    if (link.isEmpty) return;
+    if (link.isEmpty) {
+      _showSnack(tr('先粘贴订阅链接或节点链接'));
+      return;
+    }
     final result = await handleContent(ref, link);
     if (!mounted) return;
     if (result.error != null) {
@@ -822,14 +828,15 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               ],
             ),
             actions: [
-              TextButton.icon(
-                onPressed: () async {
-                  Navigator.pop(dialogContext);
-                  await _openScan();
-                },
-                icon: AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
-                label: Text(tr('扫码')),
-              ),
+              if (scanSupported)
+                TextButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(dialogContext);
+                    await _openScan();
+                  },
+                  icon: AppIcon(icon: AppIcons.scan, size: AppIconSize.sm),
+                  label: Text(tr('扫码')),
+                ),
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
                 child: Text(tr('取消')),
@@ -1078,12 +1085,14 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       SizedBox(height: AppTokens.spacingSm),
       FilledButton(onPressed: _submitPastedLink, child: Text(tr('添加'))),
       SizedBox(height: AppTokens.spacingXs),
-      OutlinedButton.icon(
-        onPressed: _openScan,
-        icon: AppIcon(icon: AppIcons.scan),
-        label: Text(tr('扫码添加')),
-      ),
-      SizedBox(height: AppTokens.spacingXs),
+      if (scanSupported) ...[
+        OutlinedButton.icon(
+          onPressed: _openScan,
+          icon: AppIcon(icon: AppIcons.scan),
+          label: Text(tr('扫码添加')),
+        ),
+        SizedBox(height: AppTokens.spacingXs),
+      ],
       OutlinedButton.icon(
         onPressed: _openSubscriptions,
         icon: AppIcon(icon: AppIcons.layers),
@@ -1968,8 +1977,9 @@ class _LatencyChip extends ConsumerWidget {
         ? stale
               ? trf('{0}测的延迟（已过期），点一下重测', [_staleAgoText(latencyAt)])
               : latencyFromGroupHistory
-              ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点',
-                  [_staleAgoText(latencyAt)])
+              // ignore: lines_longer_than_80_chars
+              // ignore: lines_longer_than_80_chars
+              ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点', [_staleAgoText(latencyAt)])
               : latencyKind == LatencyKind.direct
               ? tr('直连延迟：开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟')
               : tr('代理延迟：走核心的真实端到端拨测')

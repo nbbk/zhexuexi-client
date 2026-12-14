@@ -48,9 +48,26 @@ Future<bool> pasteClipboardInto(TextEditingController controller) async {
   return true;
 }
 
+/// 订阅链接归一化（0.1.83）：用户粘贴的链接常缺协议头
+/// （如 `example.com/link/xxx?clash=1`），形似域名/路径时补
+/// `https://`，否则分类落 unknown、界面看起来像没反应。
+/// 已有协议、单条节点链接、多行正文原样返回。
+String normalizeSubscriptionUrlInput(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty || text.contains('\n') || text.contains('://')) {
+    return text;
+  }
+  final host = text.split('/').first.split('?').first;
+  final looksLikeHost = RegExp(r'^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?$')
+      .hasMatch(host);
+  // 只有裸域名不算订阅链接（无路径/查询），仍按无法识别处理。
+  final hasPathOrQuery = text.contains('/') || text.contains('?');
+  return looksLikeHost && hasPathOrQuery ? 'https://$text' : text;
+}
+
 /// 给一段粘贴/扫码内容分类（纯函数，不碰存储、不拉网络）。
 ScannedContentKind classifyContent(String raw) {
-  final text = raw.trim();
+  final text = normalizeSubscriptionUrlInput(raw);
   if (text.isEmpty) return ScannedContentKind.unknown;
   // 单条节点链接只认单行：多行是链接列表正文，走订阅正文分支。
   if (!text.contains('\n') && parseNodeLink(text) != null) {
@@ -95,12 +112,10 @@ Future<({String? error, String? message})> handleContent(
   WidgetRef ref,
   String raw,
 ) async {
-  final text = raw.trim();
+  final text = normalizeSubscriptionUrlInput(raw);
   switch (classifyContent(text)) {
     case ScannedContentKind.singleNode:
-      final error = await ref
-          .read(nodesProvider.notifier)
-          .addSingleNode(text);
+      final error = await ref.read(nodesProvider.notifier).addSingleNode(text);
       if (error != null) return (error: error, message: null);
       return (error: null, message: tr('已添加节点'));
     case ScannedContentKind.primarySubscriptionUrl:
@@ -111,9 +126,7 @@ Future<({String? error, String? message})> handleContent(
       }
       return (error: null, message: tr('已绑定订阅'));
     case ScannedContentKind.subscriptionUrl:
-      final result = await ref
-          .read(subscriptionsProvider.notifier)
-          .add(text);
+      final result = await ref.read(subscriptionsProvider.notifier).add(text);
       if (result.error != null) {
         return (error: result.error, message: null);
       }
@@ -132,9 +145,6 @@ Future<({String? error, String? message})> handleContent(
       }
       return (error: null, message: trf('已添加 {0} 个节点', [result.addedCount]));
     case ScannedContentKind.unknown:
-      return (
-        error: tr('内容无法识别：不是节点链接，也不是订阅链接'),
-        message: null,
-      );
+      return (error: tr('内容无法识别：不是节点链接，也不是订阅链接'), message: null);
   }
 }

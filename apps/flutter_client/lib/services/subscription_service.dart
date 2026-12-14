@@ -8,6 +8,7 @@ import '../core/node_model.dart';
 import '../core/userinfo.dart';
 import 'subscription_parser.dart';
 import '../l10n/l10n.dart';
+import 'secure_storage.dart';
 
 /// 订阅拉取服务（切片 1：拉取＋三种格式解析＋回退链）。
 ///
@@ -27,7 +28,7 @@ class SubscriptionService {
     this.fetchNodesTimeout = const Duration(seconds: 60),
     this.connectTimeout = const Duration(seconds: 5),
   }) : _dio = dio ?? Dio(),
-       _storage = storage ?? const FlutterSecureStorage();
+       _storage = storage ?? createSecureStorage();
 
   final Dio _dio;
   final FlutterSecureStorage _storage;

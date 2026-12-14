@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/l10n.dart';
+import 'secure_storage.dart';
 
 /// 一条订阅（多订阅：主订阅＋用户手动加的订阅共用这个模型）。
 ///
@@ -103,7 +104,7 @@ class SubscriptionStore {
   SubscriptionStore({
     FlutterSecureStorage? storage,
     SharedPreferences? prefs,
-  }) : _storage = storage ?? const FlutterSecureStorage(),
+  }) : _storage = storage ?? createSecureStorage(),
        _prefsOverride = prefs;
 
   final FlutterSecureStorage _storage;

@@ -1,9 +1,12 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../l10n/l10n.dart';
+import 'secure_storage.dart';
 
 /// 账号密码登录服务（切片 9：MVP 补片）。
 ///
@@ -18,8 +21,8 @@ import '../l10n/l10n.dart';
 ///   用户名与记住的端口不敏感，存 shared_preferences。
 class AuthService {
   AuthService({Dio? dio, FlutterSecureStorage? storage})
-      : _dio = dio ?? Dio(),
-        _storage = storage ?? const FlutterSecureStorage();
+    : _dio = dio ?? Dio(),
+      _storage = storage ?? createSecureStorage();
 
   final Dio _dio;
   final FlutterSecureStorage _storage;
@@ -89,8 +92,7 @@ class AuthService {
   }
 
   /// 读会话令牌；未登录返回 null。
-  Future<String?> readSessionToken() =>
-      _storage.read(key: _sessionTokenKey);
+  Future<String?> readSessionToken() => _storage.read(key: _sessionTokenKey);
 
   /// 读登录成功的账号名；未登录返回 null。
   Future<String?> readUsername() async {
@@ -108,9 +110,7 @@ class AuthService {
   Future<int?> readRememberedPort() async {
     final prefs = await SharedPreferences.getInstance();
     final port = prefs.getInt(_rememberedPortKey);
-    if (port == null ||
-        port < minLoginPort ||
-        port > maxLoginPort) {
+    if (port == null || port < minLoginPort || port > maxLoginPort) {
       return null;
     }
     return port;
@@ -165,7 +165,15 @@ class AuthService {
         message: tr('账号和密码都要填'),
       );
     }
-    final remembered = await readRememberedPort();
+    final int? remembered;
+    try {
+      remembered = await readRememberedPort();
+    } on PlatformException {
+      throw AuthException(
+        kind: AuthErrorKind.storageError,
+        message: tr('本机钥匙串读取失败，请重启应用后再试'),
+      );
+    }
     for (final port in probeOrder(remembered)) {
       final result = await _tryLoginAt(
         domain: domain,
@@ -264,7 +272,16 @@ class AuthService {
     final username = data['username'] as String? ?? '';
     final planName = resolvePlanName(data);
     final subscriptionUrl = data['subscription_url'] as String?;
-    await _storage.write(key: _sessionTokenKey, value: token);
+    try {
+      await _storage.write(key: _sessionTokenKey, value: token);
+    } on PlatformException {
+      // macOS 未签名包钥匙串口径不对时曾在这里抛错，被上层一律
+      // 报成「稍后再试」（0.1.83 已改 legacy keychain，此为兜底分型）。
+      throw AuthException(
+        kind: AuthErrorKind.storageError,
+        message: tr('登录成功，但本机钥匙串保存失败，请重启应用后再试'),
+      );
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_usernameKey, username);
     if (planName != null) {
@@ -276,10 +293,9 @@ class AuthService {
       token: token,
       username: username,
       planName: planName,
-      subscriptionUrl:
-          subscriptionUrl == null || subscriptionUrl.isEmpty
-              ? null
-              : subscriptionUrl,
+      subscriptionUrl: subscriptionUrl == null || subscriptionUrl.isEmpty
+          ? null
+          : subscriptionUrl,
       port: port,
     );
   }
@@ -401,6 +417,9 @@ enum AuthErrorKind {
 
   /// 账号或密码没填。
   invalidInput,
+
+  /// 本机钥匙串读写失败（与账号、网络无关）。
+  storageError,
 }
 
 /// 登录失败时抛出的异常（带种类，界面按种类提示）。

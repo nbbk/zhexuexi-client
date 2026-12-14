@@ -18,6 +18,7 @@ import 'package:zhexuexi_client/core/node_model.dart';
 import 'package:zhexuexi_client/features/nodes/nodes_page.dart';
 import 'package:zhexuexi_client/services/nodes_notifier.dart';
 import 'package:zhexuexi_client/services/subscription_parser.dart';
+import 'package:flutter/foundation.dart';
 
 class _StubNodesNotifier extends NodesNotifier {
   _StubNodesNotifier(this._state);
@@ -483,6 +484,8 @@ void main() {
   });
 
   testWidgets('未绑定：显示粘贴订阅/节点链接入口与扫码入口', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await _pumpPage(tester, const NodesState(status: NodesStatus.initial));
     expect(find.text('粘贴订阅链接或单条节点链接'), findsOneWidget);
     expect(find.text('添加'), findsOneWidget);

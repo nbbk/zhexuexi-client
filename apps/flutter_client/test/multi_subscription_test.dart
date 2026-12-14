@@ -27,6 +27,7 @@ import 'package:zhexuexi_client/services/subscription_parser.dart';
 import 'package:zhexuexi_client/services/subscription_service.dart';
 import 'package:zhexuexi_client/services/subscription_store.dart';
 import 'package:zhexuexi_client/services/subscriptions_notifier.dart';
+import 'package:flutter/foundation.dart';
 
 class _FakeSecureStorage extends FlutterSecureStorage {
   final _map = <String, String>{};
@@ -820,6 +821,8 @@ void main() {
     testWidgets('管理页：列出订阅，每条只有刷新＋编辑，删除收进菜单', (
       tester,
     ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       SharedPreferences.setMockInitialValues({});
       final storage = _FakeSecureStorage();
       final store = SubscriptionStore(storage: storage);
