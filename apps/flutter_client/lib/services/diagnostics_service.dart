@@ -148,7 +148,7 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
     '当前节点延迟：$latency',
     '上次测速：${timeOrDash(input.lastSpeedTestAt)}',
     '上次订阅更新：${timeOrDash(input.lastUpdated)}',
-    'TUN：${input.tunEnabled ? '开启' : '关闭'}',
+    Platform.isMacOS ? '代理模式：系统代理' : 'TUN：${input.tunEnabled ? '开启' : '关闭'}',
     '自定义规则：${input.customRulesCount} 条',
     '订阅自动更新：${input.autoUpdateEnabled ? '开启' : '关闭'}',
     'DNS 防泄漏：已开启，不可关闭',

@@ -32,6 +32,12 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
   @override
   Future<void> init() async {
     final dir = await ProfileStorage().getStorageDirectory();
+    // 先自愈（杀孤儿核心＋恢复系统代理）再释放二进制：不原地覆盖
+    // 正在运行的旧核心文件，复制失败也不阻断自愈。
+    await _healOrphanCore(dir);
+    if (CsSettingsStorage().systemProxyActive) {
+      await MacosSystemProxyService(storageDir: dir.path).disable();
+    }
     final ok = await AssetUtil.copyAssetToDirectory(
       MacosConstants.singBoxAsset,
       dir.path,
@@ -41,10 +47,6 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     }
     final exe = io.File(p.join(dir.path, MacosConstants.singBoxFileName));
     await io.Process.run('/bin/chmod', ['755', exe.path]);
-    await _healOrphanCore(dir);
-    if (CsSettingsStorage().systemProxyActive) {
-      await MacosSystemProxyService(storageDir: dir.path).disable();
-    }
   }
 
   /// 上次 app 异常退出遗留的核心：pid 文件还在且进程确是自家 sing-box
@@ -170,12 +172,14 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
       return;
     }
     if (_core != proc) return; // 等待期间已被停/重启
-    // 系统代理模式：核心已起，把系统代理指到 mixed 入站。
+    // 系统代理模式：核心已起，把系统代理指到 mixed 入站。设置失败
+    // （如无权限改系统偏好）绝不报 started 假运行：停核心报错。
+    var proxyOk = false;
     try {
       final mixed = parseMixedInbound(
         await io.File(configPath).readAsString(),
       );
-      await MacosSystemProxyService(storageDir: dir.path).enable(
+      proxyOk = await MacosSystemProxyService(storageDir: dir.path).enable(
         port: mixed.port,
         username: mixed.username,
         password: mixed.password,
@@ -183,11 +187,25 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     } catch (e) {
       debugPrint('macOS 设置系统代理失败: $e');
     }
+    if (!proxyOk) {
+      if (_core == proc) {
+        _stopping = true;
+        proc.kill(io.ProcessSignal.sigterm);
+        emitProxyState(
+          ProxyStopped(
+            errMessage: '设置系统代理失败：可能没有权限修改系统网络偏好，'
+                '请用管理员账号运行，或在系统设置里手动把代理设为 127.0.0.1。',
+          ),
+        );
+      }
+      return;
+    }
     emitProxyState(ProxyState.started);
   }
 
-  String _tailText() =>
-      _logTail.isEmpty ? '' : '\n${_logTail.take(5).join('\n')}';
+  String _tailText() => _logTail.isEmpty
+      ? ''
+      : '\n${_logTail.skip(_logTail.length > 5 ? _logTail.length - 5 : 0).join('\n')}';
 
   Future<bool> _waitClashApiReady(io.Process proc) async {
     for (var i = 0; i < 50; i++) {
@@ -232,6 +250,10 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
   Future<void> stopVpn() async {
     final proc = _core;
     if (proc == null) {
+      // 核心已不在也要恢复系统代理（崩溃恢复失败后的重试入口）；
+      // disable 无备份时只清本机回环残留，不动用户原设置。
+      final dir = await ProfileStorage().getStorageDirectory();
+      await MacosSystemProxyService(storageDir: dir.path).disable();
       emitProxyState(ProxyState.stopped);
       return;
     }
@@ -245,6 +267,9 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
       await proc.exitCode.timeout(const Duration(seconds: 5));
     } catch (_) {
       proc.kill(io.ProcessSignal.sigkill);
+      try {
+        await proc.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {}
     }
   }
 

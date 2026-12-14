@@ -137,6 +137,10 @@ class MacosSystemProxyService {
     final args = ['-set${kind}proxy', service, host, '$port'];
     if (username != null && username.isNotEmpty) {
       args.addAll(['on', username, password ?? '']);
+    } else {
+      // 显式关鉴权：不写会继承原代理的 authenticated 标志与用户名，
+      // 浏览器拿旧凭据向本机 mixed 鉴权反复弹密码框。
+      args.add('off');
     }
     return args;
   }
@@ -154,6 +158,8 @@ class MacosSystemProxyService {
       if (entry.authenticated && entry.username.isNotEmpty) {
         // 密码读不回来，只能占位空密码；用户原代理若带密码需手动重填。
         args.addAll(['on', entry.username, '']);
+      } else {
+        args.add('off');
       }
       cmds.add(args);
     }
@@ -167,71 +173,169 @@ class MacosSystemProxyService {
     return parseNetworkServices(r.stdout as String);
   }
 
-  /// 开启系统代理指向 127.0.0.1:[port]（mixed 入站）。
-  /// 先备份原设置落盘，再逐服务设置；任一步失败 best-effort 继续，
-  /// 标志位照样置位交崩溃自愈兜底（与 Windows 口径一致）。
-  Future<void> enable({
+  // enable/disable 串行锁：崩溃恢复与新一轮 enable 不交错，
+  // 防把本应用自己的设置备份成“原设置”。
+  Future<void> _chain = Future.value();
+  Future<bool> _serialized(Future<bool> Function() op) {
+    final run = _chain.then((_) => op());
+    _chain = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<bool> _run(List<String> args) async {
+    try {
+      final r = await _ns(args);
+      if (r.exitCode != 0) {
+        debugPrint('networksetup ${args.first} 失败 exit=${r.exitCode}');
+        return false;
+      }
+      return true;
+    } catch (e) {
+      debugPrint('networksetup ${args.first} 异常: $e');
+      return false;
+    }
+  }
+
+  /// 解析 `-getautoproxyurl` 输出（URL/Enabled）。
+  @visibleForTesting
+  static ({String url, bool enabled}) parseAutoProxy(String output) {
+    var url = '';
+    var enabled = false;
+    for (final raw in output.split('\n')) {
+      final idx = raw.indexOf(':');
+      if (idx < 0) continue;
+      final key = raw.substring(0, idx).trim();
+      final value = raw.substring(idx + 1).trim();
+      if (key == 'URL') url = value == '(null)' ? '' : value;
+      if (key == 'Enabled') enabled = value == 'Yes';
+    }
+    return (url: url, enabled: enabled);
+  }
+
+  /// 开启系统代理指向 127.0.0.1:[port]。先备份原设置（含 PAC）落盘，
+  /// 再逐服务设置并回读核对；任一步失败回滚并返回 false，调用方
+  /// 不得报 started（防无权限时假运行、流量直连）。
+  Future<bool> enable({
     required int port,
     String? username,
     String? password,
-  }) async {
-    try {
-      final services = await _services();
-      final backup = <String, Map<String, dynamic>>{};
-      for (final service in services) {
-        final perKind = <String, dynamic>{};
-        for (final kind in _kinds) {
-          final r = await _ns(['-get${kind}proxy', service]);
-          perKind[kind] = parseProxyEntry(r.stdout as String).toJson();
-        }
-        backup[service] = perKind;
-      }
-      await io.Directory(storageDir).create(recursive: true);
-      await _backupFile.writeAsString(jsonEncode(backup));
-      for (final service in services) {
-        for (final kind in _kinds) {
-          await _ns(setProxyArgs(kind, service, '127.0.0.1', port,
-              username: username, password: password));
-          await _ns(['-set${kind}proxystate', service, 'on']);
-        }
-      }
-    } catch (e) {
-      debugPrint('macOS 启用系统代理失败: $e');
-    }
-    CsSettingsStorage().systemProxyActive = true;
-  }
-
-  /// 关闭系统代理：有备份按备份恢复，没有就把三种代理全关。
-  Future<void> disable() async {
-    try {
-      Map<String, dynamic>? backup;
-      if (await _backupFile.exists()) {
-        try {
-          backup = jsonDecode(await _backupFile.readAsString())
-              as Map<String, dynamic>;
-        } catch (_) {
-          backup = null;
-        }
-      }
-      final services = await _services();
-      for (final service in services) {
-        final perKind = backup?[service] as Map<String, dynamic>?;
-        for (final kind in _kinds) {
-          final raw = perKind?[kind] as Map<String, dynamic>?;
-          if (raw != null) {
-            for (final args in restoreProxyArgs(
-                kind, service, MacosProxyEntry.fromJson(raw))) {
-              await _ns(args);
+  }) =>
+      _serialized(() async {
+        final services = await _services();
+        if (services.isEmpty) return false;
+        final reuseBackup = CsSettingsStorage().systemProxyActive &&
+            await _backupFile.exists();
+        if (!reuseBackup) {
+          final backup = <String, Map<String, dynamic>>{};
+          for (final service in services) {
+            final perKind = <String, dynamic>{};
+            for (final kind in _kinds) {
+              final r = await _ns(['-get${kind}proxy', service]);
+              if (r.exitCode != 0) return false;
+              perKind[kind] = parseProxyEntry(r.stdout as String).toJson();
             }
-          } else {
-            await _ns(['-set${kind}proxystate', service, 'off']);
+            final pac = await _ns(['-getautoproxyurl', service]);
+            if (pac.exitCode == 0) {
+              final parsed = parseAutoProxy(pac.stdout as String);
+              perKind['autoproxy'] = {
+                'url': parsed.url,
+                'enabled': parsed.enabled,
+              };
+            }
+            backup[service] = perKind;
+          }
+          await io.Directory(storageDir).create(recursive: true);
+          await _backupFile.writeAsString(jsonEncode(backup));
+        }
+        var ok = true;
+        for (final service in services) {
+          // PAC 开着会与手动代理抢生效：接管期间关 PAC，恢复时还原。
+          ok = await _run(['-setautoproxystate', service, 'off']) && ok;
+          for (final kind in _kinds) {
+            ok = await _run(setProxyArgs(kind, service, '127.0.0.1', port,
+                    username: username, password: password)) &&
+                ok;
+            ok = await _run(['-set${kind}proxystate', service, 'on']) && ok;
+          }
+        }
+        // 回读核对第一个服务真生效（无权限时命令失败已由 exitCode 捕获，
+        // 这里再防命令成功但设置没落地的假运行）。
+        if (ok) {
+          final r = await _ns(['-getwebproxy', services.first]);
+          final entry = parseProxyEntry(r.stdout as String);
+          ok = r.exitCode == 0 &&
+              entry.enabled &&
+              entry.server == '127.0.0.1' &&
+              entry.port == port;
+        }
+        if (!ok) {
+          await _disableLocked();
+          return false;
+        }
+        CsSettingsStorage().systemProxyActive = true;
+        return true;
+      });
+
+  /// 关闭系统代理：有备份按备份恢复；无备份只关指向本机回环的条目
+  /// （本应用残留），不动用户原有代理。失败保留备份与标志供下次自愈。
+  Future<bool> disable() => _serialized(_disableLocked);
+
+  Future<bool> _disableLocked() async {
+    Map<String, dynamic>? backup;
+    if (await _backupFile.exists()) {
+      try {
+        backup =
+            jsonDecode(await _backupFile.readAsString()) as Map<String, dynamic>;
+      } catch (_) {
+        backup = null;
+      }
+    }
+    final services = await _services();
+    if (services.isEmpty) return false;
+    var ok = true;
+    for (final service in services) {
+      final perKind = backup?[service] as Map<String, dynamic>?;
+      for (final kind in _kinds) {
+        final raw = perKind?[kind] as Map<String, dynamic>?;
+        if (raw != null) {
+          for (final args
+              in restoreProxyArgs(kind, service, MacosProxyEntry.fromJson(raw))) {
+            ok = await _run(args) && ok;
+          }
+        } else {
+          // 无备份记录：只清本应用残留（指向回环），其余不动。
+          final r = await _ns(['-get${kind}proxy', service]);
+          if (r.exitCode != 0) {
+            ok = false;
+            continue;
+          }
+          final entry = parseProxyEntry(r.stdout as String);
+          if (entry.enabled &&
+              (entry.server == '127.0.0.1' || entry.server == 'localhost')) {
+            ok = await _run(['-set${kind}proxystate', service, 'off']) && ok;
           }
         }
       }
-      if (await _backupFile.exists()) await _backupFile.delete();
-    } catch (e) {
-      debugPrint('macOS 清除系统代理失败: $e');
+      final pacRaw = perKind?['autoproxy'] as Map<String, dynamic>?;
+      if (pacRaw != null) {
+        final url = pacRaw['url'] as String? ?? '';
+        if (url.isNotEmpty) {
+          ok = await _run(['-setautoproxyurl', service, url]) && ok;
+        }
+        ok = await _run([
+              '-setautoproxystate',
+              service,
+              pacRaw['enabled'] == true ? 'on' : 'off'
+            ]) &&
+            ok;
+      }
     }
-    CsSettingsStorage().systemProxyActive = false;
+    if (ok) {
+      try {
+        if (await _backupFile.exists()) await _backupFile.delete();
+      } catch (_) {}
+      CsSettingsStorage().systemProxyActive = false;
+    }
+    return ok;
   }
 }

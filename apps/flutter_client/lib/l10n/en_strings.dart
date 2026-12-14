@@ -751,4 +751,8 @@ const Map<String, String> enStrings = {
   '全部': 'All',
   '警告': 'Warnings',
   '错误': 'Errors',
+  '来自{0}，点“去下载”在浏览器里打开 macOS 安装包下载页。':
+      'From {0}. Tap Download to open the macOS installer download page in your browser.',
+  '已在浏览器打开下载页，下载 DMG 后打开，把应用拖进「应用程序」文件夹即可。':
+      'Download page opened in your browser. Download the DMG, open it, and drag the app into Applications.',
 };

@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -72,11 +74,13 @@ class _ScanPageState extends State<ScanPage> {
       appBar: LiquidGlassAppBar(
         title: Text(tr('扫码添加')),
         actions: [
-          IconButton(
-            icon: AppIcon(icon: AppIcons.flashlight),
-            tooltip: tr('手电筒'),
-            onPressed: () => _controller.toggleTorch(),
-          ),
+          // Mac 摄像头无手电筒，隐藏无效按钮。
+          if (!Platform.isMacOS)
+            IconButton(
+              icon: AppIcon(icon: AppIcons.flashlight),
+              tooltip: tr('手电筒'),
+              onPressed: () => _controller.toggleTorch(),
+            ),
         ],
       ),
       body: Column(

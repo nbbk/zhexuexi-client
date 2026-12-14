@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mmkv/mmkv.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'core/app_motion.dart';
 import 'core/app_theme.dart';
@@ -63,7 +65,15 @@ Future<void> main() async {
       // 单实例接不上时继续启动。
     }
   }
-  await MMKV.initialize();
+  // macOS：MMKV 根目录放应用支持目录（与核心存储同处），不落
+  // ~/Documents（免 TCC 文稿弹窗与 iCloud 同步）；旧目录迁移见
+  // ProfileStorage.getStorageDirectory。其它平台默认不变。
+  if (Platform.isMacOS) {
+    final support = await getApplicationSupportDirectory();
+    await MMKV.initialize(rootDir: p.join(support.path, 'mmkv'));
+  } else {
+    await MMKV.initialize();
+  }
   // 液态玻璃折射 shader 预载（0.1.65）：首帧前载好，玻璃直接画折射，
   // 不先闪一下 blur 再切；载不上（缺 shader 资产／编译失败）不阻断
   // 启动，玻璃退回 blur（RefractiveGlass 内部兜底）。
@@ -147,7 +157,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
             await ref
                 .read(coreServiceProvider)
                 .shutdownForExit()
-                .timeout(const Duration(seconds: 8));
+                .timeout(const Duration(seconds: 12));
           } catch (_) {
             // 收尾失败不拦退出；系统代理遗留靠下次启动自愈。
           }

@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -236,7 +238,9 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
               children: [
                 Text(
                   info.openExternally
-                      ? trf('来自{0}，点“去下载”在浏览器里打开 Windows 安装包下载页。', [info.sourceName])
+                      ? (Platform.isMacOS
+                          ? trf('来自{0}，点“去下载”在浏览器里打开 macOS 安装包下载页。', [info.sourceName])
+                          : trf('来自{0}，点“去下载”在浏览器里打开 Windows 安装包下载页。', [info.sourceName]))
                       : info.isWindowsZip
                           ? trf('来自{0}，点“立即更新”下载新版，下载完自动替换并重启应用。', [info.sourceName])
                           : trf('来自{0}，点“立即更新”下载安装。', [info.sourceName]),
@@ -275,7 +279,9 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
           ),
         _Phase.done => Text(
             info.openExternally
-                ? tr('已在浏览器打开下载页，下载 Windows 安装包后解压，双击 哲学系.exe 即可运行。')
+                ? (Platform.isMacOS
+                    ? tr('已在浏览器打开下载页，下载 DMG 后打开，把应用拖进「应用程序」文件夹即可。')
+                    : tr('已在浏览器打开下载页，下载 Windows 安装包后解压，双击 哲学系.exe 即可运行。'))
                 : info.isWindowsZip
                     ? tr('已拉起更新程序，应用即将退出并自动重启为新版。')
                     : tr('已调起系统安装，请在系统安装界面点“安装”完成更新。安装完成后重新打开客户端即可。'),

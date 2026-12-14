@@ -25,14 +25,59 @@ class ProfileStorage {
   /// 底层键值存储；缺省惰性初始化为 MMKV。
   static KeyValueStorage get storage => _storage ??= MmkvStorage('cs_profile');
 
-  /// 配置存储根目录：Android 取应用文档目录，Windows 取应用缓存目录。
+  /// 配置存储根目录：Android 取应用文档目录，Windows 取应用缓存目录，
+  /// macOS 取应用支持目录（~/Library/Application Support/<bundle>/，
+  /// 不落 ~/Documents：免 TCC 文稿授权弹窗、Finder 不摊凭据配置、
+  /// 不被 iCloud 桌面与文稿同步）。
   Future<io.Directory> getStorageDirectory() async {
     if (io.Platform.isAndroid) {
       return await getApplicationDocumentsDirectory();
     } else if (io.Platform.isWindows) {
       return await getApplicationCacheDirectory();
+    } else if (io.Platform.isMacOS) {
+      final dir = await getApplicationSupportDirectory();
+      await _migrateMacosDocumentsStorage(dir);
+      return dir;
     }
     return await getApplicationDocumentsDirectory();
+  }
+
+  /// 0.1.84 前 macOS 存储落在 ~/Documents 根目录，一次性搬到应用
+  /// 支持目录；目标已有同名文件时不覆盖（新目录为准）。best-effort：
+  /// 搬不动不阻断启动，旧文件留在原地。
+  static bool _macosMigrated = false;
+  Future<void> _migrateMacosDocumentsStorage(io.Directory target) async {
+    if (_macosMigrated) return;
+    _macosMigrated = true;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      if (docs.path == target.path) return;
+      await target.create(recursive: true);
+      const names = [
+        'sing-box',
+        'using_config.json',
+        'sing-box.pid',
+        'system-proxy-backup.json',
+        'profiles',
+        'mmkv',
+      ];
+      for (final name in names) {
+        final srcPath = p.join(docs.path, name);
+        final dstPath = p.join(target.path, name);
+        if (await io.FileSystemEntity.type(dstPath) !=
+            io.FileSystemEntityType.notFound) {
+          continue;
+        }
+        final type = await io.FileSystemEntity.type(srcPath);
+        if (type == io.FileSystemEntityType.file) {
+          await io.File(srcPath).rename(dstPath);
+        } else if (type == io.FileSystemEntityType.directory) {
+          await io.Directory(srcPath).rename(dstPath);
+        }
+      }
+    } catch (_) {
+      // 迁移失败不阻断：新目录从空开始，旧数据仍在 Documents 可手动找回。
+    }
   }
 
   /// 当前选中的档案；从未选择过时返回 `null`。

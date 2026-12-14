@@ -28,6 +28,8 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>需要访问局域网以连接局域网节点与设备</string>
 	<key>NSCameraUsageDescription</key>
 	<string>需要使用相机扫描订阅链接或节点链接的二维码</string>
 	<key>NSPrincipalClass</key>

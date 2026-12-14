@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -47,7 +49,10 @@ class SubscriptionAutoRefresh {
     if (isWifi != null) return isWifi();
     try {
       final results = await Connectivity().checkConnectivity();
-      return results.contains(ConnectivityResult.wifi);
+      if (results.contains(ConnectivityResult.wifi)) return true;
+      // 桌面端有线网络同样算非移动网络（Mac/Windows 插网线也要自动更新）。
+      return (Platform.isMacOS || Platform.isWindows || Platform.isLinux) &&
+          results.contains(ConnectivityResult.ethernet);
     } catch (_) {
       return false;
     }

@@ -38,7 +38,7 @@ void main() {
     test('设置命令：无鉴权与带鉴权', () {
       expect(
         MacosSystemProxyService.setProxyArgs('web', 'Wi-Fi', '127.0.0.1', 2080),
-        ['-setwebproxy', 'Wi-Fi', '127.0.0.1', '2080'],
+        ['-setwebproxy', 'Wi-Fi', '127.0.0.1', '2080', 'off'],
       );
       expect(
         MacosSystemProxyService.setProxyArgs('socks', 'Wi-Fi', '127.0.0.1',
@@ -62,7 +62,7 @@ void main() {
       expect(
         MacosSystemProxyService.restoreProxyArgs('secureweb', 'Wi-Fi', entry),
         [
-          ['-setsecurewebproxy', 'Wi-Fi', 'proxy.example.com', '8080'],
+          ['-setsecurewebproxy', 'Wi-Fi', 'proxy.example.com', '8080', 'off'],
           ['-setsecurewebproxystate', 'Wi-Fi', 'on'],
         ],
       );

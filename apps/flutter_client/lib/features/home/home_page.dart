@@ -339,7 +339,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
     // TUN 关着时自动打开并提示：没有 TUN 入站就没有 VPN 接口，
     // 核心即使起来了流量也进不去（假运行，问题 6）。
-    if (!ref.read(settingsProvider).tun) {
+    if (!Platform.isMacOS && !ref.read(settingsProvider).tun) {
       await ref.read(settingsProvider.notifier).setTun(true);
       _showSnack(tr('已自动开启 TUN，否则无法代理'));
     }
