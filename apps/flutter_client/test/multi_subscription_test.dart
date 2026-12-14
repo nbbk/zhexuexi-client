@@ -85,6 +85,11 @@ class _StubSubscriptionService extends SubscriptionService {
   Future<String?> readSubscriptionUrl() async => primaryUrl;
 
   @override
+  Future<void> clearBinding() async {
+    primaryUrl = null;
+  }
+
+  @override
   Future<void> updateBaseUrl(String base) async {}
 
   @override
@@ -447,6 +452,64 @@ void main() {
       expect(state.nodes[2].subscriptionId, custom.id);
       expect(state.nodes[2].subscriptionName, 'airport.example.com');
       expect(service.calls, [_primaryUrl, _customUrl]);
+    });
+
+    // 0.1.82：清除主订阅绑定后手动订阅立即重新加载显示，
+    // 不出现全消失假象；选中属手动订阅保留、属主订阅回落。
+    test('清除主绑定：手动订阅仍显示，选中手动节点保留', () async {
+      await buildContainer(primaryUrl: _primaryUrl);
+      final custom = await addCustom();
+      service.results[_primaryUrl] = _result([_node('自家 A')]);
+      service.results[_customUrl] = _result([
+        _node('机场 B', address: '203.0.113.2'),
+      ]);
+      await container.read(nodesProvider.notifier).refresh();
+      final manual = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '机场 B');
+      await container.read(nodesProvider.notifier).selectNode(manual);
+      await container.read(nodesProvider.notifier).clear();
+      final state = container.read(nodesProvider);
+      expect(state.status, NodesStatus.loaded);
+      expect(state.nodes.map((n) => n.name).toList(), ['机场 B']);
+      expect(state.nodes.single.subscriptionId, custom.id);
+      expect(state.selectedNode?.name, '机场 B');
+      expect(
+        state.subscriptionSummaries.map((s) => s.id).toList(),
+        [custom.id],
+      );
+      expect(service.primaryUrl, isNull);
+    });
+
+    test('清除主绑定：选中属主订阅时回落到手动节点，不指向已清节点', () async {
+      await buildContainer(primaryUrl: _primaryUrl);
+      await addCustom();
+      service.results[_primaryUrl] = _result([_node('自家 A')]);
+      service.results[_customUrl] = _result([
+        _node('机场 B', address: '203.0.113.2'),
+      ]);
+      await container.read(nodesProvider.notifier).refresh();
+      final primary = container
+          .read(nodesProvider)
+          .nodes
+          .firstWhere((n) => n.name == '自家 A');
+      await container.read(nodesProvider.notifier).selectNode(primary);
+      await container.read(nodesProvider.notifier).clear();
+      final state = container.read(nodesProvider);
+      expect(state.nodes.map((n) => n.name).toList(), ['机场 B']);
+      expect(state.selectedNode?.name, '机场 B');
+    });
+
+    test('清除主绑定：没有手动订阅时回到未绑定状态', () async {
+      await buildContainer(primaryUrl: _primaryUrl);
+      service.results[_primaryUrl] = _result([_node('自家 A')]);
+      await container.read(nodesProvider.notifier).refresh();
+      await container.read(nodesProvider.notifier).clear();
+      final state = container.read(nodesProvider);
+      expect(state.status, NodesStatus.initial);
+      expect(state.nodes, isEmpty);
+      expect(state.selectedNode, isNull);
     });
 
     test('刷新：HY2 跳跃段 hopPorts 不丢（0.1.61 Bug 2，0.1.42 旧账）', () async {

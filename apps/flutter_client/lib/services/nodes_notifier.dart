@@ -1549,19 +1549,36 @@ class NodesNotifier extends Notifier<NodesState> {
     }
   }
 
-  /// 退出登录 / 换绑时清除绑定与列表（只清主订阅绑定，
-  /// 手动加的订阅不动；缓存一起清掉）。
-  /// 0.1.38：落盘的选中一起清掉，别让新账号继承旧账号的选中。
+  /// 清除主订阅绑定（0.1.82 与退出登录分离）：只清主订阅绑定，
+  /// 手动导入的订阅与单节点不动，清除后立即重新加载显示——
+  /// 以前这里直接重置整个状态，手动订阅界面上全消失（存储
+  /// 没删，重新登录刷新才回来），看起来像全没了。
+  /// 选中节点属于主订阅时清掉落盘选中（0.1.38：别让新账号
+  /// 继承旧账号的选中），属于手动订阅/单节点的保留。
   Future<void> clear() async {
+    final selected = state.selectedNode;
+    final selectedWasPrimary =
+        selected?.subscriptionId == SubscriptionEntry.primaryId;
     final service = ref.read(subscriptionServiceProvider);
     await service.clearBinding();
-    _cachedResults.clear();
-    try {
-      await ref.read(selectedNodeStoreProvider).clear();
-    } catch (_) {
-      // 清不掉也不影响退出登录本身。
+    _cachedResults.remove(SubscriptionEntry.primaryId);
+    if (selectedWasPrimary) {
+      try {
+        await ref.read(selectedNodeStoreProvider).clear();
+      } catch (_) {
+        // 清不掉也不影响清除绑定本身；重建时选中不在列表里
+        // 会回落默认规则，不指向不存在的节点。
+      }
     }
-    state = const NodesState();
+    final entries = await _loadEntries();
+    final singles = await _loadTaggedSingleNodes();
+    if (entries.isEmpty && singles.isEmpty) {
+      state = const NodesState();
+      return;
+    }
+    // 还有手动订阅/单节点：重新加载显示（refresh 逐条独立
+    // 拉取，选中还在列表里就保留，见 _rebuildFromCache）。
+    await refresh();
   }
 
   /// 拿测速用的 Clash API（0.1.29：只走核心的真实端到端拨测）。

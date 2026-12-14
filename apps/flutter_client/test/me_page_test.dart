@@ -350,32 +350,59 @@ void main() {
     expect(find.text('换绑订阅'), findsWidgets);
   });
 
-  testWidgets('退出登录：点确认后调 clear', (tester) async {
+  // 0.1.82：退出登录与清除主订阅绑定分离。未登录没有退出入口，
+  // 有主绑定时是独立的「清除主订阅绑定」入口。
+  testWidgets('未登录有主绑定：无退出登录，有清除主订阅绑定，确认后调 clear', (
+    tester,
+  ) async {
     final stub = await _pumpPage(
       tester,
       NodesState(status: NodesStatus.loaded, userinfo: _info()),
     );
-    await tester.scrollUntilVisible(find.text('退出登录'), 200.0);
+    await tester.scrollUntilVisible(find.text('清除主订阅绑定'), 200.0);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('退出登录'));
+    expect(find.text('退出登录'), findsNothing);
+    expect(
+      find.text('手动导入的订阅不受影响'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('清除主订阅绑定'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('退出'));
+    expect(
+      find.text('只清除主订阅绑定，手动导入的订阅不受影响，确定要清除吗？'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('清除'));
     await tester.pumpAndSettle();
     expect(stub.nodes.calls, contains('clear'));
+    expect(stub.auth.calls, isNot(contains('logout')));
+    expect(find.text('主订阅绑定已清除，手动导入的订阅不受影响'), findsOneWidget);
   });
 
-  testWidgets('退出登录：点取消不清', (tester) async {
+  testWidgets('清除主订阅绑定：点取消不清', (tester) async {
     final stub = await _pumpPage(
       tester,
       NodesState(status: NodesStatus.loaded, userinfo: _info()),
     );
-    await tester.scrollUntilVisible(find.text('退出登录'), 200.0);
+    await tester.scrollUntilVisible(find.text('清除主订阅绑定'), 200.0);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('退出登录'));
+    await tester.tap(find.text('清除主订阅绑定'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(stub.nodes.calls, isNot(contains('clear')));
+  });
+
+  testWidgets('未登录无主绑定：退出登录与清除绑定入口都不显示', (tester) async {
+    await _pumpPage(
+      tester,
+      const NodesState(status: NodesStatus.initial),
+      bound: false,
+    );
+    await tester.scrollUntilVisible(find.text('换绑订阅'), 200.0);
+    await tester.pumpAndSettle();
+    expect(find.text('退出登录'), findsNothing);
+    expect(find.text('清除主订阅绑定'), findsNothing);
   });
 
   // 切片 8：限流展示（进度条 + 状态文案），只按 userinfo 头算。
@@ -484,10 +511,11 @@ void main() {
     expect(find.text('已退出登录，订阅不受影响'), findsOneWidget);
   });
 
-  testWidgets('未登录退出：仍是清绑定', (tester) async {
+  testWidgets('已登录退出后：退出入口消失，不连环触发清除绑定', (tester) async {
     final pumped = await _pumpPage(
       tester,
       NodesState(status: NodesStatus.loaded, userinfo: _info()),
+      authUsername: 'nianba',
     );
     await tester.scrollUntilVisible(find.text('退出登录'), 200.0);
     await tester.pumpAndSettle();
@@ -495,7 +523,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('退出'));
     await tester.pumpAndSettle();
-    expect(pumped.auth.calls, isNot(contains('logout')));
-    expect(pumped.nodes.calls, contains('clear'));
+    expect(pumped.auth.calls, contains('logout'));
+    expect(pumped.nodes.calls, isNot(contains('clear')));
+    // 退出后页面上没有「退出登录」可再点，只有独立的清除绑定入口。
+    expect(find.text('退出登录'), findsNothing);
+    expect(find.text('清除主订阅绑定'), findsOneWidget);
   });
 }

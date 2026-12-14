@@ -32,8 +32,9 @@ import '../../l10n/l10n.dart';
 ///   没有就隐藏（0.1.2）；
 /// - 换绑：粘贴新链接重新绑定；
 /// - 账号登录（切片 9，DEV-PLAN §10.2）：未登录时账号区有“账号登录”入口，
-///   点进登录页；已登录时账号区显示账号名；退出登录分两路——已登录只清
-///   会话、订阅不断线，免登录仍是清绑定与本地配置。
+///   点进登录页；已登录时账号区显示账号名；退出登录只在已登录时
+///   显示、只清会话订阅不断线；清除主订阅绑定是独立入口
+///   （0.1.82 分离），只清主订阅、手动导入的不受影响。
 class MePage extends ConsumerStatefulWidget {
   const MePage({super.key, required this.appName});
 
@@ -161,40 +162,16 @@ class _MePageState extends ConsumerState<MePage> {
     }
   }
 
-  /// 退出登录（DEV-PLAN §10.2）：分两路——
-  /// 已登录只清会话令牌，订阅与节点不受影响；
-  /// 免登录时就是清除绑定（订阅与本地配置一并清除）。
-  /// 两路都要点确认才执行。
+  /// 退出登录（DEV-PLAN §10.2）：只在已登录时有这个入口，
+  /// 只清会话令牌，订阅与节点不受影响。未登录时不显示——
+  /// 没登录就没有退出这回事（0.1.82：以前未登录再点一次会
+  /// 连环触发清除绑定，手动导入的订阅界面上全消失）。
   Future<void> _onLogout() async {
-    final loggedIn = ref.read(authProvider).loggedIn;
-    if (loggedIn) {
-      final confirmed = await showAppDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(tr('退出登录')),
-          content: Text(tr('退出后只清除本地登录会话，订阅与节点不受影响，确定要退出吗？')),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('退出')),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true) return;
-      await ref.read(authProvider.notifier).logout();
-      if (mounted) _showSnack(tr('已退出登录，订阅不受影响'));
-      return;
-    }
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tr('退出登录')),
-        content: Text(tr('退出后订阅与本地配置一并清除，节点列表也会清空，确定要退出吗？')),
+        content: Text(tr('退出后只清除本地登录会话，订阅与节点不受影响，确定要退出吗？')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -208,10 +185,36 @@ class _MePageState extends ConsumerState<MePage> {
       ),
     );
     if (confirmed != true) return;
+    await ref.read(authProvider.notifier).logout();
+    if (mounted) _showSnack(tr('已退出登录，订阅不受影响'));
+  }
+
+  /// 清除主订阅绑定（0.1.82 与退出登录分离的独立入口）：
+  /// 只清主订阅绑定，手动导入的订阅不受影响；清除后手动
+  /// 订阅立即重新加载显示，不出现全消失的假象。
+  Future<void> _onClearPrimaryBinding() async {
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('清除主订阅绑定')),
+        content: Text(tr('只清除主订阅绑定，手动导入的订阅不受影响，确定要清除吗？')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('清除')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
     await ref.read(nodesProvider.notifier).clear();
     if (mounted) {
       setState(() => _subscriptionHost = null);
-      _showSnack(tr('已退出登录，订阅已清除'));
+      _showSnack(tr('主订阅绑定已清除，手动导入的订阅不受影响'));
     }
   }
 
@@ -223,6 +226,11 @@ class _MePageState extends ConsumerState<MePage> {
     final loading = nodesState.status == NodesStatus.loading;
     final auth = ref.watch(authProvider);
     final username = auth.username;
+    // 有没有主订阅绑定：摘要里有主订阅，或绑定地址的 host 已读到
+    // （摘要还没刷出来时靠 host）。清除绑定入口只在有主绑定时显示。
+    final hasPrimaryBinding =
+        _subscriptionHost != null ||
+        nodesState.subscriptionSummaries.any((s) => s.isPrimary);
     final planName = auth.planName;
     final announcementList = ref.watch(announcementsProvider).valueOrNull;
 
@@ -412,17 +420,31 @@ class _MePageState extends ConsumerState<MePage> {
           onTap: () => _showBindDialog(isRebind: true),
         ),
       ),
-      SizedBox(height: AppTokens.spacingMd),
-      GlassCard(
-        child: ListTile(
-          leading: AppIcon(icon: AppIcons.logOut),
-          title: Text(tr('退出登录')),
-          subtitle: Text(
-            username != null ? tr('只清除本地登录会话，订阅与节点不受影响') : tr('退出后订阅与本地配置一并清除'),
+      // 退出登录（0.1.82）：只在已登录时显示，只清会话。
+      if (username != null) ...[
+        SizedBox(height: AppTokens.spacingMd),
+        GlassCard(
+          child: ListTile(
+            leading: AppIcon(icon: AppIcons.logOut),
+            title: Text(tr('退出登录')),
+            subtitle: Text(tr('只清除本地登录会话，订阅与节点不受影响')),
+            onTap: _onLogout,
           ),
-          onTap: _onLogout,
         ),
-      ),
+      ],
+      // 清除主订阅绑定（0.1.82 独立入口）：只在有主订阅绑定时
+      // 显示；手动导入的订阅不受影响。
+      if (hasPrimaryBinding) ...[
+        SizedBox(height: AppTokens.spacingMd),
+        GlassCard(
+          child: ListTile(
+            leading: AppIcon(icon: AppIcons.trash),
+            title: Text(tr('清除主订阅绑定')),
+            subtitle: Text(tr('手动导入的订阅不受影响')),
+            onTap: _onClearPrimaryBinding,
+          ),
+        ),
+      ],
             ]),
           ),
         ),
