@@ -20,6 +20,11 @@ class FakeNetworkSetup {
   String pacUrl = 'https://example.com/proxy.pac';
 
   Future<ProcessResult> run(String exe, List<String> args) async {
+    // 0.1.85：直调无权限后走 osascript 授权，假执行器模拟用户取消。
+    if (exe == '/usr/bin/id') return ProcessResult(0, 0, '501\n', '');
+    if (exe == '/usr/bin/osascript') {
+      return ProcessResult(0, 1, '', 'execution error: User canceled. (-128)');
+    }
     final cmd = args.first;
     ProcessResult ok(String out) => ProcessResult(0, 0, out, '');
     if (cmd == '-listallnetworkservices') {
@@ -29,10 +34,12 @@ class FakeNetworkSetup {
       return ok('URL: $pacUrl\nEnabled: ${pacEnabled ? 'Yes' : 'No'}\n');
     }
     if (cmd == '-setautoproxyurl') {
+      if (failSet) return ProcessResult(0, 14, '', 'no permission');
       pacUrl = args[2];
       return ok('');
     }
     if (cmd == '-setautoproxystate') {
+      if (failSet) return ProcessResult(0, 14, '', 'no permission');
       pacEnabled = args[2] == 'on';
       return ok('');
     }
@@ -75,13 +82,13 @@ void main() {
       () async {
     final fake = FakeNetworkSetup();
     final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
-    expect(await svc.enable(port: 2080), isTrue);
+    expect(await svc.enable(port: 2080), MacosProxyResult.ok);
     expect(fake.state['web']!.server, '127.0.0.1');
     expect(fake.state['web']!.enabled, isTrue);
     expect(fake.pacEnabled, isFalse);
     expect(CsSettingsStorage().systemProxyActive, isTrue);
 
-    expect(await svc.disable(), isTrue);
+    expect(await svc.disable(), MacosProxyResult.ok);
     expect(fake.state['web']!.server, 'proxy.example.com');
     expect(fake.state['web']!.port, 8080);
     expect(fake.state['web']!.enabled, isTrue);
@@ -89,10 +96,10 @@ void main() {
     expect(CsSettingsStorage().systemProxyActive, isFalse);
   });
 
-  test('enable 无权限：返回 false 并回滚，不置标志', () async {
+  test('enable 无权限且取消授权：返回 cancelled，不置标志、不动原设置', () async {
     final fake = FakeNetworkSetup(failSet: true);
     final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
-    expect(await svc.enable(port: 2080), isFalse);
+    expect(await svc.enable(port: 2080), MacosProxyResult.cancelled);
     expect(CsSettingsStorage().systemProxyActive, isFalse);
     expect(fake.state['web']!.server, 'proxy.example.com');
   });
@@ -101,7 +108,7 @@ void main() {
     final fake = FakeNetworkSetup();
     fake.state['socks'] = (enabled: true, server: '127.0.0.1', port: 2080);
     final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
-    expect(await svc.disable(), isTrue);
+    expect(await svc.disable(), MacosProxyResult.ok);
     // 用户原 web 代理原样保留
     expect(fake.state['web']!.enabled, isTrue);
     expect(fake.state['web']!.server, 'proxy.example.com');

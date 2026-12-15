@@ -173,13 +173,16 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     }
     if (_core != proc) return; // 等待期间已被停/重启
     // 系统代理模式：核心已起，把系统代理指到 mixed 入站。设置失败
-    // （如无权限改系统偏好）绝不报 started 假运行：停核心报错。
-    var proxyOk = false;
+    // 绝不报 started 假运行：停核心报错，原因按授权结果分型
+    // （取消/授权失败/其他），手动设置只作最后兜底并写全端口。
+    var proxyResult = MacosProxyResult.failed;
+    var mixedPort = 2080;
     try {
       final mixed = parseMixedInbound(
         await io.File(configPath).readAsString(),
       );
-      proxyOk = await MacosSystemProxyService(storageDir: dir.path).enable(
+      mixedPort = mixed.port;
+      proxyResult = await MacosSystemProxyService(storageDir: dir.path).enable(
         port: mixed.port,
         username: mixed.username,
         password: mixed.password,
@@ -187,14 +190,21 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     } catch (e) {
       debugPrint('macOS 设置系统代理失败: $e');
     }
-    if (!proxyOk) {
+    if (proxyResult != MacosProxyResult.ok) {
       if (_core == proc) {
         _stopping = true;
         proc.kill(io.ProcessSignal.sigterm);
         emitProxyState(
           ProxyStopped(
-            errMessage: '设置系统代理失败：可能没有权限修改系统网络偏好，'
-                '请用管理员账号运行，或在系统设置里手动把代理设为 127.0.0.1。',
+            errMessage: switch (proxyResult) {
+              MacosProxyResult.cancelled =>
+                '已取消管理员授权，系统代理未设置，连接已停止。',
+              MacosProxyResult.authFailed =>
+                '管理员授权失败，系统代理未设置。请确认管理员密码后重试，'
+                    '或在系统设置里手动把代理设为 127.0.0.1:$mixedPort。',
+              _ => '设置系统代理失败。请重试，'
+                  '或在系统设置里手动把代理设为 127.0.0.1:$mixedPort。',
+            },
           ),
         );
       }

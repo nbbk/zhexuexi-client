@@ -1276,7 +1276,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ListTile(
                       title: Text(tr('系统代理模式')),
                       subtitle: Text(
-                        tr('macOS 版走系统代理：开开关自动设置，关开关自动恢复；不认系统代理的应用不走代理'),
+                        tr('macOS 版走系统代理：开开关自动设置（首次需要输入管理员密码授权，之后自动设置），关开关自动恢复；不认系统代理的应用不走代理'),
                       ),
                     )
                   else
