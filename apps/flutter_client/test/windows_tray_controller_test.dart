@@ -79,6 +79,11 @@ class _FakeTrayOps implements TrayIconOps {
   }
 
   @override
+  Future<void> setTitle(String title) async {
+    calls.add('setTitle:$title');
+  }
+
+  @override
   Future<void> setContextMenu(Menu m) async {
     calls.add('setContextMenu');
     menu = m;
@@ -145,8 +150,9 @@ void main() {
       expect(
         items.map((e) => e.key).whereType<String>(),
         [
-          'show', 'mode_rule', 'mode_global', 'mode_direct',
-          'system_proxy', 'tun', 'copy_env', 'open_dir', 'quit',
+          'show', 'mode_rule', 'mode_global', 'mode_direct', 'nodes',
+          'system_proxy', 'tun', 'restart_core', 'close_connections',
+          'copy_env', 'open_dir', 'quit',
         ],
       );
       // 安全顺序：图标＋菜单就绪后才开 setPreventClose，万一托盘

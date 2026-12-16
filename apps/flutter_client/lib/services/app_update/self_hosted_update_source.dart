@@ -24,6 +24,7 @@ class SelfHostedUpdateSource extends VersionJsonUpdateSource {
     super.dio,
     super.windows,
     super.macos,
+    super.macosArch,
     super.macosReleasePageUrl,
   }) : super(sourceName: tr('自托管'));
 }

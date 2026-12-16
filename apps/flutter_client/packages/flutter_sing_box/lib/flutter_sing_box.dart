@@ -9,6 +9,10 @@ export '../src/storage/index.dart';
 // Windows 调用时才真正打开 DLL，其余平台 import 无副作用
 // （flutter_sing_box_windows.dart 本就经主 library 导出）。
 export '../src/windows/system_proxy_service.dart';
+// macOS 系统代理/特权助手服务（0.1.89）：应用层设置页卸载
+// 助手、托盘回读系统代理真实状态、网络守卫要用。纯 Dart
+// 实现，其余平台 import 无副作用。
+export '../src/macos/macos_system_proxy.dart';
 
 // 导出各平台的 Dart 实现，供 Flutter 自动生成的 dart_plugin_registrant.dart
 // 通过主 library 访问并调用其 registerWith()（pubspec 中已声明 dartPluginClass）。
@@ -47,7 +51,10 @@ class FlutterSingBox {
   }
 
   /// 在 [groupTag] 分组中选中 [outboundTag] 出站。
-  Future<void> selectOutbound({required String groupTag, required String outboundTag}) async {
+  Future<void> selectOutbound({
+    required String groupTag,
+    required String outboundTag,
+  }) async {
     return await FlutterSingBoxPlatform.instance.selectOutbound(
       groupTag: groupTag,
       outboundTag: outboundTag,
@@ -55,7 +62,10 @@ class FlutterSingBox {
   }
 
   /// 将 [groupTag] 分组置为 [isExpand] 指定的展开/收起状态。
-  Future<void> setGroupExpand({required String groupTag, required bool isExpand}) async {
+  Future<void> setGroupExpand({
+    required String groupTag,
+    required bool isExpand,
+  }) async {
     return await FlutterSingBoxPlatform.instance.setGroupExpand(
       groupTag: groupTag,
       isExpand: isExpand,
@@ -126,14 +136,18 @@ class FlutterSingBox {
       FlutterSingBoxPlatform.instance.connectedStatusStream;
 
   /// 分组列表的更新流。
-  Stream<List<ClientGroup>> get groupStream => FlutterSingBoxPlatform.instance.groupStream;
+  Stream<List<ClientGroup>> get groupStream =>
+      FlutterSingBoxPlatform.instance.groupStream;
 
   /// Clash 模式的更新流。
-  Stream<ClientClashMode> get clashModeStream => FlutterSingBoxPlatform.instance.clashModeStream;
+  Stream<ClientClashMode> get clashModeStream =>
+      FlutterSingBoxPlatform.instance.clashModeStream;
 
   /// sing-box 内核日志的更新流（按批推送）。
-  Stream<List<ClientLog>> get logStream => FlutterSingBoxPlatform.instance.logStream;
+  Stream<List<ClientLog>> get logStream =>
+      FlutterSingBoxPlatform.instance.logStream;
 
   /// 代理生命周期状态的更新流（启动失败原因也经此流下发）。
-  Stream<ProxyState> get proxyStateStream => FlutterSingBoxPlatform.instance.proxyStateStream;
+  Stream<ProxyState> get proxyStateStream =>
+      FlutterSingBoxPlatform.instance.proxyStateStream;
 }

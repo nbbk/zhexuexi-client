@@ -36,6 +36,8 @@ class _FakeTrayOps implements TrayIconOps {
   @override
   Future<void> setToolTip(String toolTip) async {}
   @override
+  Future<void> setTitle(String title) async {}
+  @override
   Future<void> setContextMenu(Menu m) async => menu = m;
   @override
   Future<void> popUpContextMenu() async => calls.add('pop');
@@ -79,19 +81,19 @@ void main() {
     expect(items['tun']!.checked, isFalse);
   });
 
-  test('macOS 菜单无 TUN 项，单击状态栏下拉菜单不打开窗口', () async {
+  test('macOS 菜单含 TUN 项（0.1.89），单击状态栏下拉菜单不打开窗口', () async {
     final tray = _FakeTrayOps();
     final c = _controller(tray, windows: false, mac: true);
     await c.init();
     final keys = tray.menu!.items!.map((e) => e.key);
-    expect(keys, isNot(contains('tun')));
+    expect(keys, contains('tun'));
     expect(keys, containsAll(['show', 'system_proxy', 'quit']));
     c.onTrayIconMouseDown();
     await Future<void>.value();
     expect(tray.calls, contains('pop'));
   });
 
-  test('忙碌时模式与开关项禁用', () async {
+  test('忙碌时模式项禁用、系统代理不被拦（0.1.89 拆开）', () async {
     final tray = _FakeTrayOps();
     final c = _controller(tray);
     await c.init();
@@ -101,7 +103,7 @@ void main() {
       for (final e in tray.menu!.items!) if (e.key != null) e.key!: e,
     };
     expect(items['mode_rule']!.disabled, isTrue);
-    expect(items['system_proxy']!.disabled, isTrue);
+    expect(items['system_proxy']!.disabled, isFalse);
     expect(items['show']!.disabled, isFalse);
   });
 

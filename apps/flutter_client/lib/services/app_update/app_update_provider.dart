@@ -9,6 +9,7 @@ import '../remote_config_notifier.dart';
 import '../settings_notifier.dart';
 import 'app_updater.dart';
 import 'github_update_source.dart';
+import 'macos_self_update.dart';
 import 'oss_update_source.dart';
 import 'self_hosted_update_source.dart';
 import 'update_http.dart';
@@ -42,12 +43,14 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
   );
   const macosReleasePageUrl =
       'https://github.com/${GitHubUpdateSource.repoOwner}/${GitHubUpdateSource.repoName}/releases/latest';
+  final macosArch = currentMacosArch();
   final oss = OssUpdateSource(
     http: http,
     baseUrl: config.updateOssBaseUrl,
     versionPath: config.updateOssVersionPath,
     windows: Platform.isWindows,
     macos: Platform.isMacOS,
+    macosArch: macosArch,
     macosReleasePageUrl: macosReleasePageUrl,
   );
   // Windows 上 GitHub 通道走 Windows 分支：0.1.26 起取 Windows zip
@@ -57,12 +60,14 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
     http: http,
     windows: Platform.isWindows,
     macos: Platform.isMacOS,
+    macosArch: macosArch,
   );
   final selfHosted = SelfHostedUpdateSource(
     baseUrl: config.updateServerBaseUrl,
     versionPath: config.updateVersionPath,
     windows: Platform.isWindows,
     macos: Platform.isMacOS,
+    macosArch: macosArch,
     macosReleasePageUrl: macosReleasePageUrl,
   );
   // 固定到某一通道后只走它（失败不换通道、如实报错，方便定位问题）；
@@ -82,6 +87,15 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) {
     // 孤儿占 2080 / 锁安装文件夹（0.1.30 真机教训）。
     windowsSelfUpdater: Platform.isWindows
         ? WindowsSelfUpdater(
+            beforeExit: () =>
+                ref.read(coreServiceProvider).shutdownForExit(),
+          )
+        : null,
+    // macOS 自更新（0.1.89）：只在 macOS 上接；交换 bundle 前
+    // 停核心（恢复系统代理/DNS、停 TUN root 核心），数据在包
+    // 外不受影响。
+    macosSelfUpdater: Platform.isMacOS
+        ? MacosSelfUpdater(
             beforeExit: () =>
                 ref.read(coreServiceProvider).shutdownForExit(),
           )

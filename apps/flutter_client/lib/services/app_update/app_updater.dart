@@ -9,6 +9,7 @@ import '../../services/app_version.dart';
 import 'pending_update_store.dart';
 import 'semver.dart';
 import 'update_http.dart';
+import 'macos_self_update.dart';
 import 'update_source.dart';
 import 'windows_self_update.dart';
 import '../../l10n/l10n.dart';
@@ -59,7 +60,7 @@ class AppUpdateCheckResult {
 
 enum AppUpdateCheckStatus { available, upToDate, failed }
 
-/// 下载好的安装包（安卓是 APK，Windows 是 zip）。
+/// 下载好的安装包（安卓是 APK，Windows 是 zip，macOS 是 DMG）。
 class DownloadedApk {
   const DownloadedApk({
     required this.file,
@@ -133,6 +134,7 @@ class AppUpdater {
     Future<Directory> Function()? downloadDir,
     PendingUpdateStore? pendingStore,
     this._windowsSelfUpdater,
+    this._macosSelfUpdater,
   })  : _http = http ??
             UpdateHttp(coreRunning: () => false, directDio: dio),
         _installer = installer ?? OpenFilexAppInstaller(),
@@ -151,6 +153,10 @@ class AppUpdater {
   /// Windows 自更新（0.1.26；provider 只在 Windows 上传真的，
   /// 其余平台传 null）。
   final WindowsSelfUpdater? _windowsSelfUpdater;
+
+  /// macOS 自更新（0.1.89；provider 只在 macOS 上传真的，
+  /// 其余平台传 null）。
+  final MacosSelfUpdater? _macosSelfUpdater;
 
   /// 待安装记录（下载完校验通过后持久化；弹窗关了也能重调安装）。
   final PendingUpdateStore _pendingStore;
@@ -218,9 +224,10 @@ class AppUpdater {
   /// [cancelToken] 非空时调用方可中途取消：取消后删掉下了一半的
   /// 文件、抛 [UpdateFailureKind.cancelled]（不是失败，弹窗回
   /// 提示相、可随时重新下载）。
-  /// 安卓下 APK、Windows 下 zip（0.1.26）：文件名以后缀认，`.apk`
-  /// 与 `.zip` 都原样保存，其余后缀一律按默认 APK 名保存（防源给
-  /// 的地址最后一段不是安装包名时写坏文件）。
+  /// 安卓下 APK、Windows 下 zip（0.1.26）、macOS 下 DMG
+  /// （0.1.89）：文件名以后缀认，`.apk` / `.zip` / `.dmg` 都原样
+  /// 保存，其余后缀一律按默认 APK 名保存（防源给的地址最后一段
+  /// 不是安装包名时写坏文件）。
   Future<DownloadedApk> download(
     UpdateReleaseInfo info, {
     void Function(double progress)? onProgress,
@@ -231,14 +238,15 @@ class AppUpdater {
     // 哪路误调了也别悄悄下一个 zip 回来当 APK 装。
     if (info.openExternally) {
       throw UpdateException.unsupported(
-        tr('Windows 版更新请在浏览器下载页手动下载，不走应用内下载。'),
+        tr('这个版本只给下载页，请在浏览器里手动下载，不走应用内下载。'),
       );
     }
     final dir = await _downloadDir();
     final fileName = Uri.parse(info.downloadUrl).pathSegments.lastOrNull;
     final safeName =
         fileName != null && (fileName.endsWith('.apk') ||
-                fileName.endsWith('.zip'))
+                fileName.endsWith('.zip') ||
+                fileName.endsWith('.dmg'))
             ? fileName
             : 'app-arm64-v8a-release.apk';
     final file = File('${dir.path}/$safeName');
@@ -304,8 +312,23 @@ class AppUpdater {
 
   /// 调系统安装确认（用户须在系统界面点确认；做不到静默安装）。
   /// Windows 上下载到的是 zip：走自更新（解压 → 校验 staging →
-  /// 脚本替换重启，应用随即退出）；没接自更新时报不支持。
+  /// 脚本替换重启，应用随即退出）；macOS 上下载到的是 DMG：走
+  /// 自更新（挂载取 .app → 校验 → 脚本交换 bundle 重启）；没接
+  /// 自更新时报不支持。
   Future<void> install(DownloadedApk apk) async {
+    if (apk.file.path.toLowerCase().endsWith('.dmg')) {
+      final macosSelfUpdater = _macosSelfUpdater;
+      if (macosSelfUpdater == null) {
+        throw UpdateException.unsupported(
+          tr('当前平台不支持 macOS 应用内更新。'),
+        );
+      }
+      await macosSelfUpdater.applyUpdate(
+        dmgFile: apk.file,
+        version: apk.version ?? 'unknown',
+      );
+      return;
+    }
     if (apk.file.path.toLowerCase().endsWith('.zip')) {
       final windowsSelfUpdater = _windowsSelfUpdater;
       if (windowsSelfUpdater == null) {
@@ -329,8 +352,10 @@ class AppUpdater {
   /// 返回 null）。main.dart 启动时调：标记的版本比本机新时弹原因，
   /// 已追上时静默清掉（见 main.dart `_showLastUpdateFailure`）。
   Future<UpdateFailure?> readUpdateFailure() async {
-    final windowsSelfUpdater = _windowsSelfUpdater;
-    if (windowsSelfUpdater == null) return null;
+    if (_windowsSelfUpdater == null && _macosSelfUpdater == null) {
+      return null;
+    }
+    // 标记格式两平台同一套（update-<版本>.failed），读取共用。
     return WindowsSelfUpdater.readUpdateFailure();
   }
 
@@ -341,9 +366,12 @@ class AppUpdater {
   /// 启动时清掉上次 Windows 自更新残留的 updater 脚本与 staging
   /// 目录（0.1.39；main.dart 启动时调一次；非 Windows 时什么都不做）。
   Future<void> cleanStaleUpdateFiles() async {
-    final windowsSelfUpdater = _windowsSelfUpdater;
-    if (windowsSelfUpdater == null) return;
-    await WindowsSelfUpdater.cleanStaleUpdateFiles();
+    if (_windowsSelfUpdater != null) {
+      await WindowsSelfUpdater.cleanStaleUpdateFiles();
+    }
+    if (_macosSelfUpdater != null) {
+      await MacosSelfUpdater.cleanStaleUpdateFiles();
+    }
   }
 
   /// 校验通过的待安装包（可直接调安装，不用重下）：

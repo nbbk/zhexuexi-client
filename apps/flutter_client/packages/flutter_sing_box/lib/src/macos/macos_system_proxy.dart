@@ -108,9 +108,15 @@ class MacosSystemProxyService {
     MacosCommandRunner? runner,
     String? helperDataDir,
     MacosProxyLog? onLog,
+    String? coreBinaryPath,
+    String? coreConfigPath,
     this._helperTimeout = const Duration(seconds: 8),
   }) : _runner = runner ?? io.Process.run,
        _helperDataDir = helperDataDir ?? defaultHelperDataDir,
+       _coreBinaryPath =
+           coreBinaryPath ?? p.join(storageDir, MacosConstants.singBoxFileName),
+       _coreConfigPath =
+           coreConfigPath ?? p.join(storageDir, 'using_config.json'),
        _onLog = onLog ?? debugPrint;
 
   final MacosProxyLog _onLog;
@@ -165,19 +171,68 @@ class MacosSystemProxyService {
   final String _helperDataDir;
   final Duration _helperTimeout;
 
+  /// TUN 模式 root 核心的来源路径（0.1.89）：核心二进制与配置
+  /// 都在应用存储目录（用户可写），授权安装时把二进制复制到
+  /// root 属主的固定位置并记录 SHA-256，助手只执行那一份；
+  /// 配置每次启动由助手复制到 root 目录（600）再跑，请求里
+  /// 不接受任何路径参数（见 buildHelperScript）。
+  final String _coreBinaryPath;
+  final String _coreConfigPath;
+
   /// 特权助手标识与安装路径（launchd daemon，root 运行）。
   static const helperLabel = 'com.zhexuexi.client.proxy-helper';
   static const helperPath =
       '/Library/PrivilegedHelperTools/com.zhexuexi.client.proxy-helper';
   static const helperPlistPath =
       '/Library/LaunchDaemons/com.zhexuexi.client.proxy-helper.plist';
+
+  /// 助手数据目录（0.1.89 换新路径）：目录本身 root 属主 755，
+  /// 请求/响应子目录绑安装 uid 700，core 子目录 root 属主放
+  /// root 核心二进制/配置/日志。旧路径（0.1.85–0.1.88）整个
+  /// 目录是用户属主，root 二进制放进去可被同用户替换，不能用；
+  /// 授权重装时删掉旧目录。
   static const defaultHelperDataDir =
+      '/Library/Application Support/com.zhexuexi.client.helper';
+  static const legacyHelperDataDir =
       '/Library/Application Support/com.zhexuexi.client.proxy-helper';
+
+  /// root 核心固定路径（助手脚本与安装脚本同口径写死，
+  /// 请求参数里不出现路径）。
+  static const coreDirName = 'core';
+  static const coreBinaryName = 'sing-box';
+  static const coreConfigName = 'config.json';
+  static const corePidName = 'core.pid';
+  static const coreLogName = 'core.log';
+  static const coreShaName = 'sing-box.sha256';
 
   /// 助手脚本版本：不一致视为失效，下次需要时授权重装。
   /// 0.1.86 升 '2'：旧助手白名单里 SOCKS 命令名是错的
   /// （-setsocksproxy），须授权重装换新白名单。
-  static const helperVersion = '2';
+  /// 0.1.89 升 '3'：数据目录换 root 属主结构、白名单加
+  /// bypass/DNS、助手能以 root 启停核心（TUN）。
+  static const helperVersion = '3';
+
+  /// 系统代理默认绕过清单（0.1.89）：本机/私网/本地域名直连，
+  /// 不进核心。形态按 networksetup -setproxybypassdomains
+  /// 接受的写法（通配 *.local、`<local>`、CIDR 段）。
+  static const defaultBypassDomains = <String>[
+    '127.0.0.1',
+    'localhost',
+    '*.local',
+    '<local>',
+    '10.0.0.0/8',
+    '172.16.0.0/12',
+    '192.168.0.0/16',
+    '169.254.0.0/16',
+    '::1',
+    'fe80::/10',
+  ];
+
+  /// TUN 模式系统 DNS 指向的地址（0.1.89）：TUN 入站地址
+  /// 172.19.0.1/30 的接口地址，DNS 查询进隧道后由配置里的
+  /// hijack-dns 规则接进核心 DNS（见 SingboxConfigBuilder
+  /// 的 tunDnsHijack）。与配置生成口径必须一致，改一处改两处。
+  static const tunDnsServer = '172.19.0.1';
 
   static const _kinds = ['web', 'secureweb', 'socks'];
 
@@ -250,6 +305,54 @@ class MacosSystemProxyService {
       username: username,
     );
   }
+
+  /// 解析 `-getproxybypassdomains` 输出：每行一个域名/段；
+  /// 无绕过时系统打印 "There aren't any bypass domains set
+  /// on `<服务>`." 一行，按空清单处理。
+  @visibleForTesting
+  static List<String> parseBypassDomains(String output) {
+    final domains = <String>[];
+    for (final raw in output.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (line.contains("aren't any bypass domains")) continue;
+      domains.add(line);
+    }
+    return domains;
+  }
+
+  /// 解析 `-getdnsservers` 输出：每行一个 IP；未手动设置时
+  /// 系统打印 "There aren't any DNS Servers set on `<服务>`."
+  /// 一行（走 DHCP 下发），按空清单处理——恢复时写 `empty`
+  /// 清掉手动值、回到 DHCP 口径。
+  @visibleForTesting
+  static List<String> parseDnsServers(String output) {
+    final servers = <String>[];
+    for (final raw in output.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (line.contains("aren't any DNS Servers")) continue;
+      servers.add(line);
+    }
+    return servers;
+  }
+
+  /// 写绕过清单的命令参数：空清单写单个空字符串清掉
+  /// （networksetup 不接受零个域名参数）。
+  @visibleForTesting
+  static List<String> bypassArgs(String service, List<String> domains) => [
+    '-setproxybypassdomains',
+    service,
+    if (domains.isEmpty) '' else ...domains,
+  ];
+
+  /// 写 DNS 服务器的命令参数：空清单写 `empty` 回到 DHCP。
+  @visibleForTesting
+  static List<String> dnsArgs(String service, List<String> servers) => [
+    '-setdnsservers',
+    service,
+    if (servers.isEmpty) 'empty' else ...servers,
+  ];
 
   /// 设一种代理的命令参数（纯函数，单测钉死）。
   @visibleForTesting
@@ -424,7 +527,13 @@ class MacosSystemProxyService {
     try {
       final uid = await _currentUid();
       final script = uid > 0
-          ? buildInstallOsascript(commands, prompt, uid)
+          ? buildInstallOsascript(
+              commands,
+              prompt,
+              uid,
+              coreBinaryPath: _coreBinaryPath,
+              configSourcePath: _coreConfigPath,
+            )
           : buildOsascript(commands, prompt);
       final r = await _runner('/usr/bin/osascript', ['-e', script]);
       final result = classifyOsascriptResult(r.exitCode, '${r.stderr}');
@@ -457,12 +566,28 @@ class MacosSystemProxyService {
     return 0;
   }
 
-  /// 经特权助手执行一批命令：请求文件写进助手请求目录（launchd
-  /// WatchPaths 唤醒助手），等响应文件。助手未装/版本不符/目录
-  /// 不可写/超时返回 null，调用方走授权（重）装；助手回了结果
-  /// 就按结果返回，不重复弹窗。
+  /// 经特权助手执行一批 networksetup 命令（见 [_helperRequest]）。
   Future<MacosProxyResult?> _tryHelper(List<List<String>> commands) async {
-    if (!commands.every(isHelperCommandAllowed)) return null;
+    final text = await _helperRequest(commands);
+    if (text == null) return null;
+    if (text != 'ok') _log('特权助手执行失败（响应 $text）');
+    return text == 'ok' ? MacosProxyResult.ok : MacosProxyResult.failed;
+  }
+
+  /// 经特权助手执行一批命令：请求文件写进助手请求目录（launchd
+  /// WatchPaths 唤醒助手），等响应文件，返回响应文本
+  /// （networksetup 批为 ok/fail，核心命令为 ok:<pid> /
+  /// stopped / fail:<原因码>）。助手未装/版本不符/目录不可写/
+  /// 超时返回 null，调用方走授权（重）装；助手回了结果就按
+  /// 结果返回，不重复弹窗。命令先过白名单（networksetup 固定
+  /// 集或核心三动词），不在白名单直接返回 null 不发请求。
+  Future<String?> _helperRequest(List<List<String>> commands) async {
+    if (!commands.every(
+      (args) =>
+          isHelperCommandAllowed(args) || isHelperCoreCommandAllowed(args),
+    )) {
+      return null;
+    }
     try {
       final versionFile = io.File(p.join(_helperDataDir, 'version'));
       if (!await versionFile.exists()) return null;
@@ -489,8 +614,7 @@ class MacosSystemProxyService {
           try {
             await resFile.delete();
           } catch (_) {}
-          if (text != 'ok') _log('特权助手执行失败（响应 $text）');
-          return text == 'ok' ? MacosProxyResult.ok : MacosProxyResult.failed;
+          return text;
         }
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
@@ -541,24 +665,125 @@ class MacosSystemProxyService {
             serviceOk(args[1]) &&
             (args[2].startsWith('http://') || args[2].startsWith('https://')) &&
             !args[2].contains(RegExp(r'\s'));
+      case '-setproxybypassdomains':
+        // 绕过清单（0.1.89）：域名/通配/CIDR/<local> 形态，
+        // 单个空字符串是清空写法；条数与长度设上限。
+        if (args.length < 3 || args.length > 66 || !serviceOk(args[1])) {
+          return false;
+        }
+        if (args.length == 3 && args[2].isEmpty) return true;
+        final domainPattern = RegExp(r'^[A-Za-z0-9._*<>:/-]+$');
+        return args
+            .skip(2)
+            .every((d) => d.length <= 253 && domainPattern.hasMatch(d));
+      case '-setdnsservers':
+        // DNS 服务器（0.1.89，TUN 备份恢复）：IP 形态或
+        // 单个 `empty`（回到 DHCP）；条数设上限。
+        if (args.length < 3 || args.length > 10 || !serviceOk(args[1])) {
+          return false;
+        }
+        if (args.length == 3 && args[2] == 'empty') return true;
+        final ipPattern = RegExp(r'^[0-9A-Fa-f.:]+$');
+        return args
+            .skip(2)
+            .every((d) => d.length <= 45 && ipPattern.hasMatch(d));
       default:
         return false;
     }
   }
 
-  /// 特权助手脚本（root 运行，launchd WatchPaths 唤醒）：只处理
-  /// 请求目录里属主为安装用户 uid 的请求文件，逐条按白名单校验
-  /// 后以 argv 形式执行 networksetup（不经 shell 再解析），
-  /// 结果写响应文件。请求/响应目录属主为安装用户且 700，
-  /// 其他本机用户进不来；未签名应用无法做代码签名校验调用方，
-  /// 这是当前上限，记录在案。
+  /// 助手核心命令白名单（0.1.89，纯函数单测钉死）：只有三个
+  /// 固定动词、零参数——核心路径、配置路径、日志路径全部
+  /// 写死在助手脚本里，请求方给不出任何路径或额外参数，
+  /// 不接受任意命令。
   @visibleForTesting
-  static String buildHelperScript(int ownerUid) =>
+  static bool isHelperCoreCommandAllowed(List<String> args) =>
+      args.length == 1 &&
+      (args.first == 'core-start' ||
+          args.first == 'core-stop' ||
+          args.first == 'core-status');
+
+  /// 特权助手脚本（root 运行，launchd WatchPaths 唤醒，0.1.89
+  /// v3）：只处理请求目录里属主为安装用户 uid 的请求文件，
+  /// 逐条按白名单校验后执行，结果写响应文件。
+  ///
+  /// 两类命令，形态都写死：
+  /// ① networksetup 固定集（设/恢复系统代理、bypass、DNS），
+  ///    argv 形式执行不经 shell 再解析；
+  /// ② 核心三动词 core-start / core-stop / core-status（零
+  ///    参数）：以 root 拉起 sing-box 建 utun（TUN 模式）。
+  ///    核心二进制只认安装时复制进 root 目录的那一份，启动
+  ///    前核 SHA-256 与安装记录一致才执行（应用升级换了
+  ///    二进制、或文件被动过，都拒绝并回 fail:hash，应用层
+  ///    走授权重装）；配置只认安装时写死的来源路径
+  ///    （[configSourcePath]，应用存储目录的 using_config），
+  ///    复制到 root 目录 600 后先 grep 拒危险字段、再
+  ///    `sing-box check` 校验，通过才 run；工作目录、日志、
+  ///    pid 全在 root 目录。请求方给不出路径/参数，不接受
+  ///    任意命令。残余面（记录在案）：配置内容本身是用户
+  ///    可写的，字段白名单校验在应用层做
+  ///    （validateConfigForRootRun）、助手侧 grep 兜底；同
+  ///    用户进程能写请求文件就能启停核心——与 Verge 式特权
+  ///    服务同级，未签名应用无法做代码签名校验调用方，这是
+  ///    当前上限。
+  /// 请求/响应目录属主为安装用户且 700，其他本机用户进不来。
+  @visibleForTesting
+  static String buildHelperScript(
+    int ownerUid, {
+    String configSourcePath = '',
+  }) =>
       '''#!/bin/sh
 REQ_DIR=${shellQuote('$defaultHelperDataDir/requests')}
 RES_DIR=${shellQuote('$defaultHelperDataDir/responses')}
+CORE_DIR=${shellQuote('$defaultHelperDataDir/$coreDirName')}
+CORE_BIN=${shellQuote('$defaultHelperDataDir/$coreDirName/$coreBinaryName')}
+CORE_SHA=${shellQuote('$defaultHelperDataDir/$coreDirName/$coreShaName')}
+CORE_CONFIG=${shellQuote('$defaultHelperDataDir/$coreDirName/$coreConfigName')}
+CORE_PID=${shellQuote('$defaultHelperDataDir/$coreDirName/$corePidName')}
+CORE_LOG=${shellQuote('$defaultHelperDataDir/$coreDirName/$coreLogName')}
+CONFIG_SRC=${shellQuote(configSourcePath)}
 OWNER_UID=$ownerUid
 NS=/usr/sbin/networksetup
+core_running_pid() {
+  [ -f "\$CORE_PID" ] || return 1
+  pid=\$(cat "\$CORE_PID" 2>/dev/null)
+  case "\$pid" in *[!0-9]*|'') return 1;; esac
+  kill -0 "\$pid" 2>/dev/null || return 1
+  cmd=\$(/bin/ps -p "\$pid" -o command= 2>/dev/null)
+  case "\$cmd" in *"\$CORE_BIN"*) printf %s "\$pid"; return 0;; esac
+  return 1
+}
+core_start() {
+  if pid=\$(core_running_pid); then printf 'ok:%s' "\$pid"; return; fi
+  [ -x "\$CORE_BIN" ] || { printf 'fail:no-core'; return; }
+  recorded=\$(cat "\$CORE_SHA" 2>/dev/null)
+  actual=\$(/usr/bin/shasum -a 256 "\$CORE_BIN" 2>/dev/null | /usr/bin/awk '{print \$1}')
+  if [ -z "\$recorded" ] || [ "\$recorded" != "\$actual" ]; then printf 'fail:hash'; return; fi
+  [ -n "\$CONFIG_SRC" ] && [ -f "\$CONFIG_SRC" ] || { printf 'fail:no-config'; return; }
+  cp "\$CONFIG_SRC" "\$CORE_CONFIG.tmp" 2>/dev/null || { printf 'fail:no-config'; return; }
+  chmod 600 "\$CORE_CONFIG.tmp"
+  mv "\$CORE_CONFIG.tmp" "\$CORE_CONFIG"
+  if grep -Eq '"(cache_file|external_ui|external_ui_download_url|output)"[[:space:]]*:' "\$CORE_CONFIG"; then printf 'fail:config'; return; fi
+  : >> "\$CORE_LOG"; chmod 644 "\$CORE_LOG"
+  logsize=\$(stat -f %z "\$CORE_LOG" 2>/dev/null || printf 0)
+  if [ "\$logsize" -gt 5242880 ]; then : > "\$CORE_LOG"; fi
+  "\$CORE_BIN" check -c "\$CORE_CONFIG" >>"\$CORE_LOG" 2>&1 || { printf 'fail:check'; return; }
+  nohup "\$CORE_BIN" run -c "\$CORE_CONFIG" -D "\$CORE_DIR" >>"\$CORE_LOG" 2>&1 &
+  pid=\$!
+  printf %s "\$pid" > "\$CORE_PID"; chmod 644 "\$CORE_PID"
+  sleep 1
+  if kill -0 "\$pid" 2>/dev/null; then printf 'ok:%s' "\$pid"; else printf 'fail:exec'; fi
+}
+core_stop() {
+  if pid=\$(core_running_pid); then
+    kill -TERM "\$pid" 2>/dev/null
+    n=0
+    while [ \$n -lt 50 ] && kill -0 "\$pid" 2>/dev/null; do sleep 0.1; n=\$((n+1)); done
+    if kill -0 "\$pid" 2>/dev/null; then kill -KILL "\$pid" 2>/dev/null; fi
+  fi
+  rm -f "\$CORE_PID"
+  printf ok
+}
 for req in "\$REQ_DIR"/*.req; do
   [ -e "\$req" ] || continue
   id=\$(basename "\$req" .req)
@@ -566,6 +791,7 @@ for req in "\$REQ_DIR"/*.req; do
   owner=\$(stat -f %u "\$req" 2>/dev/null)
   if [ "\$owner" != "\$OWNER_UID" ]; then rm -f "\$req"; continue; fi
   fail=0
+  resp=
   while IFS= read -r line || [ -n "\$line" ]; do
     [ -n "\$line" ] || continue
     set --
@@ -575,6 +801,23 @@ for req in "\$REQ_DIR"/*.req; do
     done
     valid=1
     case "\$1" in
+      core-start)
+        [ \$# -eq 1 ] || valid=0
+        if [ \$valid -eq 1 ]; then resp=\$(core_start); fi
+        continue
+        ;;
+      core-stop)
+        [ \$# -eq 1 ] || valid=0
+        if [ \$valid -eq 1 ]; then resp=\$(core_stop); fi
+        continue
+        ;;
+      core-status)
+        [ \$# -eq 1 ] || valid=0
+        if [ \$valid -eq 1 ]; then
+          if pid=\$(core_running_pid); then resp="ok:\$pid"; else resp=stopped; fi
+        fi
+        continue
+        ;;
       -setwebproxy|-setsecurewebproxy|-setsocksfirewallproxy)
         if [ \$# -ne 5 ] && [ \$# -ne 7 ]; then valid=0; fi
         case "\$3" in *[!A-Za-z0-9._-]*|'') valid=0;; esac
@@ -591,6 +834,30 @@ for req in "\$REQ_DIR"/*.req; do
         case "\$3" in http://*|https://*) ;; *) valid=0;; esac
         case "\$3" in *[[:space:]]*) valid=0;; esac
         ;;
+      -setproxybypassdomains)
+        if [ \$# -lt 3 ] || [ \$# -gt 66 ]; then valid=0; fi
+        svc="\$2"
+        shift 2
+        if [ \$# -eq 1 ] && [ -z "\$1" ]; then :; else
+          for d in "\$@"; do
+            if [ \${#d} -gt 253 ]; then valid=0; fi
+            case "\$d" in *[!A-Za-z0-9._*\\<\\>:/-]*|'') valid=0;; esac
+          done
+        fi
+        set -- -setproxybypassdomains "\$svc" "\$@"
+        ;;
+      -setdnsservers)
+        if [ \$# -lt 3 ] || [ \$# -gt 10 ]; then valid=0; fi
+        if [ \$# -eq 3 ] && [ "\$3" = empty ]; then :; else
+          svc="\$2"
+          shift 2
+          for d in "\$@"; do
+            if [ \${#d} -gt 45 ]; then valid=0; fi
+            case "\$d" in *[!0-9A-Fa-f.:]*|'') valid=0;; esac
+          done
+          set -- -setdnsservers "\$svc" "\$@"
+        fi
+        ;;
       *) valid=0;;
     esac
     case "\$2" in '' ) valid=0;; esac
@@ -598,7 +865,9 @@ for req in "\$REQ_DIR"/*.req; do
     if [ \$valid -eq 1 ]; then "\$NS" "\$@" || fail=1; else fail=1; fi
   done < "\$req"
   rm -f "\$req"
-  if [ \$fail -eq 0 ]; then printf ok > "\$RES_DIR/\$id.res"; else printf fail > "\$RES_DIR/\$id.res"; fi
+  if [ \$fail -ne 0 ]; then printf fail > "\$RES_DIR/\$id.res";
+  elif [ -n "\$resp" ]; then printf %s "\$resp" > "\$RES_DIR/\$id.res";
+  else printf ok > "\$RES_DIR/\$id.res"; fi
 done
 exit 0
 ''';
@@ -629,22 +898,30 @@ exit 0
 ''';
 
   /// 一次授权的安装＋执行脚本：装/重装特权助手（脚本与 plist
-  /// root 属主、数据目录绑定当前用户 uid 700），再执行本批命令。
-  /// 一次授权的安装＋执行脚本：装/重装特权助手（脚本与 plist
-  /// root 属主、数据目录绑定当前用户 uid 700），再执行本批命令。
-  /// 助手安装与命令执行分开计失败（0.1.86）：安装失败打
+  /// root 属主、请求/响应目录绑定当前用户 uid 700、core 目录
+  /// root 属主并复制核心二进制记哈希，0.1.89），再执行本批
+  /// 命令。助手安装与命令执行分开计失败（0.1.86）：安装失败打
   /// IH_HELPER_INSTALL_FAIL、命令失败打 IH_PROXY_CMD_FAIL 到
   /// stderr 供分型；只有命令失败才非零退出——助手没装上但命令
   /// 落地时本次连接可用，下次开关再弹窗重装，不报失败。
   @visibleForTesting
-  static String buildInstallScript(List<List<String>> commands, int uid) {
-    final helperB64 = base64Encode(utf8.encode(buildHelperScript(uid)));
+  static String buildInstallScript(
+    List<List<String>> commands,
+    int uid, {
+    String coreBinaryPath = '',
+    String configSourcePath = '',
+  }) {
+    final helperB64 = base64Encode(
+      utf8.encode(buildHelperScript(uid, configSourcePath: configSourcePath)),
+    );
     final plistB64 = base64Encode(utf8.encode(buildHelperPlist()));
+    final coreDir = '$defaultHelperDataDir/$coreDirName';
     final lines = <String>[
       'installFail=0',
       'cmdFail=0',
       'mkdir -p ${shellQuote('$defaultHelperDataDir/requests')} '
           '${shellQuote('$defaultHelperDataDir/responses')} '
+          '${shellQuote(coreDir)} '
           '/Library/PrivilegedHelperTools || installFail=1',
       "printf %s '$helperB64' | /usr/bin/base64 -D > ${shellQuote(helperPath)} || installFail=1",
       'chown root:wheel ${shellQuote(helperPath)} || installFail=1; '
@@ -652,18 +929,51 @@ exit 0
       "printf %s '$plistB64' | /usr/bin/base64 -D > ${shellQuote(helperPlistPath)} || installFail=1",
       'chown root:wheel ${shellQuote(helperPlistPath)} || installFail=1; '
           'chmod 644 ${shellQuote(helperPlistPath)} || installFail=1',
-      'chown $uid ${shellQuote(defaultHelperDataDir)} '
-          '${shellQuote('$defaultHelperDataDir/requests')} '
+      // 数据目录与 core 目录 root 属主（0.1.89）：root 核心
+      // 二进制/配置不放在用户可替换的目录里；只有请求/响应
+      // 子目录绑安装 uid 700。
+      'chown root:wheel ${shellQuote(defaultHelperDataDir)} '
+          '${shellQuote(coreDir)} || installFail=1; '
+          'chmod 755 ${shellQuote(defaultHelperDataDir)} '
+          '${shellQuote(coreDir)} || installFail=1',
+      'chown $uid ${shellQuote('$defaultHelperDataDir/requests')} '
           '${shellQuote('$defaultHelperDataDir/responses')} || installFail=1; '
-          'chmod 700 ${shellQuote(defaultHelperDataDir)} '
-          '${shellQuote('$defaultHelperDataDir/requests')} '
+          'chmod 700 ${shellQuote('$defaultHelperDataDir/requests')} '
           '${shellQuote('$defaultHelperDataDir/responses')} || installFail=1',
       "printf %s '$helperVersion' > ${shellQuote('$defaultHelperDataDir/version')} || installFail=1; "
+          'chown root:wheel ${shellQuote('$defaultHelperDataDir/version')} || installFail=1; '
           'chmod 644 ${shellQuote('$defaultHelperDataDir/version')} || installFail=1',
+      // 旧数据目录（0.1.85–0.1.88，用户属主）整删，不留
+      // 第二份请求通道。
+      'rm -rf ${shellQuote(legacyHelperDataDir)}',
+    ];
+    if (coreBinaryPath.isNotEmpty) {
+      // TUN root 核心二进制（0.1.89）：授权时把应用存储目录
+      // 的 sing-box 复制到 root 目录并记录 SHA-256，助手
+      // 启动前核哈希才执行；应用升级换二进制后哈希不符，
+      // 下次开 TUN 走授权重装刷新这一份。源文件不在时只记
+      // installFail（系统代理本批命令照常执行）。
+      final tmpBin = '$coreDir/$coreBinaryName.tmp';
+      final rootBin = '$coreDir/$coreBinaryName';
+      final shaFile = '$coreDir/$coreShaName';
+      lines.add(
+        'if [ -f ${shellQuote(coreBinaryPath)} ]; then '
+        'cp ${shellQuote(coreBinaryPath)} ${shellQuote(tmpBin)} && '
+        'chown root:wheel ${shellQuote(tmpBin)} && '
+        'chmod 755 ${shellQuote(tmpBin)} && '
+        'mv ${shellQuote(tmpBin)} ${shellQuote(rootBin)} && '
+        '/usr/bin/shasum -a 256 ${shellQuote(rootBin)} | '
+        "/usr/bin/awk '{print \$1}' > ${shellQuote(shaFile)} && "
+        'chown root:wheel ${shellQuote(shaFile)} && '
+        'chmod 644 ${shellQuote(shaFile)} || installFail=1; '
+        'else installFail=1; fi',
+      );
+    }
+    lines.addAll([
       'launchctl bootout system/$helperLabel 2>/dev/null',
       'launchctl bootstrap system ${shellQuote(helperPlistPath)} || '
           'launchctl kickstart system/$helperLabel || installFail=1',
-    ];
+    ]);
     for (final args in commands) {
       lines.add(
         '/usr/sbin/networksetup ${args.map(shellQuote).join(' ')} || cmdFail=1',
@@ -682,11 +992,57 @@ exit 0
   static String buildInstallOsascript(
     List<List<String>> commands,
     String prompt,
-    int uid,
-  ) {
+    int uid, {
+    String coreBinaryPath = '',
+    String configSourcePath = '',
+  }) {
     final encoded = base64Encode(
-      utf8.encode(buildInstallScript(commands, uid)),
+      utf8.encode(
+        buildInstallScript(
+          commands,
+          uid,
+          coreBinaryPath: coreBinaryPath,
+          configSourcePath: configSourcePath,
+        ),
+      ),
     );
+    final safePrompt = prompt.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+    return 'do shell script "printf \'%s\' \'$encoded\' | '
+        '/usr/bin/base64 -D | /bin/sh" '
+        'with prompt "$safePrompt" with administrator privileges';
+  }
+
+  /// 卸载特权助手的授权脚本（0.1.89）：先停 root 核心
+  /// （pid 文件＋进程命令核对，不误杀），再 bootout 并删
+  /// plist、助手脚本、数据目录（含旧目录）。调用方须先
+  /// 恢复系统代理/DNS、停核心；这里停核心只是兜底。
+  /// 任一步删除失败打 IH_HELPER_UNINSTALL_FAIL 并非零退出。
+  @visibleForTesting
+  static String buildUninstallScript() {
+    final coreDir = '$defaultHelperDataDir/$coreDirName';
+    final lines = <String>[
+      'fail=0',
+      'pid=\$(cat ${shellQuote('$coreDir/$corePidName')} 2>/dev/null)',
+      'case "\$pid" in *[!0-9]*|\'\') pid=;; esac',
+      'if [ -n "\$pid" ]; then '
+          'cmd=\$(/bin/ps -p "\$pid" -o command= 2>/dev/null); '
+          'case "\$cmd" in *${shellQuote('$coreDir/$coreBinaryName')}*) '
+          'kill -TERM "\$pid" 2>/dev/null; sleep 1; '
+          'kill -KILL "\$pid" 2>/dev/null;; esac; fi',
+      'launchctl bootout system/$helperLabel 2>/dev/null',
+      'rm -f ${shellQuote(helperPlistPath)} ${shellQuote(helperPath)} || fail=1',
+      'rm -rf ${shellQuote(defaultHelperDataDir)} '
+          '${shellQuote(legacyHelperDataDir)} || fail=1',
+      'if [ \$fail -ne 0 ]; then echo IH_HELPER_UNINSTALL_FAIL >&2; fi',
+      'exit \$fail',
+    ];
+    return lines.join('\n');
+  }
+
+  /// 卸载的授权 AppleScript（脚本 base64 传递）。
+  @visibleForTesting
+  static String buildUninstallOsascript(String prompt) {
+    final encoded = base64Encode(utf8.encode(buildUninstallScript()));
     final safePrompt = prompt.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
     return 'do shell script "printf \'%s\' \'$encoded\' | '
         '/usr/bin/base64 -D | /bin/sh" '
@@ -741,29 +1097,24 @@ exit 0
           final parsed = parseAutoProxy(pac.stdout as String);
           perKind['autoproxy'] = {'url': parsed.url, 'enabled': parsed.enabled};
         }
+        // bypass 原清单一并备份（0.1.89）：enable 写默认私网
+        // 绕过清单，disable 按备份恢复；旧备份没有这一键时
+        // disable 不动 bypass（兼容 0.1.88 及以前的备份）。
+        final bypass = await _ns(['-getproxybypassdomains', service]);
+        if (bypass.exitCode == 0) {
+          perKind['bypass'] = parseBypassDomains(bypass.stdout as String);
+        }
         backup[service] = perKind;
       }
       await io.Directory(storageDir).create(recursive: true);
       await _backupFile.writeAsString(jsonEncode(backup));
     }
-    final commands = <List<String>>[];
-    for (final service in services) {
-      // PAC 开着会与手动代理抢生效：接管期间关 PAC，恢复时还原。
-      commands.add(['-setautoproxystate', service, 'off']);
-      for (final kind in _kinds) {
-        commands.add(
-          setProxyArgs(
-            kind,
-            service,
-            '127.0.0.1',
-            port,
-            username: username,
-            password: password,
-          ),
-        );
-        commands.add(['-set${commandInfix(kind)}proxystate', service, 'on']);
-      }
-    }
+    final commands = _enableCommands(
+      services,
+      port: port,
+      username: username,
+      password: password,
+    );
     final batch = await _runBatch(commands, '设置系统代理需要管理员授权');
     var result = batch.result;
     // 回读核对第一个服务真生效（防命令成功但设置没落地的假运行）。
@@ -857,6 +1208,18 @@ exit 0
           }
         }
       }
+      // bypass 恢复（0.1.89）：备份里有这一键才恢复（含空
+      // 清单写空字符串清掉）；旧备份没有这一键就不动，
+      // 不把用户原有绕过清单误清。
+      final bypassRaw = perKind?['bypass'];
+      if (bypassRaw is List) {
+        commands.add(
+          bypassArgs(service, [
+            for (final d in bypassRaw)
+              if (d is String) d,
+          ]),
+        );
+      }
       final pacRaw = perKind?['autoproxy'] as Map<String, dynamic>?;
       if (pacRaw != null) {
         final url = pacRaw['url'] as String? ?? '';
@@ -882,5 +1245,513 @@ exit 0
       CsSettingsStorage().systemProxyActive = false;
     }
     return batch.result;
+  }
+
+  /// enable 的整批写命令（enable 与守卫修复共用）：关 PAC、
+  /// 三种代理指向本机 mixed、写默认 bypass 清单。
+  List<List<String>> _enableCommands(
+    List<String> services, {
+    required int port,
+    String? username,
+    String? password,
+  }) {
+    final commands = <List<String>>[];
+    for (final service in services) {
+      // PAC 开着会与手动代理抢生效：接管期间关 PAC，恢复时还原。
+      commands.add(['-setautoproxystate', service, 'off']);
+      for (final kind in _kinds) {
+        commands.add(
+          setProxyArgs(
+            kind,
+            service,
+            '127.0.0.1',
+            port,
+            username: username,
+            password: password,
+          ),
+        );
+        commands.add(['-set${commandInfix(kind)}proxystate', service, 'on']);
+      }
+      // 默认私网/本地绕过清单（0.1.89）：LAN 与本地域名
+      // 直连不进核心；原清单已备份，disable 时恢复。
+      commands.add(bypassArgs(service, defaultBypassDomains));
+    }
+    return commands;
+  }
+
+  /// 读一个服务的全部原设置（三种代理＋PAC＋bypass）成
+  /// 备份 JSON 片段；任一代理条目读失败返回 null。
+  Future<Map<String, dynamic>?> _readServiceBackup(String service) async {
+    final perKind = <String, dynamic>{};
+    for (final kind in _kinds) {
+      final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
+      if (r.exitCode != 0) {
+        _logCommandFailure(
+          'networksetup -get${commandInfix(kind)}proxy（备份读取）',
+          r,
+        );
+        return null;
+      }
+      perKind[kind] = parseProxyEntry(r.stdout as String).toJson();
+    }
+    final pac = await _ns(['-getautoproxyurl', service]);
+    if (pac.exitCode == 0) {
+      final parsed = parseAutoProxy(pac.stdout as String);
+      perKind['autoproxy'] = {'url': parsed.url, 'enabled': parsed.enabled};
+    }
+    final bypass = await _ns(['-getproxybypassdomains', service]);
+    if (bypass.exitCode == 0) {
+      perKind['bypass'] = parseBypassDomains(bypass.stdout as String);
+    }
+    return perKind;
+  }
+
+  /// 守卫判定（0.1.89，纯函数单测钉死）：一个服务的系统
+  /// 代理是否偏离接管状态——web 代理没指向本机 mixed 端口、
+  /// 或 bypass 缺默认清单任一项，都要重写。
+  @visibleForTesting
+  static bool serviceNeedsRepair(
+    MacosProxyEntry web,
+    List<String> bypass,
+    int port,
+  ) =>
+      !(web.enabled && web.server == '127.0.0.1' && web.port == port) ||
+      !defaultBypassDomains.every(bypass.contains);
+
+  /// 网络切换/睡眠唤醒守卫修复（0.1.89）：回读全部网络
+  /// 服务，偏离接管状态（新服务没被设、设置被改、bypass
+  /// 丢了）就整批重写；新出现的服务先把它的原设置并进
+  /// 备份再覆盖，disable 时能恢复。没偏离返回
+  /// repaired=false 不写任何命令（不打扰、不弹窗）。
+  Future<({MacosProxyResult result, bool repaired})> repairSystemProxy({
+    required int port,
+    String? username,
+    String? password,
+  }) async {
+    late ({MacosProxyResult result, bool repaired}) out;
+    await _serialized(() async {
+      final services = await _services();
+      if (services.isEmpty) {
+        out = (result: MacosProxyResult.failed, repaired: false);
+        return MacosProxyResult.failed;
+      }
+      var needs = false;
+      for (final service in services) {
+        final web = await _ns(['-getwebproxy', service]);
+        final bypass = await _ns(['-getproxybypassdomains', service]);
+        if (web.exitCode != 0 || bypass.exitCode != 0) {
+          needs = true;
+          break;
+        }
+        if (serviceNeedsRepair(
+          parseProxyEntry(web.stdout as String),
+          parseBypassDomains(bypass.stdout as String),
+          port,
+        )) {
+          needs = true;
+          break;
+        }
+      }
+      if (!needs) {
+        out = (result: MacosProxyResult.ok, repaired: false);
+        return MacosProxyResult.ok;
+      }
+      // 备份合并：已有备份的服务保留原备份（不把接管状态
+      // 备份成原设置）；新服务先备份它当前设置再覆盖。
+      Map<String, dynamic> backup = {};
+      if (await _backupFile.exists()) {
+        try {
+          backup =
+              jsonDecode(await _backupFile.readAsString())
+                  as Map<String, dynamic>;
+        } catch (_) {
+          backup = {};
+        }
+      }
+      for (final service in services) {
+        if (backup.containsKey(service)) continue;
+        final perKind = await _readServiceBackup(service);
+        if (perKind == null) {
+          out = (result: MacosProxyResult.failed, repaired: false);
+          return MacosProxyResult.failed;
+        }
+        backup[service] = perKind;
+      }
+      await io.Directory(storageDir).create(recursive: true);
+      await _backupFile.writeAsString(jsonEncode(backup));
+      final batch = await _runBatch(
+        _enableCommands(
+          services,
+          port: port,
+          username: username,
+          password: password,
+        ),
+        '设置系统代理需要管理员授权',
+      );
+      if (batch.result == MacosProxyResult.ok) {
+        CsSettingsStorage().systemProxyActive = true;
+      }
+      out = (
+        result: batch.result,
+        repaired: batch.result == MacosProxyResult.ok,
+      );
+      return batch.result;
+    });
+    return out;
+  }
+
+  io.File get _dnsBackupFile =>
+      io.File(p.join(storageDir, MacosConstants.dnsBackupFileName));
+
+  /// TUN 的 DNS 原设置备份是否还在（崩溃自愈判定）。
+  Future<bool> hasDnsBackup() => _dnsBackupFile.exists();
+
+  /// TUN 开启时把全部服务的 DNS 指向隧道（0.1.89）：先
+  /// 备份原 DNS（已有备份不覆盖，防把隧道地址备份成
+  /// 原值），再整批写 [server]。失败返回分型，调用方停
+  /// 核心不假运行。
+  Future<MacosProxyResult> backupAndSetDns(String server) =>
+      _serialized(() async {
+        final services = await _services();
+        if (services.isEmpty) return MacosProxyResult.failed;
+        if (!await _dnsBackupFile.exists()) {
+          final backup = <String, dynamic>{};
+          for (final service in services) {
+            final r = await _ns(['-getdnsservers', service]);
+            if (r.exitCode != 0) {
+              _logCommandFailure('networksetup -getdnsservers（备份读取）', r);
+              return MacosProxyResult.failed;
+            }
+            backup[service] = parseDnsServers(r.stdout as String);
+          }
+          await io.Directory(storageDir).create(recursive: true);
+          await _dnsBackupFile.writeAsString(jsonEncode(backup));
+        }
+        final batch = await _runBatch([
+          for (final service in services) dnsArgs(service, [server]),
+        ], '设置 DNS 需要管理员授权');
+        return batch.result;
+      });
+
+  /// 恢复 DNS 原设置（0.1.89）：按备份逐服务写回（空清单
+  /// 写 empty 回 DHCP）；无备份直接 ok 不动系统设置。
+  /// 失败保留备份供下次自愈。
+  Future<MacosProxyResult> restoreDns() => _serialized(() async {
+    if (!await _dnsBackupFile.exists()) return MacosProxyResult.ok;
+    Map<String, dynamic> backup;
+    try {
+      backup =
+          jsonDecode(await _dnsBackupFile.readAsString())
+              as Map<String, dynamic>;
+    } catch (_) {
+      return MacosProxyResult.failed;
+    }
+    final services = await _services();
+    if (services.isEmpty) return MacosProxyResult.failed;
+    final commands = <List<String>>[];
+    for (final service in services) {
+      final raw = backup[service];
+      if (raw is List) {
+        commands.add(
+          dnsArgs(service, [
+            for (final d in raw)
+              if (d is String) d,
+          ]),
+        );
+      }
+    }
+    final batch = await _runBatch(commands, '恢复 DNS 需要管理员授权');
+    if (batch.result == MacosProxyResult.ok) {
+      try {
+        await _dnsBackupFile.delete();
+      } catch (_) {}
+    }
+    return batch.result;
+  });
+
+  /// 系统代理是否正指向本机 mixed 端口（托盘勾选回读用，
+  /// 0.1.89）：看第一个网络服务的 web 代理真实状态，
+  /// 不看偏好/标志。
+  Future<bool> isApplied(int port) async {
+    final services = await _services();
+    if (services.isEmpty) return false;
+    final r = await _ns(['-getwebproxy', services.first]);
+    if (r.exitCode != 0) return false;
+    final entry = parseProxyEntry(r.stdout as String);
+    return entry.enabled && entry.server == '127.0.0.1' && entry.port == port;
+  }
+
+  /// 第一个网络服务的 DNS 是否正指向 [server]（守卫校验
+  /// 用，0.1.89）：读不到按没指向处理，守卫会重写。
+  Future<bool> dnsPointsTo(String server) async {
+    final services = await _services();
+    if (services.isEmpty) return false;
+    final r = await _ns(['-getdnsservers', services.first]);
+    if (r.exitCode != 0) return false;
+    return parseDnsServers(r.stdout as String).contains(server);
+  }
+
+  /// root 核心运行前配置字段白名单校验（0.1.89，纯函数
+  /// 单测钉死）：配置内容用户可写、核心以 root 运行，能
+  /// 让 root 写任意文件/下任意内容的字段一律拒——顶层键
+  /// 只许生成器写的那六个；log 不许 output 路径；
+  /// experimental 只许 clash_api 且控制器必须回环；
+  /// inbounds 只许 mixed/tun；rule_set 只许本地文件且路径
+  /// 必须在应用存储目录内（远程 rule_set 会下载落盘）。
+  /// 返回 null 表示通过，否则是拒绝原因。
+  @visibleForTesting
+  static String? validateConfigForRootRun(
+    String configJson, {
+    required String storageDir,
+  }) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(configJson);
+    } catch (_) {
+      return '配置不是合法 JSON';
+    }
+    if (decoded is! Map<String, dynamic>) return '配置根节点不是对象';
+    const topKeys = {
+      'log',
+      'dns',
+      'inbounds',
+      'outbounds',
+      'route',
+      'experimental',
+    };
+    for (final key in decoded.keys) {
+      if (!topKeys.contains(key)) return '配置含不允许的顶层字段 $key';
+    }
+    final log = decoded['log'];
+    if (log is Map) {
+      for (final key in log.keys) {
+        if (key != 'level' && key != 'disabled' && key != 'timestamp') {
+          return '配置 log 含不允许的字段 $key';
+        }
+      }
+    }
+    final experimental = decoded['experimental'];
+    if (experimental is Map) {
+      for (final key in experimental.keys) {
+        if (key != 'clash_api') return '配置 experimental 含不允许的字段 $key';
+      }
+      final clashApi = experimental['clash_api'];
+      if (clashApi is Map) {
+        for (final key in clashApi.keys) {
+          if (key != 'external_controller' &&
+              key != 'secret' &&
+              key != 'default_mode') {
+            return '配置 clash_api 含不允许的字段 $key';
+          }
+        }
+        final controller = clashApi['external_controller'];
+        if (controller is String &&
+            !controller.startsWith('127.0.0.1:') &&
+            !controller.startsWith('localhost:')) {
+          return '配置 clash_api 控制器不在回环地址';
+        }
+      }
+    }
+    final inbounds = decoded['inbounds'];
+    if (inbounds is List) {
+      for (final raw in inbounds) {
+        if (raw is Map && raw['type'] != 'mixed' && raw['type'] != 'tun') {
+          return '配置含不允许的入站类型 ${raw['type']}';
+        }
+      }
+    }
+    final route = decoded['route'];
+    if (route is Map) {
+      final ruleSets = route['rule_set'];
+      if (ruleSets is List) {
+        final normalizedDir = p.normalize(storageDir);
+        for (final raw in ruleSets) {
+          if (raw is! Map) continue;
+          if (raw['type'] != 'local') {
+            return '配置 rule_set 只允许本地文件';
+          }
+          final path = raw['path'];
+          if (path is! String ||
+              !p.normalize(path).startsWith('$normalizedDir/')) {
+            return '配置 rule_set 路径不在应用存储目录内';
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 授权（重）装助手（不带 networksetup 命令）：TUN 核心
+  /// 启停在助手缺失/版本不符/核心二进制哈希不符时走这条，
+  /// 一次弹窗装好后调用方再发核心请求。结果分型同
+  /// [_runBatch] 的 osascript 路径。
+  Future<MacosProxyResult> _installHelper(String prompt) async {
+    try {
+      final uid = await _currentUid();
+      if (uid <= 0) return MacosProxyResult.failed;
+      final script = buildInstallOsascript(
+        const [],
+        prompt,
+        uid,
+        coreBinaryPath: _coreBinaryPath,
+        configSourcePath: _coreConfigPath,
+      );
+      final r = await _runner('/usr/bin/osascript', ['-e', script]);
+      var result = classifyOsascriptResult(r.exitCode, '${r.stderr}');
+      if (result == MacosProxyResult.ok &&
+          '${r.stderr}'.contains('IH_HELPER_INSTALL_FAIL')) {
+        result = MacosProxyResult.helperFailed;
+      }
+      if (result != MacosProxyResult.ok) {
+        _logCommandFailure('osascript 授权安装助手（结果 $result）', r);
+      }
+      return result;
+    } catch (e) {
+      _log('osascript 授权安装助手异常: $e');
+      return MacosProxyResult.failed;
+    }
+  }
+
+  /// 本地核心二进制与 root 副本哈希是否一致（应用升级换
+  /// 二进制后不一致，要授权重装刷新 root 副本）。任一侧
+  /// 读不到返回 null（交给助手请求结果判定）。
+  Future<bool?> _coreBinaryHashMatches() async {
+    try {
+      final shaFile = io.File(p.join(_helperDataDir, coreDirName, coreShaName));
+      if (!await shaFile.exists()) return null;
+      final recorded = (await shaFile.readAsString()).trim();
+      final r = await _runner('/usr/bin/shasum', [
+        '-a',
+        '256',
+        _coreBinaryPath,
+      ]);
+      if (r.exitCode != 0) return null;
+      final actual = '${r.stdout}'.trim().split(RegExp(r'\s+')).first;
+      return recorded.isNotEmpty && recorded == actual;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 经助手以 root 启动核心（TUN，0.1.89）：先做配置字段
+  /// 白名单校验（不过直接失败不弹窗）；助手在位且哈希
+  /// 一致直接发 core-start 免弹；助手缺失/版本不符/哈希
+  /// 不符/回 fail:no-core|hash 时一次授权重装再重试一次。
+  /// 核心本身起不来（check/exec/config）不重装不连弹，
+  /// 以 failCode 区分，调用方按核心启动失败提示。
+  Future<({MacosProxyResult result, int? pid, String? failCode})>
+  startCoreViaHelper() async {
+    try {
+      final configText = await io.File(_coreConfigPath).readAsString();
+      final invalid = validateConfigForRootRun(
+        configText,
+        storageDir: storageDir,
+      );
+      if (invalid != null) {
+        _log('root 核心配置校验拒绝: $invalid');
+        return (
+          result: MacosProxyResult.failed,
+          pid: null,
+          failCode: 'config-invalid',
+        );
+      }
+    } catch (e) {
+      _log('root 核心配置读取失败: $e');
+      return (
+        result: MacosProxyResult.failed,
+        pid: null,
+        failCode: 'no-config',
+      );
+    }
+    if (await _coreBinaryHashMatches() == false) {
+      final installed = await _installHelper('开启 TUN 需要管理员授权');
+      if (installed != MacosProxyResult.ok) {
+        return (result: installed, pid: null, failCode: 'install');
+      }
+    }
+    var resp = await _helperRequest(const [
+      ['core-start'],
+    ]);
+    if (resp == null || resp == 'fail:no-core' || resp == 'fail:hash') {
+      final installed = await _installHelper('开启 TUN 需要管理员授权');
+      if (installed != MacosProxyResult.ok) {
+        return (result: installed, pid: null, failCode: 'install');
+      }
+      resp = await _helperRequest(const [
+        ['core-start'],
+      ]);
+    }
+    if (resp != null && resp.startsWith('ok:')) {
+      return (
+        result: MacosProxyResult.ok,
+        pid: int.tryParse(resp.substring(3)),
+        failCode: null,
+      );
+    }
+    final code = (resp != null && resp.startsWith('fail:'))
+        ? resp.substring(5)
+        : 'helper';
+    _log('root 核心启动失败（响应 $resp）');
+    return (result: MacosProxyResult.failed, pid: null, failCode: code);
+  }
+
+  /// 经助手停 root 核心（0.1.89）：助手在位免弹；助手
+  /// 不可用时授权重装再停（核心以 root 跑着、助手被删的
+  /// 残留场景，不卡死）。幂等：没在跑也回 ok。
+  Future<MacosProxyResult> stopCoreViaHelper() async {
+    var resp = await _helperRequest(const [
+      ['core-stop'],
+    ]);
+    if (resp == 'ok') return MacosProxyResult.ok;
+    if (resp == null) {
+      final installed = await _installHelper('停止 TUN 需要管理员授权');
+      if (installed != MacosProxyResult.ok) return installed;
+      resp = await _helperRequest(const [
+        ['core-stop'],
+      ]);
+      if (resp == 'ok') return MacosProxyResult.ok;
+    }
+    _log('root 核心停止失败（响应 $resp）');
+    return MacosProxyResult.failed;
+  }
+
+  /// 查 root 核心状态（不弹窗）：running 为 null 表示
+  /// 助手不可用查不到（不等于没在跑）。
+  Future<({bool? running, int? pid})> coreStatusViaHelper() async {
+    final resp = await _helperRequest(const [
+      ['core-status'],
+    ]);
+    if (resp == null) return (running: null, pid: null);
+    if (resp.startsWith('ok:')) {
+      return (running: true, pid: int.tryParse(resp.substring(3)));
+    }
+    if (resp == 'stopped') return (running: false, pid: null);
+    return (running: null, pid: null);
+  }
+
+  /// root 核心日志文件路径（应用层 tail 读进日志页；
+  /// 文件 root 属主 644 可读）。
+  String get coreLogPath => p.join(_helperDataDir, coreDirName, coreLogName);
+
+  /// 卸载特权助手（0.1.89）：一次授权删 plist/脚本/数据
+  /// 目录。调用方须先停核心、恢复系统代理与 DNS；卸载后
+  /// 下次开关会重新弹窗安装。结果分型同授权路径。
+  Future<MacosProxyResult> uninstallHelper() async {
+    try {
+      final script = buildUninstallOsascript('卸载特权助手需要管理员授权');
+      final r = await _runner('/usr/bin/osascript', ['-e', script]);
+      var result = classifyOsascriptResult(r.exitCode, '${r.stderr}');
+      if (result == MacosProxyResult.ok &&
+          '${r.stderr}'.contains('IH_HELPER_UNINSTALL_FAIL')) {
+        result = MacosProxyResult.helperFailed;
+      }
+      if (result != MacosProxyResult.ok) {
+        _logCommandFailure('osascript 卸载助手（结果 $result）', r);
+      }
+      return result;
+    } catch (e) {
+      _log('osascript 卸载助手异常: $e');
+      return MacosProxyResult.failed;
+    }
   }
 }

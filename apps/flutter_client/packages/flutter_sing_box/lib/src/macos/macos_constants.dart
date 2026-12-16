@@ -15,4 +15,7 @@ abstract class MacosConstants {
 
   /// 系统代理原设置备份文件名（开启前存、关闭时按它恢复）。
   static const String systemProxyBackupFileName = 'system-proxy-backup.json';
+
+  /// TUN 的 DNS 原设置备份文件名（0.1.89，开启前存、关闭恢复）。
+  static const String dnsBackupFileName = 'dns-backup.json';
 }

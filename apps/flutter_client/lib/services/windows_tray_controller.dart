@@ -9,8 +9,58 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
+
 import '../core/routing_mode.dart';
 import '../l10n/l10n.dart';
+
+/// 节点子菜单一项（0.1.89）：与节点页同一口径——节点名＋
+/// 协议标识＋延迟（ms／测速失败／未测速），当前选中打勾。
+/// [index] 是节点在客户端节点列表里的下标，点击时连同
+/// [name] 一起回传校验，列表变化时不选错节点。
+class TrayNodeItem {
+  const TrayNodeItem({
+    required this.index,
+    required this.name,
+    required this.protocolLabel,
+    this.checked = false,
+    this.latencyMs,
+    this.latencyFailed = false,
+  });
+
+  final int index;
+  final String name;
+  final String protocolLabel;
+  final bool checked;
+  final int? latencyMs;
+  final bool latencyFailed;
+
+  String get label {
+    final latency = latencyMs != null
+        ? '${latencyMs}ms'
+        : latencyFailed
+        ? tr('测速失败')
+        : tr('未测速');
+    return '$name · $protocolLabel · $latency';
+  }
+}
+
+/// 节点子菜单最多显示条数（0.1.89）：大订阅截断防菜单
+/// 拖慢/撑爆屏幕，当前选中节点永远保留在内，超出的条数
+/// 在菜单里明示、去客户端内选。
+const int trayNodeMenuCap = 50;
+
+/// 按上限截断节点子菜单（纯逻辑，可单测）：返回
+/// （显示项， 隐藏条数）。选中项在截断范围外时顶掉最后一
+/// 个未选中项保进来。
+(List<TrayNodeItem>, int) capTrayNodes(List<TrayNodeItem> nodes) {
+  if (nodes.length <= trayNodeMenuCap) return (nodes, 0);
+  final shown = nodes.take(trayNodeMenuCap).toList();
+  final checked = nodes.where((n) => n.checked).firstOrNull;
+  if (checked != null && !shown.contains(checked)) {
+    shown[trayNodeMenuCap - 1] = checked;
+  }
+  return (shown, nodes.length - trayNodeMenuCap);
+}
 
 /// 托盘/状态栏菜单的实时状态（0.1.87）：由主程序从 Riverpod
 /// 状态同步进来，菜单打勾只反映真实状态，不假勾。
@@ -22,6 +72,8 @@ class TrayMenuState {
     this.tunEnabled = false,
     this.showTun = false,
     this.busy = false,
+    this.nodes = const [],
+    this.testingSpeed = false,
   });
 
   final RoutingMode mode;
@@ -30,11 +82,11 @@ class TrayMenuState {
   /// 代理恒随核心启停）；Windows 勾选看 [systemProxyApplied]。
   final bool proxyRunning;
 
-  /// Windows 系统代理真实状态（0.1.88，回读注册表判定）：
-  /// 非 null 时「系统代理」勾选以它为准，不再等同大开关
-  /// （核心在跑但系统代理关着时不勾，核心没跑但残留指向
-  /// ours 时勾着提醒）。macOS 传 null，勾选回落
-  /// [proxyRunning]（原口径不变）。
+  /// 系统代理真实状态（Windows 0.1.88 回读注册表、macOS
+  /// 0.1.89 回读 networksetup）：非 null 时「系统代理」
+  /// 勾选以它为准，不再等同大开关（核心在跑但系统代理
+  /// 关着时不勾，核心没跑但残留指向 ours 时勾着提醒）。
+  /// 传 null 时勾选回落 [proxyRunning]。
   final bool? systemProxyApplied;
 
   /// 「系统代理」项的勾选值（纯判定，可单测）。
@@ -42,11 +94,22 @@ class TrayMenuState {
 
   final bool tunEnabled;
 
-  /// TUN 项只在 Windows 显示（macOS 无 TUN）。
+  /// TUN 项在桌面两平台显示（Windows 0.1.87、macOS
+  /// 0.1.89 起 TUN 与系统代理独立开关）。
   final bool showTun;
 
-  /// 切换中（模式/开关忙）：相关项禁用，防连点竞态。
+  /// 切换中（模式切换忙）：只禁用模式与节点项防竞态。
+  /// 系统代理/TUN 是独立偏好切换，不被模式切换的忙碌态
+  /// 拦住——0.1.88 真机模式切换一旦卡住，托盘里系统代理
+  /// 与 TUN 跟着一起点不动（灰着无反应），本版拆开。
   final bool busy;
+
+  /// 节点子菜单项（0.1.89）：已按可支持口径过滤（xhttp 等
+  /// 不支持节点不进菜单，与配置生成跳过口径一致）。
+  final List<TrayNodeItem> nodes;
+
+  /// 正在测速：测速入口禁用并显示测速中。
+  final bool testingSpeed;
 
   TrayMenuState copyWith({
     RoutingMode? mode,
@@ -55,6 +118,8 @@ class TrayMenuState {
     bool? tunEnabled,
     bool? showTun,
     bool? busy,
+    List<TrayNodeItem>? nodes,
+    bool? testingSpeed,
   }) {
     return TrayMenuState(
       mode: mode ?? this.mode,
@@ -63,6 +128,8 @@ class TrayMenuState {
       tunEnabled: tunEnabled ?? this.tunEnabled,
       showTun: showTun ?? this.showTun,
       busy: busy ?? this.busy,
+      nodes: nodes ?? this.nodes,
+      testingSpeed: testingSpeed ?? this.testingSpeed,
     );
   }
 }
@@ -117,6 +184,7 @@ abstract class TrayIconOps {
   void addListener(TrayListener listener);
   Future<void> setIcon(String assetPath);
   Future<void> setToolTip(String toolTip);
+  Future<void> setTitle(String title);
   Future<void> setContextMenu(Menu menu);
   Future<void> popUpContextMenu();
   Future<void> destroy();
@@ -148,6 +216,8 @@ class _RealTrayOps implements TrayIconOps {
   Future<void> setIcon(String assetPath) => trayManager.setIcon(assetPath);
   @override
   Future<void> setToolTip(String toolTip) => trayManager.setToolTip(toolTip);
+  @override
+  Future<void> setTitle(String title) => trayManager.setTitle(title);
   @override
   Future<void> setContextMenu(Menu menu) => trayManager.setContextMenu(menu);
   @override
@@ -199,6 +269,11 @@ class DesktopTrayController with WindowListener, TrayListener {
   static const String copyEnvKey = 'copy_env';
   static const String openDirKey = 'open_dir';
   static const String quitItemKey = 'quit';
+  static const String nodesKey = 'nodes';
+  static const String nodeKeyPrefix = 'node:';
+  static const String testSpeedKey = 'test_speed';
+  static const String restartCoreKey = 'restart_core';
+  static const String closeConnectionsKey = 'close_connections';
 
   final TrayClosePolicy _policy;
   final TrayWindowOps _windowOps;
@@ -217,13 +292,33 @@ class DesktopTrayController with WindowListener, TrayListener {
   Future<void> Function(RoutingMode mode)? onSelectMode;
   Future<void> Function()? onToggleProxy;
 
-  /// Windows「系统代理」点击（0.1.88）：切换系统代理偏好
-  /// （核心在跑立即应用/恢复，没跑只记偏好），不再启停核心。
-  /// macOS 不接此回调，点击仍走 [onToggleProxy] 大开关逻辑。
+  /// 「系统代理」点击（Windows 0.1.88、macOS 0.1.89）：
+  /// 切换系统代理偏好（核心在跑立即应用/恢复，没跑只记
+  /// 偏好），不再启停核心。没接此回调时回落
+  /// [onToggleProxy] 大开关逻辑。
   Future<void> Function()? onToggleSystemProxy;
   Future<void> Function()? onToggleTun;
   Future<void> Function()? onCopyEnv;
   Future<void> Function()? onOpenDir;
+
+  /// 节点子菜单选中（0.1.89）：下标＋节点名回传，main 按
+  /// 当前列表校验后走与节点页同一 selectNode。
+  Future<void> Function(int index, String name)? onSelectNode;
+
+  /// 节点子菜单「测速」：与节点页一键测速同一入口。
+  Future<void> Function()? onTestSpeed;
+
+  /// 「重启核心」：停后按当前配置再起（手动重启不触发
+  /// 看门狗计数）。
+  Future<void> Function()? onRestartCore;
+
+  /// 「关闭全部连接」：Clash API 关全部现有连接。
+  Future<void> Function()? onCloseConnections;
+
+  /// 窗口藏到后台后／显示前钩子（macOS 关窗隐藏 Dock
+  /// 图标切 activation policy 用，0.1.89）。
+  void Function()? onAfterHide;
+  void Function()? onBeforeShow;
 
   final Duration quitTimeout;
 
@@ -233,7 +328,7 @@ class DesktopTrayController with WindowListener, TrayListener {
     if (!_isDesktop || _initialized) return;
     _initialized = true;
     try {
-      _state = _state.copyWith(showTun: _isWindows());
+      _state = _state.copyWith(showTun: _isWindows() || _isMacOS());
       _windowOps.addListener(this);
       _trayOps.addListener(this);
       await _trayOps.setIcon(trayIconAsset);
@@ -254,10 +349,48 @@ class DesktopTrayController with WindowListener, TrayListener {
     }
   }
 
-  /// 同步菜单状态（模式/代理/TUN/忙碌变化时 main 调）。
+  String? _menuSignature;
+
+  /// 菜单内容签名：状态没变就不重建原生菜单。0.1.88 每次
+  /// 同步都 setContextMenu 重建（设置/状态一变就重建，
+  /// 旧绑定随即销毁）——菜单正开着时重建会把显示中的
+  /// 原生菜单项换掉，点击落到已销毁的绑定上无反应；
+  /// 签名去重后只有内容真变才重建。
+  String _signatureOf(TrayMenuState s) => [
+    s.mode.name,
+    s.proxyRunning,
+    s.systemProxyApplied,
+    s.tunEnabled,
+    s.showTun,
+    s.busy,
+    s.testingSpeed,
+    appLocaleListenable.value.name,
+    for (final n in s.nodes) '${n.index}|${n.label}|${n.checked}',
+  ].join(';');
+
+  /// 同步菜单状态（模式/代理/TUN/节点变化时 main 调）。
+  bool _menuOpen = false;
+
   void updateState(TrayMenuState state) {
-    _state = state.copyWith(showTun: _isWindows());
-    if (_initialized) unawaited(_refreshMenu());
+    _state = state.copyWith(showTun: _isWindows() || _isMacOS());
+    if (!_initialized) return;
+    // 菜单开着时不重建原生菜单（测速逐个回结果、状态
+    // 变化都会触发同步）：换掉显示中的绑定会让点击落空。
+    // 状态先记下，菜单关了再按最新状态重建一次。
+    if (_menuOpen) return;
+    final signature = _signatureOf(_state);
+    if (signature == _menuSignature) return;
+    _menuSignature = signature;
+    unawaited(_refreshMenu());
+  }
+
+  String _speedTitle = '';
+
+  /// 状态栏网速标题（macOS 0.1.89）：同值不重复写原生层。
+  void setSpeedTitle(String title) {
+    if (!_initialized || title == _speedTitle) return;
+    _speedTitle = title;
+    unawaited(_trayOps.setTitle(title));
   }
 
   TrayMenuState get state => _state;
@@ -278,6 +411,7 @@ class DesktopTrayController with WindowListener, TrayListener {
       disabled: s.busy,
       onClick: click(key),
     );
+    final (shownNodes, hiddenCount) = capTrayNodes(s.nodes);
     return Menu(
       items: [
         MenuItem(
@@ -290,11 +424,44 @@ class DesktopTrayController with WindowListener, TrayListener {
         modeItem(modeGlobalKey, RoutingMode.global),
         modeItem(modeDirectKey, RoutingMode.direct),
         MenuItem.separator(),
+        // 节点子菜单（0.1.89）：选中打勾、延迟显示、测速
+        // 入口；大订阅按 trayNodeMenuCap 截断并明示隐藏数。
+        MenuItem.submenu(
+          key: nodesKey,
+          label: tr('节点'),
+          submenu: Menu(
+            items: [
+              MenuItem(
+                key: testSpeedKey,
+                label: s.testingSpeed ? tr('测速中…') : tr('测速'),
+                disabled: s.testingSpeed || s.busy,
+                onClick: click(testSpeedKey),
+              ),
+              MenuItem.separator(),
+              if (shownNodes.isEmpty)
+                MenuItem(label: tr('暂无节点'), disabled: true),
+              for (final node in shownNodes)
+                MenuItem.checkbox(
+                  key: '$nodeKeyPrefix${node.index}',
+                  label: node.label,
+                  checked: node.checked,
+                  disabled: s.busy,
+                  onClick: click('$nodeKeyPrefix${node.index}'),
+                ),
+              if (hiddenCount > 0)
+                MenuItem(
+                  label: trf('还有 {0} 个节点，请在客户端内选择', [hiddenCount]),
+                  disabled: true,
+                ),
+            ],
+          ),
+        ),
+        // 系统代理/TUN 不随模式切换 busy 禁用（0.1.89 拆开，
+        // 见 TrayMenuState.busy 注释）。
         MenuItem.checkbox(
           key: systemProxyKey,
           label: tr('系统代理'),
           checked: s.systemProxyChecked,
-          disabled: s.busy,
           onClick: click(systemProxyKey),
         ),
         if (s.showTun)
@@ -302,9 +469,21 @@ class DesktopTrayController with WindowListener, TrayListener {
             key: tunKey,
             label: tr('TUN 模式'),
             checked: s.tunEnabled,
-            disabled: s.busy,
             onClick: click(tunKey),
           ),
+        MenuItem.separator(),
+        MenuItem(
+          key: restartCoreKey,
+          label: tr('重启核心'),
+          disabled: !s.proxyRunning,
+          onClick: click(restartCoreKey),
+        ),
+        MenuItem(
+          key: closeConnectionsKey,
+          label: tr('关闭全部连接'),
+          disabled: !s.proxyRunning,
+          onClick: click(closeConnectionsKey),
+        ),
         MenuItem(
           key: copyEnvKey,
           label: tr('复制环境变量'),
@@ -325,13 +504,34 @@ class DesktopTrayController with WindowListener, TrayListener {
     );
   }
 
-  Future<void> _refreshMenu() => _trayOps.setContextMenu(buildMenu());
+  Future<void> _refreshMenu() {
+    _menuSignature = _signatureOf(_state);
+    return _trayOps.setContextMenu(buildMenu());
+  }
+
+  /// 弹菜单前先按当前状态重建一次（0.1.89）：保证显示的
+  /// 菜单绑定是最新一份、点击回调接在活着的原生项上，
+  /// 不吃之前重建竞态留下的旧绑定。重建在弹出之前完成，
+  /// 菜单开着期间 updateState 签名去重、不再换绑定。
+  Future<void> _popUpMenu() async {
+    await _refreshMenu();
+    _menuOpen = true;
+    try {
+      await _trayOps.popUpContextMenu();
+    } finally {
+      _menuOpen = false;
+      // 开着期间攒下的状态变化现在补一次重建。
+      if (_signatureOf(_state) != _menuSignature) {
+        unawaited(_refreshMenu());
+      }
+    }
+  }
 
   @override
   void onWindowClose() {
     switch (_policy.onCloseRequested()) {
       case TrayCloseAction.hide:
-        unawaited(_windowOps.hide());
+        unawaited(_windowOps.hide().then((_) => onAfterHide?.call()));
       case TrayCloseAction.quit:
         unawaited(_windowOps.destroy());
     }
@@ -341,7 +541,7 @@ class DesktopTrayController with WindowListener, TrayListener {
   void onTrayIconMouseDown() {
     if (_isMacOS()) {
       // macOS 状态栏单击：下拉菜单，不打开主窗口。
-      unawaited(_trayOps.popUpContextMenu());
+      unawaited(_popUpMenu());
     } else {
       unawaited(_showWindow());
     }
@@ -349,7 +549,7 @@ class DesktopTrayController with WindowListener, TrayListener {
 
   @override
   void onTrayIconRightMouseDown() {
-    unawaited(_trayOps.popUpContextMenu());
+    unawaited(_popUpMenu());
   }
 
   String? _lastDispatchKey;
@@ -367,13 +567,20 @@ class DesktopTrayController with WindowListener, TrayListener {
     final now = DateTime.now();
     if (_lastDispatchKey == key &&
         _lastDispatchAt != null &&
-        now.difference(_lastDispatchAt!) <
-            const Duration(milliseconds: 300)) {
+        now.difference(_lastDispatchAt!) < const Duration(milliseconds: 300)) {
       return;
     }
     _lastDispatchKey = key;
     _lastDispatchAt = now;
     debugPrint('托盘菜单点击: $key');
+    if (key.startsWith(nodeKeyPrefix)) {
+      final index = int.tryParse(key.substring(nodeKeyPrefix.length));
+      final item = _state.nodes.where((n) => n.index == index).firstOrNull;
+      if (index != null && item != null) {
+        unawaited(onSelectNode?.call(index, item.name) ?? Future.value());
+      }
+      return;
+    }
     switch (key) {
       case showItemKey:
         unawaited(_showWindow());
@@ -384,9 +591,10 @@ class DesktopTrayController with WindowListener, TrayListener {
       case modeDirectKey:
         unawaited(onSelectMode?.call(RoutingMode.direct) ?? Future.value());
       case systemProxyKey:
-        // Windows 改切换系统代理偏好（0.1.88）；macOS 保持
-        // 大开关启停逻辑不变。
-        if (_isWindows() && onToggleSystemProxy != null) {
+        // 桌面两平台都改切换系统代理偏好（Windows 0.1.88、
+        // macOS 0.1.89，与 TUN 独立开关）；没接回调时回落
+        // 大开关启停。
+        if (onToggleSystemProxy != null) {
           unawaited(onToggleSystemProxy!.call());
         } else {
           unawaited(onToggleProxy?.call() ?? Future.value());
@@ -397,6 +605,12 @@ class DesktopTrayController with WindowListener, TrayListener {
         unawaited(onCopyEnv?.call() ?? Future.value());
       case openDirKey:
         unawaited(onOpenDir?.call() ?? Future.value());
+      case testSpeedKey:
+        unawaited(onTestSpeed?.call() ?? Future.value());
+      case restartCoreKey:
+        unawaited(onRestartCore?.call() ?? Future.value());
+      case closeConnectionsKey:
+        unawaited(onCloseConnections?.call() ?? Future.value());
       case quitItemKey:
         _policy.requestQuit();
         unawaited(_quit());
@@ -404,6 +618,7 @@ class DesktopTrayController with WindowListener, TrayListener {
   }
 
   Future<void> _showWindow() async {
+    onBeforeShow?.call();
     await _windowOps.show();
     await _windowOps.focus();
   }

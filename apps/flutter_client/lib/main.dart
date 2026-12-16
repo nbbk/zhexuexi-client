@@ -11,16 +11,23 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core/app_motion.dart';
 import 'core/app_theme.dart';
+import 'core/clash_api_client.dart' show TrafficSample;
 import 'core/core_provider.dart';
 import 'features/update/app_update_dialog.dart';
+import 'core/node_model.dart';
+import 'core/singbox_config.dart';
 import 'core/singbox_core.dart';
-import 'services/android_widget_service.dart';import 'services/app_update/app_update_provider.dart';
+import 'services/android_widget_service.dart';
+import 'services/app_update/app_update_provider.dart';
 import 'services/app_update/app_updater.dart';
 import 'services/app_update/semver.dart';
 import 'services/heartbeat_service.dart';
 import 'services/config_rebuild.dart';
+import 'services/desktop_core_guard.dart';
 import 'services/custom_rules_notifier.dart';
 import 'services/lan_proxy_notifier.dart';
+import 'services/macos_dock_policy.dart';
+import 'services/macos_system_proxy.dart';
 import 'services/nodes_notifier.dart';
 import 'services/routing_mode_notifier.dart';
 import 'services/remote_config_notifier.dart';
@@ -63,8 +70,8 @@ Future<void> main() async {
   // services/windows_single_instance.dart）。
   if (Platform.isWindows) {
     try {
-      final first =
-          await WindowsSingleInstanceGuard.instance.ensureFirstInstance();
+      final first = await WindowsSingleInstanceGuard.instance
+          .ensureFirstInstance();
       if (!first) exit(0);
     } catch (_) {
       // 单实例接不上时继续启动。
@@ -114,6 +121,27 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   StreamSubscription<CoreStatus>? _widgetStatusSub;
   StreamSubscription<CoreStatus>? _heartbeatStatusSub;
   StreamSubscription<CoreStatus>? _trayStatusSub;
+  MacosNetworkGuard? _macosGuard;
+
+  /// 桌面核心看门狗（0.1.89）：意外退出自动重启、手动停
+  /// 不重启，判定见 desktop_core_guard.dart。
+  final CoreWatchdog _watchdog = CoreWatchdog();
+  CoreStatus _prevCoreStatus = CoreStatus.stopped;
+  Timer? _watchdogTimer;
+
+  /// 状态栏网速订阅（macOS 0.1.89，设置开＋核心在跑才订）。
+  StreamSubscription<TrafficSample>? _speedTitleSub;
+  DateTime? _lastSpeedTitleAt;
+
+  /// 全局提示通道：看门狗重启/换端口这类后台事件也要让
+  /// 用户看见，不只记日志。
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+
+  void _showNotice(String message) {
+    _messengerKey.currentState?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   bool _coreReadyForWidget = false;
 
   /// 启动安静查已为哪个版本弹过新版提示（同一版本只弹一次，
@@ -152,33 +180,46 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     // 代理保持运行。
     if (Platform.isWindows || Platform.isMacOS) {
       final tray = DesktopTrayController.instance;
-      tray.onBeforeQuit =
-          () => ref.read(coreServiceProvider).shutdownForExit();
+      tray.onBeforeQuit = () => ref.read(coreServiceProvider).shutdownForExit();
       tray.onSelectMode = (mode) async {
         final ok = await ref.read(routingModeProvider.notifier).setMode(mode);
         if (!ok) await tray.showWindow();
         _syncTrayState();
       };
       tray.onToggleProxy = _toggleProxyFromTray;
-      // Windows 托盘「系统代理」（0.1.88）：切换偏好，核心在跑
-      // 立即应用/恢复注册表，没跑只记偏好下次启动生效；失败
-      // 显示窗口看提示入口（设置页开关已回滚，不假勾）。
-      // macOS 不走此回调，仍是大开关启停。
+      // 托盘/状态栏「系统代理」（Windows 0.1.88、macOS
+      // 0.1.89 同口径）：切换偏好，核心在跑立即应用/恢复，
+      // 没跑只记偏好下次启动生效；失败显示窗口看提示入口
+      // （开关已回滚，不假勾）。
       tray.onToggleSystemProxy = () async {
-        if (!Platform.isWindows) return;
         final next = !ref.read(settingsProvider).systemProxy;
-        final ok = await setWindowsSystemProxy(ref, next);
+        final ok = Platform.isWindows
+            ? await setWindowsSystemProxy(ref, next)
+            : await setMacosSystemProxy(ref, next);
         if (!ok) await tray.showWindow();
         _syncTrayState();
       };
+      // 「TUN 模式」勾选（Windows 0.1.87、macOS 0.1.89）：
+      // 切换有效 TUN 偏好（macOS 是独立偏好 macosTun）并
+      // 重建配置，失败回滚。
       tray.onToggleTun = () async {
-        if (!Platform.isWindows) return;
-        final prev = ref.read(settingsProvider).tun;
-        await ref.read(settingsProvider.notifier).setTun(!prev);
-        final ok = await rebuildConfigWithCurrentSettings(ref);
-        if (!ok) {
-          await ref.read(settingsProvider.notifier).setTun(prev);
-          await tray.showWindow();
+        final settings = ref.read(settingsProvider.notifier);
+        if (Platform.isMacOS) {
+          final prev = ref.read(settingsProvider).macosTun;
+          await settings.setMacosTun(!prev);
+          final ok = await rebuildConfigWithCurrentSettings(ref);
+          if (!ok) {
+            await settings.setMacosTun(prev);
+            await tray.showWindow();
+          }
+        } else {
+          final prev = ref.read(settingsProvider).tun;
+          await settings.setTun(!prev);
+          final ok = await rebuildConfigWithCurrentSettings(ref);
+          if (!ok) {
+            await settings.setTun(prev);
+            await tray.showWindow();
+          }
         }
         _syncTrayState();
       };
@@ -196,16 +237,76 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         final dir = await getApplicationSupportDirectory();
         await Process.run(Platform.isMacOS ? 'open' : 'explorer', [dir.path]);
       };
-      _trayStatusSub = ref
-          .read(coreServiceProvider)
-          .statusStream
-          .listen((_) => _syncTrayState());
+      // 节点子菜单（0.1.89）：选中走与节点页同一
+      // selectNode（核心在跑切 selector、落盘、DNS 策略
+      // 跟随都在里面），测速走同一 testAllSpeeds；结果经
+      // nodesProvider 监听同步回菜单打勾/延迟，双向一致。
+      tray.onSelectNode = (index, name) async {
+        final nodes = ref.read(nodesProvider).nodes;
+        Node? target;
+        if (index >= 0 && index < nodes.length && nodes[index].name == name) {
+          target = nodes[index];
+        } else {
+          target = nodes.where((n) => n.name == name).firstOrNull;
+        }
+        if (target == null) {
+          await tray.showWindow();
+          return;
+        }
+        final ok = await ref.read(nodesProvider.notifier).selectNode(target);
+        if (!ok) await tray.showWindow();
+        _syncTrayState();
+      };
+      tray.onTestSpeed = () async {
+        await ref.read(nodesProvider.notifier).testAllSpeeds();
+        _syncTrayState();
+      };
+      // 重启核心（0.1.89）：手动重启抑制看门狗，停后按
+      // 当前配置再起，系统代理/TUN 随 started 重新应用
+      // （与批次 A 口径一致）。
+      tray.onRestartCore = () async {
+        final core = ref.read(coreServiceProvider);
+        if (core.status != CoreStatus.started) return;
+        _watchdog.suppress = true;
+        try {
+          await core.stop();
+          final notice = await ensureMixedPortFree(ref);
+          if (notice != null) _showNotice(notice);
+          syncWindowsSystemProxyPreference(ref);
+          syncMacosSystemProxyPreference(ref);
+          await core.start(isRetry: true);
+        } catch (_) {
+          await tray.showWindow();
+        } finally {
+          _watchdog.suppress = false;
+          _watchdog.reset();
+          _syncTrayState();
+        }
+      };
+      tray.onCloseConnections = () async {
+        await ref.read(clashApiClientProvider).closeAllConnections();
+      };
+      // 关窗隐藏 Dock（macOS 0.1.89）：设置开着时藏窗切
+      // accessory、开窗恢复 regular。
+      tray.onAfterHide = () {
+        if (Platform.isMacOS && ref.read(settingsProvider).hideDockWhenHidden) {
+          unawaited(setMacosDockHidden(true));
+        }
+      };
+      tray.onBeforeShow = () {
+        if (Platform.isMacOS) unawaited(setMacosDockHidden(false));
+      };
+      _trayStatusSub = ref.read(coreServiceProvider).statusStream.listen((
+        status,
+      ) {
+        _onCoreStatusForWatchdog(status);
+        _syncTrayState();
+        _syncSpeedTitle();
+      });
       // 0.1.88：回调接好后再 init 一次（幂等）——main 里 runApp
       // 前的 init 若失败可在此重试；随后 _syncTrayState 重建
       // 菜单，保证菜单点击监听是在引擎运行后注册的新绑定。
-      unawaited(
-        DesktopTrayController.instance.init().catchError((_) {}),
-      );
+      unawaited(DesktopTrayController.instance.init().catchError((_) {}));
       _syncTrayState();
     }
     // macOS 退出收尾（0.1.77；0.1.87 起关窗挂后台、状态栏/Dock 退出）：
@@ -225,6 +326,13 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
           return AppExitResponse.exit;
         },
       );
+    }
+    // macOS 网络切换/睡眠唤醒守卫（0.1.89）：connectivity
+    // 变化＋resumed＋60 秒周期校验，核心在跑时回读重写
+    // 系统代理、校验 TUN/DNS（见 macos_system_proxy.dart
+    // 的选型记录）。
+    if (Platform.isMacOS) {
+      _macosGuard = createMacosNetworkGuard()..start();
     }
     // 远程配置（切片 7）：先读缓存立刻生效，后台再拉新版；
     // 失败不阻断界面，首页按来源给一句提示。
@@ -267,10 +375,91 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   /// 覆盖新状态（连点开关/核心启停竞态）。
   int _traySyncSeq = 0;
 
-  /// 托盘/状态栏菜单状态同步（0.1.87，0.1.88 Windows 系统
-  /// 代理勾选改回读注册表真实状态）：模式、代理运行、TUN
-  /// 与客户端内操作同源，菜单打勾反映真实状态。macOS 系统
-  /// 代理勾选仍与大开关同源（传 null 回落 proxyRunning）。
+  /// 托盘/状态栏菜单状态同步（0.1.87，系统代理勾选回读
+  /// 真实状态：Windows 0.1.88 注册表、macOS 0.1.89
+  /// networksetup）：模式、代理运行、TUN 与客户端内操作
+  /// 同源，菜单打勾反映真实状态。
+  /// 看门狗接线（桌面 0.1.89）：started→error 意外退出
+  /// 按退避自动重启（上限 3 次），重启前查端口冲突换
+  /// 端口、同步系统代理偏好，started 后插件按偏好恢复
+  /// 系统代理/TUN（批次 A 口径）；次数用完提示用户手动
+  /// 处理。手动停/手动重启不触发（判定在 CoreWatchdog）。
+  void _onCoreStatusForWatchdog(CoreStatus status) {
+    final prev = _prevCoreStatus;
+    _prevCoreStatus = status;
+    if (!Platform.isWindows && !Platform.isMacOS) return;
+    final decision = _watchdog.onStatus(prev, status, DateTime.now());
+    switch (decision.action) {
+      case WatchdogAction.none:
+        return;
+      case WatchdogAction.giveUp:
+        _showNotice(tr('核心多次意外退出，已停止自动重启，请手动开启或查看日志'));
+        return;
+      case WatchdogAction.restart:
+        _showNotice(
+          trf('核心意外退出，{0} 秒后自动重启（第 {1} 次）', [
+            decision.delay.inSeconds,
+            _watchdog.attempts,
+          ]),
+        );
+        _watchdogTimer?.cancel();
+        _watchdogTimer = Timer(decision.delay, () async {
+          if (!mounted) return;
+          final core = ref.read(coreServiceProvider);
+          if (core.status == CoreStatus.started ||
+              core.status == CoreStatus.starting) {
+            return;
+          }
+          try {
+            final notice = await ensureMixedPortFree(ref);
+            if (notice != null) _showNotice(notice);
+            syncWindowsSystemProxyPreference(ref);
+            syncMacosSystemProxyPreference(ref);
+            await core.start(isRetry: true);
+          } catch (_) {
+            // 重启失败状态流会再报 error，看门狗按次数继续
+            // 判定或用完提示，不在这里连环重试。
+          }
+        });
+    }
+  }
+
+  /// 状态栏网速（macOS 0.1.89）：设置开＋核心在跑才订阅
+  /// /traffic，标题 2 秒节流更新不耗电；关设置/停核心
+  /// 立即清标题退订。
+  void _syncSpeedTitle() {
+    if (!Platform.isMacOS) return;
+    final enabled =
+        ref.read(settingsProvider).statusBarSpeed &&
+        ref.read(coreServiceProvider).status == CoreStatus.started;
+    if (!enabled) {
+      unawaited(_speedTitleSub?.cancel());
+      _speedTitleSub = null;
+      DesktopTrayController.instance.setSpeedTitle('');
+      return;
+    }
+    if (_speedTitleSub != null) return;
+    _speedTitleSub = ref
+        .read(clashApiClientProvider)
+        .trafficStream()
+        .listen(
+          (sample) {
+            final now = DateTime.now();
+            if (_lastSpeedTitleAt != null &&
+                now.difference(_lastSpeedTitleAt!) <
+                    const Duration(seconds: 2)) {
+              return;
+            }
+            _lastSpeedTitleAt = now;
+            DesktopTrayController.instance.setSpeedTitle(
+              traySpeedTitle(up: sample.up, down: sample.down),
+            );
+          },
+          onError: (_) {},
+          onDone: () => _speedTitleSub = null,
+        );
+  }
+
   void _syncTrayState() {
     if (!Platform.isWindows && !Platform.isMacOS) return;
     final seq = ++_traySyncSeq;
@@ -280,23 +469,30 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
           mode: ref.read(routingModeProvider).mode,
           proxyRunning:
               ref.read(coreServiceProvider).status == CoreStatus.started,
-          systemProxyApplied:
-              Platform.isWindows ? _lastSystemProxyApplied : null,
-          tunEnabled: ref.read(settingsProvider).tun,
+          systemProxyApplied: _lastSystemProxyApplied,
+          tunEnabled: effectiveTunEnabled(
+            isMacOS: Platform.isMacOS,
+            settings: ref.read(settingsProvider),
+          ),
           busy: ref.read(routingModeProvider).switching,
+          nodes: _trayNodeItems(),
+          testingSpeed: ref.read(nodesProvider).testingSpeed,
         ),
       );
     }
 
     push();
-    if (Platform.isWindows) {
+    if (Platform.isWindows || Platform.isMacOS) {
       unawaited(
-        windowsSystemProxyApplied(ref).then((applied) {
-          if (seq != _traySyncSeq || !mounted) return;
-          if (applied == _lastSystemProxyApplied) return;
-          _lastSystemProxyApplied = applied;
-          push();
-        }),
+        (Platform.isWindows
+                ? windowsSystemProxyApplied(ref)
+                : macosSystemProxyApplied(ref))
+            .then((applied) {
+              if (seq != _traySyncSeq || !mounted) return;
+              if (applied == _lastSystemProxyApplied) return;
+              _lastSystemProxyApplied = applied;
+              push();
+            }),
       );
     }
   }
@@ -304,6 +500,31 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   /// 托盘「系统代理」开关（0.1.87）：与首页大开关同一逻辑——
   /// 在跑就停，没跑按当前模式生成配置再启动；失败显示窗口让
   /// 用户在界面里看原因，不静默。
+  /// 节点子菜单项（0.1.89）：只进配置生成支持的节点
+  /// （selectorTagForNode 非空，xhttp 等不支持的不进，
+  /// 与节点页跳过口径一致），选中以 selectedNode 为准
+  /// （没选过时默认节点打勾，与节点页「使用中」一致）。
+  List<TrayNodeItem> _trayNodeItems() {
+    final state = ref.read(nodesProvider);
+    final selected = state.selectedNode;
+    return [
+      for (var i = 0; i < state.nodes.length; i++)
+        if (SingboxConfigBuilder.selectorTagForNode(
+              state.nodes,
+              state.nodes[i],
+            ) !=
+            null)
+          TrayNodeItem(
+            index: i,
+            name: state.nodes[i].name,
+            protocolLabel: state.nodes[i].protocol.label,
+            checked: identical(state.nodes[i], selected),
+            latencyMs: state.nodes[i].latencyMs,
+            latencyFailed: state.nodes[i].latencyFailed,
+          ),
+    ];
+  }
+
   Future<void> _toggleProxyFromTray() async {
     final core = ref.read(coreServiceProvider);
     try {
@@ -327,7 +548,10 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       )) {
         await ref.read(settingsProvider.notifier).setTun(true);
       }
+      final portNotice = await ensureMixedPortFree(ref);
+      if (portNotice != null) _showNotice(portNotice);
       syncWindowsSystemProxyPreference(ref);
+      syncMacosSystemProxyPreference(ref);
       final lan = ref.read(lanProxyProvider);
       final creds = lan.authCredentials;
       final result = await core.applyNodes(
@@ -337,7 +561,10 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         autoSelect: nodesState.autoSelectEnabled,
         egressPreference: ref.read(settingsProvider).egressPreference,
         customRules: ref.read(customRulesProvider.notifier).activeRules,
-        tunEnabled: ref.read(settingsProvider).tun,
+        tunEnabled: effectiveTunEnabled(
+          isMacOS: Platform.isMacOS,
+          settings: ref.read(settingsProvider),
+        ),
         lanProxy: lan.enabled,
         lanProxyPort: lan.port,
         lanProxyUsername: creds?.username,
@@ -398,6 +625,9 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     _widgetStatusSub?.cancel();
     _heartbeatStatusSub?.cancel();
     _trayStatusSub?.cancel();
+    _watchdogTimer?.cancel();
+    unawaited(_speedTitleSub?.cancel());
+    _macosGuard?.dispose();
     super.dispose();
   }
 
@@ -409,7 +639,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   /// 弹窗里写明：已下载的安装包还在，设置页 → 检查应用更新 →
   /// 点“更新并重启”可再试一次；完整日志在标记里带的路径。
   Future<void> _showLastUpdateFailure() async {
-    if (!Platform.isWindows) return;
+    if (!Platform.isWindows && !Platform.isMacOS) return;
     final updater = ref.read(appUpdaterProvider);
     final failure = await updater.readUpdateFailure();
     if (failure == null || !mounted) return;
@@ -424,7 +654,10 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       builder: (context) => AlertDialog(
         title: Text(trf('上次更新到 v{0} 失败了', [failure.version])),
         content: Text(
-          trf('{0}\n\n已下载的安装包还在，设置页 → 检查应用更新 → 点“更新并重启”可再试一次。\n完整日志：{1}', [failure.message, failure.logPath]),
+          trf('{0}\n\n已下载的安装包还在，设置页 → 检查应用更新 → 点“更新并重启”可再试一次。\n完整日志：{1}', [
+            failure.message,
+            failure.logPath,
+          ]),
         ),
         actions: [
           TextButton(
@@ -487,17 +720,25 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     }
     if (Platform.isWindows || Platform.isMacOS) {
       ref.listen(routingModeProvider, (_, _) => _syncTrayState());
-      ref.listen(settingsProvider, (_, _) => _syncTrayState());
+      ref.listen(settingsProvider, (_, _) {
+        _syncTrayState();
+        _syncSpeedTitle();
+      });
+      // 节点/选中/延迟变化同步回托盘节点子菜单（0.1.89）。
+      ref.listen(nodesProvider, (_, _) => _syncTrayState());
     }
-    if (Platform.isWindows) {
-      // 系统代理偏好/mixed 端口变化即同步进插件存储（0.1.88
-      // 单点，见 windows_system_proxy.dart）：设置异步读回、
-      // 改端口都覆盖，核心下次 started 时按最新值写注册表。
+    if (Platform.isWindows || Platform.isMacOS) {
+      // 系统代理偏好/mixed 端口变化即同步进插件存储（桌面
+      // 单点，见 windows_system_proxy.dart /
+      // macos_system_proxy.dart）：设置异步读回、改端口都
+      // 覆盖，核心下次启动时按最新值应用。
       ref.listen(settingsProvider, (_, _) {
         syncWindowsSystemProxyPreference(ref);
+        syncMacosSystemProxyPreference(ref);
       });
       ref.listen(lanProxyProvider, (_, _) {
         syncWindowsSystemProxyPreference(ref);
+        syncMacosSystemProxyPreference(ref);
       });
     }
     final brand = ref.watch(remoteConfigProvider).config.brand;
@@ -512,26 +753,27 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       valueListenable: appLocaleListenable,
       builder: (context, locale, _) => MaterialApp(
         key: ValueKey(locale),
+        scaffoldMessengerKey: _messengerKey,
         title: brand.appName,
-      theme: themeDef.themeData,
-      // 0.1.69 第 3(a) 项：点输入框以外的区域收起焦点／键盘（全端）；
-      // builder 包在 Navigator 外层，页面与弹窗都覆盖。
-      // 状态栏/导航栏图标亮暗随主题亮度走（0.1.73 亮色主题）：
-      // 暗色主题浅图标、亮色主题深图标，栏底透明露出主题渐变。
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: darkTheme
-              ? Brightness.light
-              : Brightness.dark,
-          statusBarBrightness: darkTheme ? Brightness.dark : Brightness.light,
-          systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness: darkTheme
-              ? Brightness.light
-              : Brightness.dark,
+        theme: themeDef.themeData,
+        // 0.1.69 第 3(a) 项：点输入框以外的区域收起焦点／键盘（全端）；
+        // builder 包在 Navigator 外层，页面与弹窗都覆盖。
+        // 状态栏/导航栏图标亮暗随主题亮度走（0.1.73 亮色主题）：
+        // 暗色主题浅图标、亮色主题深图标，栏底透明露出主题渐变。
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: darkTheme
+                ? Brightness.light
+                : Brightness.dark,
+            statusBarBrightness: darkTheme ? Brightness.dark : Brightness.light,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarIconBrightness: darkTheme
+                ? Brightness.light
+                : Brightness.dark,
+          ),
+          child: DismissKeyboard(child: child ?? const SizedBox.shrink()),
         ),
-        child: DismissKeyboard(child: child ?? const SizedBox.shrink()),
-      ),
         home: AppShell(appName: brand.appName),
       ),
     );

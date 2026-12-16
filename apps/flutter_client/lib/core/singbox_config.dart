@@ -205,154 +205,164 @@ class SingboxConfigBuilder {
     (label: tr('防泄漏'), value: tr('已开启，不可关闭')),
   ];
 
-/// 从节点列表生成完整 sing-box 配置。
-///
-/// [mode] 只改 route 段与 DNS 规则的解析路径，不改节点出站：
-/// - 规则模式：TikTok / 社交 / 流媒体 / 测 IP / Google 基础域 / GitHub 基础域 → Proxy，
-///   `.cn` → direct，中国域名（geosite-cn 规则集，0.1.37）→ direct，中国 IP
-///   （geoip-cn 规则集）→ direct，其余境外落
-///   final=Proxy（0.1.35：境外默认走代理，nodeseek.com 这类没进白名单
-///   的境外站不再直连撞墙；以前是 final=direct，漏一个域名坏一个，
-///   Google 0.1.2、GitHub 0.1.33 都是这么补的）；DNS 规则：
-///   `.cn` 直连解析，TikTok 与测 IP / 社交 / 流媒体 / Google 基础域
-///   走代理 DNS（GitHub 不单列：未列入规则的域名走 DNS final，有节点时本来就是 dns-proxy），
-///   中国域名（geosite-cn 规则集，0.1.37）走直连解析；
-/// - 全局模式：route 无规则，final = 有节点时 `Proxy`、无节点时 `direct`
-///   （无节点时没有 Proxy 组，final 不能指不存在的出站）；DNS 规则
-///   全部走代理 DNS（有节点时经 detour Proxy，无节点时 dns-proxy 无
-///   detour、服务器是 IP 8.8.8.8，与空配置规则一致），final 同样走
-///   代理 DNS（有节点时）；
-/// - 直连模式：route 无规则，final = direct；DNS 规则全部走直连解析，
-///   不让任何 DNS 查询经代理出站（否则“全部直连”名不副实），final
-///   同样走直连解析。
-///
-/// DNS final 的口径（2026-11-26 根因修复）：规则都不命中时走的解析
-/// 路径。有节点且不是直连模式时走 `dns-proxy`——未列入规则的境外
-/// 域名也经代理解析，避开国内对境外解析的拦截与污染；流量本身仍按
-/// route 走直连还是代理，DNS 走代理不改变分流。之前 final 是
-/// `dns-dot`（DoT 8.8.8.8:853 直连），国内直连 8.8.8.8 被拦，所有
-/// 未列入规则的域名（包括测速地址 www.gstatic.com）都解析失败——
-/// 开关开着没网络、测速全红点的根因就在这里，不是节点不通。
-///
-/// [selectedNodeName]（切片 4）：selector `Proxy` 的默认出站。
-/// 给了且该节点在配置里时用它；没给、名字不在列表里、或该节点
-/// 生成时被跳过时，回落到默认规则（第一个直连节点，没有时第一个）。
-/// 注意这里认的是节点名不是 tag：重名节点加 ` (2)` 后缀的去重
-/// 在生成时做，调用方不用自己算 tag。
-///
-/// 钉死入站（0.1.45）：选中的是哪个入站条目，selector 默认就是那
-/// 条入站自己的出站 tag，不再是节点组 tag——多入站节点以前在
-/// selector 里只占组 tag 一位，组内由 urltest 按延迟自动切入站，
-/// 用户点的入站说了不算（用户 2026-12-05 真机报：选了
-/// `测试机-hy2-443-A`，流量却走了 `测试机-hy2-443-v6-A`）。
-///
-/// [autoSelect]（0.1.45）：自动选择模式开着时为 true。此时不钉
-/// DNS 策略——自动选择没表达 v4/v6 偏好，解析策略保持默认
-/// `prefer_ipv6`；选中节点本身仍照常钉死（自动选择选中的那条
-/// 就是当前要用的那条，后台每 5 分钟重测改选时再切）。
-///
-/// [customRules]（切片 6）：用户自定义规则（只取已启用的），按
-/// 动作插在内置规则前面（先命中先走，用户规则优先）：走代理的域
-/// 名 → `Proxy`，直连的域名 → `direct`；DNS 规则同样插在前面
-/// （走代理的域名走 `dns-proxy`，直连的域名走 `dns-direct`），
-/// 三种模式都生效（全局模式下自定义直连是唯一的例外口，直连模式
-/// 下自定义代理是唯一的例外口）。没有节点时走代理的自定义规则
-/// 不进配置（没有 `Proxy` 组可指），直连的照常进。
-///
-/// [geoipDbPath]（0.1.36）：规则模式 geoip 规则集的磁盘绝对路径（见
-/// [GeoipDatabase.ensure] 拷出来的 `geoip-cn.srs`，二进制规则集），
-/// 写进配置的 `route.rule_set`（geoip-cn 一项，`type: local` +
-/// `format: binary` + `path`）。规则模式有节点时必须给：给了才写
-/// rule_set 段与 geoip-cn 规则（中国 IP → direct）与 final=Proxy；
-/// 没给时不写 rule_set 段与这条规则，但 final 仍是 Proxy——中国 IP
-/// 会多走代理，绝不静默回 direct（fail-closed；真正缺库时
-/// CoreService.applyNodes 那层会 loud 失败，返回 ok=false、旧配置
-/// 继续跑）。没节点时不用给（没有 Proxy 组可指，final 本来就是
-/// direct，写了也没用）。全局／直连模式不用给（全局 final=Proxy 已
-/// 兜底一切，直连 final=direct 不分流）。
-///
-/// 注意（0.1.36）：不要再写内联 `geoip` 规则——sing-box 1.12 起
-/// `geoip`/`source_geoip` 规则字段直接作废，规则里只要带 geoip 就
-/// 报 `geoip database is deprecated in sing-box 1.8.0 and removed
-/// in sing-box 1.12.0`（0.1.35 真机 Windows 与安卓都因此起不来），
-/// 跟 `route.geoip.path` 配没配、库文件对不对都无关；1.12+ 的正途
-/// 是 rule_set。
-///
-/// [geositeDbPath]（0.1.37）：规则模式 geosite 规则集的磁盘绝对路径（见
-/// [GeoipDatabase.ensureGeosite] 拷出来的 `geosite-cn.srs`，二进制规则集），
-/// 写进配置的 `route.rule_set`（geosite-cn 一项，`type: local` +
-/// `format: binary` + `path`）。规则模式有节点时必须给：给了才写
-/// rule_set 段与 geosite-cn 规则（中国域名 → direct）与 DNS 的
-/// geosite-cn 解析规则；没给时不写这两条，但 final 仍是 Proxy——
-/// 中国域名会多走代理，不会静默回 direct（fail-closed，与 geoip
-/// 同口径；真正缺库时 CoreService.applyNodes 那层会 loud 失败）。
-/// 没节点时不用给；全局／直连模式不用给（理由同 geoip）。
-///
-/// geosite-cn 的位置（0.1.37）：route 规则里放在 `.cn` 规则之后、
-/// geoip-cn 规则之前——六组白名单域名先按域名走 Proxy（代理优先；
-/// geosite-cn 表里有 11 处与六组重叠，都是 geosite 条目落在代理组
-/// 后缀之下的情形，如 `dl.google.com`、`google-analytics.com`，
-/// 顺序保证它们仍走代理），`.cn` 域名先按域名直连，剩下的中国域名
-/// 再按 geosite-cn 直连，最后剩下的才按 IP（geoip-cn）分。DNS 规则
-/// 同样放在六组之后：中国域名走 dns-direct 解析，不再经代理 DNS
-/// 拿境外 CDN IP（这正是淘宝／京东慢的根因：之前 DNS 走代理拿到
-/// 境外 IP，geoip-cn 按 IP 认不出，整站绕美国一圈）。
-///
-/// 注意（0.1.37）：不要写内联 `geosite` 规则——与内联 `geoip` 一样，
-/// sing-box 1.12 起已作废，改走本地二进制 rule_set。
-///
-/// TUN 接管流量，gvisor 栈 + 自动路由，0.1.10 起写 `stack: gvisor`）；
-/// 为 false 时不写 tun 入站。TUN 只改入站，不改出站与规则。
-///
-/// [lanProxy]（0.1.14）：为 true 时 mixed 入站监听 0.0.0.0（局域网
-/// 可连），否则只听 127.0.0.1；[lanProxyPort] 是 mixed 入站的端口
-/// （默认 [mixedPort]）；鉴权开着时 [lanProxyUsername] /
-/// [lanProxyPassword] 非空才写 `users`（sing-box mixed 入站支持
-/// `users` 字段，见 schema；空值不写，不留半截鉴权）。只改入站，
-/// 不改出站与规则：局域网进来的流量走同一套分流。
-///
-/// 同节点多入站（0.1.45 已改）：备注名 `<节点名>-<入站 tag>` 的各入站
-/// 在 selector 里各占自己的一位，选哪个入站就钉死哪个（见
-/// [selectedNodeName]）；以前这里出一个 urltest 组（组名就是节点名，
-/// 组内由 urltest 健康检查自动切入站），已随 0.1.45 撤掉——自动切
-/// 入站只留在“自动选择”里（后台重测改选节点），手动选择不再被它盖掉。
-/// `自动选择` 仍列全部节点自己的 tag。
-static SingboxConfigResult build(
-  List<Node> nodes, {
-  RoutingMode mode = RoutingMode.rule,
-  String? selectedNodeName,
-  // 自动选择模式（0.1.45）：只说明本次选择来自自动选择；DNS 策略
-  // 不由它定，只跟选中的节点走（见 [dnsStrategyForSelection]）——
-  // follow-up：自动选择选中节点后策略同样跟节点族走，不再默认
-  // prefer_ipv6。
-  bool autoSelect = false,
-  List<CustomRule> customRules = const [],
-  String? geoipDbPath,
-  String? geositeDbPath,
-  bool tunEnabled = false,
-  bool lanProxy = false,
-  int lanProxyPort = mixedPort,
-  String? lanProxyUsername,
-  String? lanProxyPassword,
-  // 端口跳跃生效端口（0.1.42，②）：去重键→端口，只 HY2/TUIC 用。
-  // 平时为空（各节点走主端口）；拨测失败换端口后由核心重建时传进来。
-  // 守卫在 [_effectivePort]：节点没有合规跳跃段、或落盘端口落在段外
-  // 时一律回主端口，不让脏数据写进配置。
-  Map<String, int> hopPortOverrides = const {},
-  // 出口优先（0.1.46，P2-5；0.1.47 默认档改成“跟随节点”）：设置页
-  // 四档开关，默认 `跟随节点`。只定“没选中节点时”的默认 DNS 策略
-  // 与 TUN v6 路由是否启用；选中节点的 DNS 策略仍按
-  // [dnsStrategyForSelection] 的顺序算。
-  EgressPreference egressPreference = EgressPreference.followNode,
-  // 逐节点出口 v6 探测结果（0.1.46，P1-4）：去重键→探测状态，
-  // 由 [CoreService.applyNodes] 从落盘结果读出来传进来；空表
-  // 表示都没测过（全部未知，按 0.1.45 的逻辑走）。
-  Map<String, NodeIPv6Egress> nodeIPv6Egress = const {},
-  // 本机有没有全局 IPv6（0.1.46，P1-3）：由 [CoreService.applyNodes]
-  // 在生成前调 [deviceHasGlobalIPv6] 测一次传进来；默认 true（沿用
-  // 当前行为：TUN `route_address` 不写，默认路由 `::/0` 生效）。
-  bool hostHasGlobalIPv6 = true,
-}) {
+  /// 从节点列表生成完整 sing-box 配置。
+  ///
+  /// [mode] 只改 route 段与 DNS 规则的解析路径，不改节点出站：
+  /// - 规则模式：TikTok / 社交 / 流媒体 / 测 IP / Google 基础域 / GitHub 基础域 → Proxy，
+  ///   `.cn` → direct，中国域名（geosite-cn 规则集，0.1.37）→ direct，中国 IP
+  ///   （geoip-cn 规则集）→ direct，其余境外落
+  ///   final=Proxy（0.1.35：境外默认走代理，nodeseek.com 这类没进白名单
+  ///   的境外站不再直连撞墙；以前是 final=direct，漏一个域名坏一个，
+  ///   Google 0.1.2、GitHub 0.1.33 都是这么补的）；DNS 规则：
+  ///   `.cn` 直连解析，TikTok 与测 IP / 社交 / 流媒体 / Google 基础域
+  ///   走代理 DNS（GitHub 不单列：未列入规则的域名走 DNS final，有节点时本来就是 dns-proxy），
+  ///   中国域名（geosite-cn 规则集，0.1.37）走直连解析；
+  /// - 全局模式：route 无规则，final = 有节点时 `Proxy`、无节点时 `direct`
+  ///   （无节点时没有 Proxy 组，final 不能指不存在的出站）；DNS 规则
+  ///   全部走代理 DNS（有节点时经 detour Proxy，无节点时 dns-proxy 无
+  ///   detour、服务器是 IP 8.8.8.8，与空配置规则一致），final 同样走
+  ///   代理 DNS（有节点时）；
+  /// - 直连模式：route 无规则，final = direct；DNS 规则全部走直连解析，
+  ///   不让任何 DNS 查询经代理出站（否则“全部直连”名不副实），final
+  ///   同样走直连解析。
+  ///
+  /// DNS final 的口径（2026-11-26 根因修复）：规则都不命中时走的解析
+  /// 路径。有节点且不是直连模式时走 `dns-proxy`——未列入规则的境外
+  /// 域名也经代理解析，避开国内对境外解析的拦截与污染；流量本身仍按
+  /// route 走直连还是代理，DNS 走代理不改变分流。之前 final 是
+  /// `dns-dot`（DoT 8.8.8.8:853 直连），国内直连 8.8.8.8 被拦，所有
+  /// 未列入规则的域名（包括测速地址 www.gstatic.com）都解析失败——
+  /// 开关开着没网络、测速全红点的根因就在这里，不是节点不通。
+  ///
+  /// [selectedNodeName]（切片 4）：selector `Proxy` 的默认出站。
+  /// 给了且该节点在配置里时用它；没给、名字不在列表里、或该节点
+  /// 生成时被跳过时，回落到默认规则（第一个直连节点，没有时第一个）。
+  /// 注意这里认的是节点名不是 tag：重名节点加 ` (2)` 后缀的去重
+  /// 在生成时做，调用方不用自己算 tag。
+  ///
+  /// 钉死入站（0.1.45）：选中的是哪个入站条目，selector 默认就是那
+  /// 条入站自己的出站 tag，不再是节点组 tag——多入站节点以前在
+  /// selector 里只占组 tag 一位，组内由 urltest 按延迟自动切入站，
+  /// 用户点的入站说了不算（用户 2026-12-05 真机报：选了
+  /// `测试机-hy2-443-A`，流量却走了 `测试机-hy2-443-v6-A`）。
+  ///
+  /// [autoSelect]（0.1.45）：自动选择模式开着时为 true。此时不钉
+  /// DNS 策略——自动选择没表达 v4/v6 偏好，解析策略保持默认
+  /// `prefer_ipv6`；选中节点本身仍照常钉死（自动选择选中的那条
+  /// 就是当前要用的那条，后台每 5 分钟重测改选时再切）。
+  ///
+  /// [customRules]（切片 6）：用户自定义规则（只取已启用的），按
+  /// 动作插在内置规则前面（先命中先走，用户规则优先）：走代理的域
+  /// 名 → `Proxy`，直连的域名 → `direct`；DNS 规则同样插在前面
+  /// （走代理的域名走 `dns-proxy`，直连的域名走 `dns-direct`），
+  /// 三种模式都生效（全局模式下自定义直连是唯一的例外口，直连模式
+  /// 下自定义代理是唯一的例外口）。没有节点时走代理的自定义规则
+  /// 不进配置（没有 `Proxy` 组可指），直连的照常进。
+  ///
+  /// [geoipDbPath]（0.1.36）：规则模式 geoip 规则集的磁盘绝对路径（见
+  /// [GeoipDatabase.ensure] 拷出来的 `geoip-cn.srs`，二进制规则集），
+  /// 写进配置的 `route.rule_set`（geoip-cn 一项，`type: local` +
+  /// `format: binary` + `path`）。规则模式有节点时必须给：给了才写
+  /// rule_set 段与 geoip-cn 规则（中国 IP → direct）与 final=Proxy；
+  /// 没给时不写 rule_set 段与这条规则，但 final 仍是 Proxy——中国 IP
+  /// 会多走代理，绝不静默回 direct（fail-closed；真正缺库时
+  /// CoreService.applyNodes 那层会 loud 失败，返回 ok=false、旧配置
+  /// 继续跑）。没节点时不用给（没有 Proxy 组可指，final 本来就是
+  /// direct，写了也没用）。全局／直连模式不用给（全局 final=Proxy 已
+  /// 兜底一切，直连 final=direct 不分流）。
+  ///
+  /// 注意（0.1.36）：不要再写内联 `geoip` 规则——sing-box 1.12 起
+  /// `geoip`/`source_geoip` 规则字段直接作废，规则里只要带 geoip 就
+  /// 报 `geoip database is deprecated in sing-box 1.8.0 and removed
+  /// in sing-box 1.12.0`（0.1.35 真机 Windows 与安卓都因此起不来），
+  /// 跟 `route.geoip.path` 配没配、库文件对不对都无关；1.12+ 的正途
+  /// 是 rule_set。
+  ///
+  /// [geositeDbPath]（0.1.37）：规则模式 geosite 规则集的磁盘绝对路径（见
+  /// [GeoipDatabase.ensureGeosite] 拷出来的 `geosite-cn.srs`，二进制规则集），
+  /// 写进配置的 `route.rule_set`（geosite-cn 一项，`type: local` +
+  /// `format: binary` + `path`）。规则模式有节点时必须给：给了才写
+  /// rule_set 段与 geosite-cn 规则（中国域名 → direct）与 DNS 的
+  /// geosite-cn 解析规则；没给时不写这两条，但 final 仍是 Proxy——
+  /// 中国域名会多走代理，不会静默回 direct（fail-closed，与 geoip
+  /// 同口径；真正缺库时 CoreService.applyNodes 那层会 loud 失败）。
+  /// 没节点时不用给；全局／直连模式不用给（理由同 geoip）。
+  ///
+  /// geosite-cn 的位置（0.1.37）：route 规则里放在 `.cn` 规则之后、
+  /// geoip-cn 规则之前——六组白名单域名先按域名走 Proxy（代理优先；
+  /// geosite-cn 表里有 11 处与六组重叠，都是 geosite 条目落在代理组
+  /// 后缀之下的情形，如 `dl.google.com`、`google-analytics.com`，
+  /// 顺序保证它们仍走代理），`.cn` 域名先按域名直连，剩下的中国域名
+  /// 再按 geosite-cn 直连，最后剩下的才按 IP（geoip-cn）分。DNS 规则
+  /// 同样放在六组之后：中国域名走 dns-direct 解析，不再经代理 DNS
+  /// 拿境外 CDN IP（这正是淘宝／京东慢的根因：之前 DNS 走代理拿到
+  /// 境外 IP，geoip-cn 按 IP 认不出，整站绕美国一圈）。
+  ///
+  /// 注意（0.1.37）：不要写内联 `geosite` 规则——与内联 `geoip` 一样，
+  /// sing-box 1.12 起已作废，改走本地二进制 rule_set。
+  ///
+  /// TUN 接管流量，gvisor 栈 + 自动路由，0.1.10 起写 `stack: gvisor`）；
+  /// 为 false 时不写 tun 入站。TUN 只改入站，不改出站与规则。
+  ///
+  /// [lanProxy]（0.1.14）：为 true 时 mixed 入站监听 0.0.0.0（局域网
+  /// 可连），否则只听 127.0.0.1；[lanProxyPort] 是 mixed 入站的端口
+  /// （默认 [mixedPort]）；鉴权开着时 [lanProxyUsername] /
+  /// [lanProxyPassword] 非空才写 `users`（sing-box mixed 入站支持
+  /// `users` 字段，见 schema；空值不写，不留半截鉴权）。只改入站，
+  /// 不改出站与规则：局域网进来的流量走同一套分流。
+  ///
+  /// 同节点多入站（0.1.45 已改）：备注名 `<节点名>-<入站 tag>` 的各入站
+  /// 在 selector 里各占自己的一位，选哪个入站就钉死哪个（见
+  /// [selectedNodeName]）；以前这里出一个 urltest 组（组名就是节点名，
+  /// 组内由 urltest 健康检查自动切入站），已随 0.1.45 撤掉——自动切
+  /// 入站只留在“自动选择”里（后台重测改选节点），手动选择不再被它盖掉。
+  /// `自动选择` 仍列全部节点自己的 tag。
+  static SingboxConfigResult build(
+    List<Node> nodes, {
+    RoutingMode mode = RoutingMode.rule,
+    String? selectedNodeName,
+    // 自动选择模式（0.1.45）：只说明本次选择来自自动选择；DNS 策略
+    // 不由它定，只跟选中的节点走（见 [dnsStrategyForSelection]）——
+    // follow-up：自动选择选中节点后策略同样跟节点族走，不再默认
+    // prefer_ipv6。
+    bool autoSelect = false,
+    List<CustomRule> customRules = const [],
+    String? geoipDbPath,
+    String? geositeDbPath,
+    bool tunEnabled = false,
+    // macOS TUN 变体（0.1.89）：tunEnabled 且本机是 macOS 时
+    // 调用方传 true。两处差异：①不写 interface_name（darwin
+    // 接口名必须是 utun*，写 tun0 起不来；不写由 sing-box
+    // 自动分配 utun 编号）；②route 最前面加 hijack-dns 规则
+    // ——系统 DNS 被指到隧道地址 172.19.0.1（助手备份恢复，
+    // 见 MacosSystemProxyService.tunDnsServer），查询进隧道
+    // 后靠这条接进核心 DNS，不加会被私网旁路直连到隧道
+    // 地址无人应答。安卓/Windows 不传，行为一字不变（hijack
+    // 对在安卓的删除结论不回滚，见 TUN 入站注释）。
+    bool macosTun = false,
+    bool lanProxy = false,
+    int lanProxyPort = mixedPort,
+    String? lanProxyUsername,
+    String? lanProxyPassword,
+    // 端口跳跃生效端口（0.1.42，②）：去重键→端口，只 HY2/TUIC 用。
+    // 平时为空（各节点走主端口）；拨测失败换端口后由核心重建时传进来。
+    // 守卫在 [_effectivePort]：节点没有合规跳跃段、或落盘端口落在段外
+    // 时一律回主端口，不让脏数据写进配置。
+    Map<String, int> hopPortOverrides = const {},
+    // 出口优先（0.1.46，P2-5；0.1.47 默认档改成“跟随节点”）：设置页
+    // 四档开关，默认 `跟随节点`。只定“没选中节点时”的默认 DNS 策略
+    // 与 TUN v6 路由是否启用；选中节点的 DNS 策略仍按
+    // [dnsStrategyForSelection] 的顺序算。
+    EgressPreference egressPreference = EgressPreference.followNode,
+    // 逐节点出口 v6 探测结果（0.1.46，P1-4）：去重键→探测状态，
+    // 由 [CoreService.applyNodes] 从落盘结果读出来传进来；空表
+    // 表示都没测过（全部未知，按 0.1.45 的逻辑走）。
+    Map<String, NodeIPv6Egress> nodeIPv6Egress = const {},
+    // 本机有没有全局 IPv6（0.1.46，P1-3）：由 [CoreService.applyNodes]
+    // 在生成前调 [deviceHasGlobalIPv6] 测一次传进来；默认 true（沿用
+    // 当前行为：TUN `route_address` 不写，默认路由 `::/0` 生效）。
+    bool hostHasGlobalIPv6 = true,
+  }) {
     final skipped = <String>[];
     final outbounds = <Map<String, dynamic>>[];
     final usedTags = <String>{};
@@ -361,7 +371,11 @@ static SingboxConfigResult build(
 
     for (final node in nodes) {
       final tag = _uniqueTag(node.name, usedTags);
-      final outbound = _nodeOutbound(node, tag, hopPortOverrides: hopPortOverrides);
+      final outbound = _nodeOutbound(
+        node,
+        tag,
+        hopPortOverrides: hopPortOverrides,
+      );
       if (outbound == null) {
         skipped.add('${node.name}：${_skipReason(node)}');
         continue;
@@ -472,6 +486,10 @@ static SingboxConfigResult build(
     // ~/workspace/016-invest/p1-sniff.md，0.1.6 不叠加 sniff
     // 改动）；不加回 hijack-dns、不动 DNS、不动栈、不加 fake-ip。
     routeRules.addAll([
+      // macOS TUN 的 DNS 劫持（0.1.89，见 macosTun 参数
+      // 注释）：放 sniff 之前，DNS 查询先接进核心 DNS，
+      // 不被私网旁路送去隧道地址直连。
+      if (tunEnabled && macosTun) {'protocol': 'dns', 'action': 'hijack-dns'},
       {'action': 'sniff', 'timeout': '300ms'},
       {'ip_is_private': true, 'outbound': 'direct'},
     ]);
@@ -508,15 +526,12 @@ static SingboxConfigResult build(
     // （没有 Proxy 组可指），直连的照常进。
     for (final rule in customRules) {
       if (!rule.enabled) continue;
-      if (rule.action == CustomRuleAction.proxy &&
-          nodeTags.isEmpty) {
+      if (rule.action == CustomRuleAction.proxy && nodeTags.isEmpty) {
         continue;
       }
       routeRules.add({
         'domain_suffix': [rule.domain],
-        'outbound': rule.action == CustomRuleAction.proxy
-            ? 'Proxy'
-            : 'direct',
+        'outbound': rule.action == CustomRuleAction.proxy ? 'Proxy' : 'direct',
       });
     }
     final String routeFinal;
@@ -572,10 +587,7 @@ static SingboxConfigResult build(
             'format': 'binary',
             'path': geositeDbPath,
           });
-          routeRules.add({
-            'rule_set': 'geosite-cn',
-            'outbound': 'direct',
-          });
+          routeRules.add({'rule_set': 'geosite-cn', 'outbound': 'direct'});
         }
         // geoip-cn 规则集（0.1.36）：放在 geosite-cn 之后——中国域名
         // 先按域名直连（哪怕解析到境外 IP），六组白名单域名也先按域名
@@ -598,10 +610,7 @@ static SingboxConfigResult build(
             'format': 'binary',
             'path': geoipDbPath,
           });
-          routeRules.add({
-            'rule_set': 'geoip-cn',
-            'outbound': 'direct',
-          });
+          routeRules.add({'rule_set': 'geoip-cn', 'outbound': 'direct'});
         }
         // 有节点时 final=Proxy（境外默认走代理）；无节点时没有 Proxy
         // 组，final 回落 direct（不断核心，与全局模式同一守卫）。
@@ -635,8 +644,7 @@ static SingboxConfigResult build(
     final dnsRules = <Map<String, dynamic>>[];
     for (final rule in customRules) {
       if (!rule.enabled) continue;
-      if (rule.action == CustomRuleAction.proxy &&
-          nodeTags.isEmpty) {
+      if (rule.action == CustomRuleAction.proxy && nodeTags.isEmpty) {
         continue;
       }
       dnsRules.add({
@@ -651,30 +659,15 @@ static SingboxConfigResult build(
         'domain_suffix': ['.cn'],
         'server': cnDnsServer,
       },
-      {
-        'domain_suffix': tiktokSuffixes,
-        'server': proxyDnsServer,
-      },
-      {
-        'domain_suffix': ipCheckSuffixes,
-        'server': proxyDnsServer,
-      },
+      {'domain_suffix': tiktokSuffixes, 'server': proxyDnsServer},
+      {'domain_suffix': ipCheckSuffixes, 'server': proxyDnsServer},
       // 社交与流媒体的 DNS 必须与 route 同路（都走代理）：
       // 之前 DNS 规则里没有这两组，它们落到 final 上走直连解析，
       // route 却把流量指给 Proxy——DNS 死在直连上，代理的流量
       // 拿不到地址，YouTube / Facebook 这类站开着开关也打不开。
-      {
-        'domain_suffix': socialSuffixes,
-        'server': proxyDnsServer,
-      },
-      {
-        'domain_suffix': streamSuffixes,
-        'server': proxyDnsServer,
-      },
-      {
-        'domain_suffix': googleInfraSuffixes,
-        'server': proxyDnsServer,
-      },
+      {'domain_suffix': socialSuffixes, 'server': proxyDnsServer},
+      {'domain_suffix': streamSuffixes, 'server': proxyDnsServer},
+      {'domain_suffix': googleInfraSuffixes, 'server': proxyDnsServer},
     ]);
 
     // geosite-cn 的 DNS 规则（0.1.37）：放在六组之后（代理组优先，
@@ -687,10 +680,7 @@ static SingboxConfigResult build(
         nodeTags.isNotEmpty &&
         geositeDbPath != null &&
         geositeDbPath.isNotEmpty) {
-      dnsRules.add({
-        'rule_set': 'geosite-cn',
-        'server': 'dns-direct',
-      });
+      dnsRules.add({'rule_set': 'geosite-cn', 'server': 'dns-direct'});
     }
 
     // TUN 的 v6 路由（0.1.46，P1-3 / P2-5）：本机没有全局 IPv6、或
@@ -785,10 +775,7 @@ static SingboxConfigResult build(
                 lanProxyPassword != null &&
                 lanProxyPassword.isNotEmpty)
               'users': [
-                {
-                  'username': lanProxyUsername,
-                  'password': lanProxyPassword,
-                },
+                {'username': lanProxyUsername, 'password': lanProxyPassword},
               ],
           },
           // TUN 入站（切片 6，tunEnabled 时才写）：系统级 TUN 接管
@@ -824,7 +811,9 @@ static SingboxConfigResult build(
             {
               'type': 'tun',
               'tag': 'tun-in',
-              'interface_name': 'tun0',
+              // macOS 不写接口名（0.1.89，见 macosTun 注释）：
+              // darwin 只认 utun*，不写自动分配。
+              if (!macosTun) 'interface_name': 'tun0',
               // MTU 1500（2026-11-26 二轮修复：之前是 9000，远高于
               // 手机物理 MTU 约 1500，大包分片/黑洞风险；拨测不走
               // TUN 所以它不是拨测全灭的主因，只是叠加因素，顺手修）。
@@ -915,10 +904,7 @@ static SingboxConfigResult build(
           'default_domain_resolver': 'dns-direct',
         },
         'experimental': {
-          'clash_api': {
-            'external_controller': clashApiAddress,
-            'secret': '',
-          },
+          'clash_api': {'external_controller': clashApiAddress, 'secret': ''},
         },
       },
     );
@@ -1045,8 +1031,7 @@ static SingboxConfigResult build(
   /// v6 判定复用 [isIPv6Node]（地址含 `:`，或名字含 `-v6-`）：
   /// 面板出的 v6 链接 server 是域名＋AAAA，不是字面量 v6 地址，
   /// 只认地址会漏掉全部 v6 链接。
-  static ({String strategy, DnsStrategySource source})
-  dnsStrategyForSelection(
+  static ({String strategy, DnsStrategySource source}) dnsStrategyForSelection(
     List<Node> nodes,
     String? selectedNodeName, {
     bool autoSelect = false,
@@ -1059,10 +1044,7 @@ static SingboxConfigResult build(
     if (selectedNodeName != null) {
       if (selectedNodeIPv6Egress(nodes, selectedNodeName, nodeIPv6Egress) ==
           NodeIPv6Egress.noIPv6) {
-        return (
-          strategy: 'ipv4_only',
-          source: DnsStrategySource.forcedNoIPv6,
-        );
+        return (strategy: 'ipv4_only', source: DnsStrategySource.forcedNoIPv6);
       }
       final egressIpVersion = selectedNodeEgressIpVersion(
         nodes,
@@ -1081,11 +1063,7 @@ static SingboxConfigResult build(
         );
       }
       if (egressIpVersion == EgressIpVersion.auto) {
-        if (selectedNodeIPv6Egress(
-              nodes,
-              selectedNodeName,
-              nodeIPv6Egress,
-            ) ==
+        if (selectedNodeIPv6Egress(nodes, selectedNodeName, nodeIPv6Egress) ==
             NodeIPv6Egress.hasIPv6) {
           return (
             strategy: 'prefer_ipv6',
@@ -1098,16 +1076,10 @@ static SingboxConfigResult build(
         );
       }
       if (egressPreference == EgressPreference.preferIPv4) {
-        return (
-          strategy: 'prefer_ipv4',
-          source: DnsStrategySource.preference,
-        );
+        return (strategy: 'prefer_ipv4', source: DnsStrategySource.preference);
       }
       if (egressPreference == EgressPreference.preferIPv6) {
-        return (
-          strategy: 'prefer_ipv6',
-          source: DnsStrategySource.preference,
-        );
+        return (strategy: 'prefer_ipv6', source: DnsStrategySource.preference);
       }
       for (final node in nodes) {
         if (node.name == selectedNodeName) {
@@ -1124,21 +1096,14 @@ static SingboxConfigResult build(
           // 优先 v4，能通。探明有 v6 时仍是 `prefer_ipv4`（族决定，
           // v6 通就先试哪个都行）；探明无 v6 时步骤 2 已回
           // `ipv4_only`，不到这里。
-          if (selectedNodeIPv6Egress(
-                nodes,
-                selectedNodeName,
-                nodeIPv6Egress,
-              ) ==
+          if (selectedNodeIPv6Egress(nodes, selectedNodeName, nodeIPv6Egress) ==
               NodeIPv6Egress.hasIPv6) {
             return (
               strategy: 'prefer_ipv4',
               source: DnsStrategySource.followNode,
             );
           }
-          return (
-            strategy: 'ipv4_only',
-            source: DnsStrategySource.followNode,
-          );
+          return (strategy: 'ipv4_only', source: DnsStrategySource.followNode);
         }
       }
     }
@@ -1201,9 +1166,7 @@ static SingboxConfigResult build(
   /// ` (2)`），[tagForNode] 与 [selectorTagForNode] 都从这里取，
   /// 算出来的 tag 不会与配置脱节。跳过的节点不在其中；
   /// [Node] 按 identity 认。
-  static List<({Node node, String ownTag})> _nodeTagEntries(
-    List<Node> nodes,
-  ) {
+  static List<({Node node, String ownTag})> _nodeTagEntries(List<Node> nodes) {
     final usedTags = <String>{};
     final keptNodes = <Node>[];
     final nodeTags = <String>[];
@@ -1246,10 +1209,7 @@ static SingboxConfigResult build(
   static Map<String, dynamic>? _v6DomainResolver(Node node) {
     if (!isIPv6Node(node)) return null;
     if (_isIpLiteral(node.address)) return null;
-    return {
-      'server': 'dns-direct',
-      'strategy': 'ipv6_only',
-    };
+    return {'server': 'dns-direct', 'strategy': 'ipv6_only'};
   }
 
   /// 是不是 IP 字面量（v4 点分十进制，或含 `:` 的 v6 字面量）；
@@ -1308,16 +1268,17 @@ static SingboxConfigResult build(
         'tls': ?_tlsObjectOrNull(node),
         'transport': ?_transportObject(node),
       },
-      NodeProtocol.shadowsocks => node.method == null
-          ? null
-          : {
-              'type': 'shadowsocks',
-              'tag': tag,
-              'server': node.address,
-              'server_port': node.port,
-              'method': node.method,
-              'password': credential,
-            },
+      NodeProtocol.shadowsocks =>
+        node.method == null
+            ? null
+            : {
+                'type': 'shadowsocks',
+                'tag': tag,
+                'server': node.address,
+                'server_port': node.port,
+                'method': node.method,
+                'password': credential,
+              },
       NodeProtocol.hysteria2 => {
         'type': 'hysteria2',
         'tag': tag,
@@ -1357,17 +1318,18 @@ static SingboxConfigResult build(
         'tls': _tlsObject(node),
       },
       // SOCKS5（切片 10，契约形状）：用户名 + 密码，version 固定 "5"。
-      NodeProtocol.socks5 => node.username == null
-          ? null
-          : {
-              'type': 'socks',
-              'tag': tag,
-              'server': node.address,
-              'server_port': node.port,
-              'version': '5',
-              'username': node.username,
-              'password': credential,
-            },
+      NodeProtocol.socks5 =>
+        node.username == null
+            ? null
+            : {
+                'type': 'socks',
+                'tag': tag,
+                'server': node.address,
+                'server_port': node.port,
+                'version': '5',
+                'username': node.username,
+                'password': credential,
+              },
       NodeProtocol.unknown => null,
     };
     if (outbound == null) return null;
@@ -1414,8 +1376,7 @@ static SingboxConfigResult build(
       'uuid': credential.substring(0, colon),
       'password': credential.substring(colon + 1),
       // 拥塞控制（如 `bbr`，解析时取回来的原样写回去；没有就不写）。
-      if (node.congestionControl != null &&
-          node.congestionControl!.isNotEmpty)
+      if (node.congestionControl != null && node.congestionControl!.isNotEmpty)
         'congestion_control': node.congestionControl,
       'tls': _tlsObject(node),
     };
@@ -1450,10 +1411,7 @@ static SingboxConfigResult build(
     if (node.sni != null && node.sni!.isNotEmpty) {
       tls['server_name'] = node.sni;
     }
-    tls['utls'] = {
-      'enabled': true,
-      'fingerprint': 'chrome',
-    };
+    tls['utls'] = {'enabled': true, 'fingerprint': 'chrome'};
     tls['reality'] = {
       'enabled': true,
       'public_key': node.realityPublicKey,
@@ -1484,8 +1442,7 @@ static SingboxConfigResult build(
       'ws' => {
         'type': 'ws',
         if (node.wsPath != null) 'path': node.wsPath,
-        if (node.wsHost != null)
-          'headers': {'Host': node.wsHost},
+        if (node.wsHost != null) 'headers': {'Host': node.wsHost},
       },
       'h2' => {
         'type': 'http',
@@ -1521,7 +1478,9 @@ static SingboxConfigResult build(
         !node.uuidOrPassword!.contains(':')) {
       return tr('TUIC 账号格式不对');
     }
-    if (!_transportSupported(node)) return trf('不支持的传输方式 {0}', [node.transport]);
+    if (!_transportSupported(node)) {
+      return trf('不支持的传输方式 {0}', [node.transport]);
+    }
     return tr('无法生成出站');
   }
 }

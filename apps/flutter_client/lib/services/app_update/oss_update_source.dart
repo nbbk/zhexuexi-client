@@ -19,6 +19,7 @@ class OssUpdateSource extends VersionJsonUpdateSource {
     super.dio,
     super.windows,
     super.macos,
+    super.macosArch,
     super.macosReleasePageUrl,
   }) : super(
           sourceName: tr('阿里云 OSS'),

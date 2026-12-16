@@ -25,11 +25,10 @@ enum UpdateChannel {
   /// 设置页显示名（随界面语言）。
   String get label => tr(_label);
 
-  static UpdateChannel fromKey(String? key) =>
-      UpdateChannel.values.firstWhere(
-        (c) => c.key == key,
-        orElse: () => UpdateChannel.auto,
-      );
+  static UpdateChannel fromKey(String? key) => UpdateChannel.values.firstWhere(
+    (c) => c.key == key,
+    orElse: () => UpdateChannel.auto,
+  );
 }
 
 /// 设置页各项开关的状态（切片 6）。
@@ -46,7 +45,10 @@ class SettingsState {
     this.autoStart = false,
     this.keepAlive = false,
     this.tun = true,
+    this.macosTun = false,
     this.systemProxy = true,
+    this.hideDockWhenHidden = false,
+    this.statusBarSpeed = false,
     this.updateChannel = UpdateChannel.auto,
     this.egressPreference = EgressPreference.followNode,
     this.locale = AppLocale.zh,
@@ -76,12 +78,30 @@ class SettingsState {
   /// 明确关过的用户保持关（不强行改回）。
   final bool tun;
 
-  /// Windows 系统代理（0.1.88）：核心启动时把系统代理指向本机
-  /// mixed 入站，浏览器等认系统代理的应用走代理；与 TUN 独立
-  /// 开关，可单开、双开、都关（都关核心照跑但不接管流量）。
-  /// 默认开；仅 Windows 显示/生效，macOS 本来就是系统代理模式
-  /// （恒开、无此开关），安卓走 VPN/TUN 不受影响。
+  /// macOS TUN（0.1.89）：独立偏好、默认关。不能复用 [tun]
+  /// ——它默认开、macOS 以前被 applyNodes 压成 false，升级后
+  /// 若直接认它，老用户开开关会突然被拉起 root 核心并弹
+  /// 管理员授权。开 TUN 后核心由特权助手以 root 拉起建
+  /// utun，与系统代理独立开关（单开/双开/都关同 Windows
+  /// 口径）。仅 macOS 显示/生效。
+  final bool macosTun;
+
+  /// 系统代理（Windows 0.1.88、macOS 0.1.89 起同口径）：
+  /// 核心启动时把系统代理指向本机 mixed 入站，浏览器等认
+  /// 系统代理的应用走代理；与 TUN 独立开关，可单开、双开、
+  /// 都关（都关核心照跑但不接管流量）。默认开；桌面两平台
+  /// 显示/生效，安卓走 VPN/TUN 不受影响。
   final bool systemProxy;
+
+  /// 关窗挂后台时隐藏 Dock 图标（macOS 0.1.89）：开着时窗口
+  /// 关闭后切 accessory 只留状态栏图标，打开面板恢复 regular
+  /// 显示 Dock。默认关（保持原行为）。仅 macOS 显示/生效。
+  final bool hideDockWhenHidden;
+
+  /// 状态栏显示上下行速率（macOS 0.1.89）：开着且核心在跑时
+  /// 状态栏标题显示实时速率（2 秒节流更新）；默认关。
+  /// Windows 托盘无标题位，不显示此项。
+  final bool statusBarSpeed;
 
   /// 应用内更新的通道选择（0.1.37）：默认自动（三通道按顺序兜底）；
   /// 固定到某一通道后只走它。只存选择本身，通道地址走远程配置。
@@ -103,7 +123,10 @@ class SettingsState {
     bool? autoStart,
     bool? keepAlive,
     bool? tun,
+    bool? macosTun,
     bool? systemProxy,
+    bool? hideDockWhenHidden,
+    bool? statusBarSpeed,
     UpdateChannel? updateChannel,
     EgressPreference? egressPreference,
     AppLocale? locale,
@@ -114,7 +137,10 @@ class SettingsState {
       autoStart: autoStart ?? this.autoStart,
       keepAlive: keepAlive ?? this.keepAlive,
       tun: tun ?? this.tun,
+      macosTun: macosTun ?? this.macosTun,
       systemProxy: systemProxy ?? this.systemProxy,
+      hideDockWhenHidden: hideDockWhenHidden ?? this.hideDockWhenHidden,
+      statusBarSpeed: statusBarSpeed ?? this.statusBarSpeed,
       updateChannel: updateChannel ?? this.updateChannel,
       egressPreference: egressPreference ?? this.egressPreference,
       locale: locale ?? this.locale,
@@ -133,7 +159,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const String _autoStartKey = 'settings_auto_start';
   static const String _keepAliveKey = 'settings_keep_alive';
   static const String _tunKey = 'settings_tun';
+  static const String _macosTunKey = 'settings_macos_tun';
   static const String _systemProxyKey = 'settings_system_proxy';
+  static const String _hideDockKey = 'settings_hide_dock_when_hidden';
+  static const String _statusBarSpeedKey = 'settings_status_bar_speed';
   static const String _updateChannelKey = 'settings_update_channel';
   static const String _egressPreferenceKey = 'settings_egress_preference';
   static const String _localeKey = 'app_locale';
@@ -151,9 +180,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   /// 为不变；0.1.47 里用户显式点的“IPv4 优先”同样存这个键，但那
   /// 时标记已立，不会再被改写。迁移失败（写盘抛错）也不影响本次读
   /// 值——下次启动再迁一次。
-  Future<String?> _migratedEgressPreferenceKey(
-    SharedPreferences prefs,
-  ) async {
+  Future<String?> _migratedEgressPreferenceKey(SharedPreferences prefs) async {
     final stored = prefs.getString(_egressPreferenceKey);
     if (stored != EgressPreference.preferIPv4.key) return stored;
     if (prefs.getBool(_egressPreferenceMigratedKey) ?? false) {
@@ -181,9 +208,13 @@ class SettingsNotifier extends Notifier<SettingsState> {
         autoStart: prefs.getBool(_autoStartKey) ?? false,
         keepAlive: prefs.getBool(_keepAliveKey) ?? false,
         tun: prefs.getBool(_tunKey) ?? true,
+        macosTun: prefs.getBool(_macosTunKey) ?? false,
         systemProxy: prefs.getBool(_systemProxyKey) ?? true,
-        updateChannel:
-            UpdateChannel.fromKey(prefs.getString(_updateChannelKey)),
+        hideDockWhenHidden: prefs.getBool(_hideDockKey) ?? false,
+        statusBarSpeed: prefs.getBool(_statusBarSpeedKey) ?? false,
+        updateChannel: UpdateChannel.fromKey(
+          prefs.getString(_updateChannelKey),
+        ),
         egressPreference: EgressPreference.fromKey(
           await _migratedEgressPreferenceKey(prefs),
         ),
@@ -219,12 +250,34 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await _save(_tunKey, value);
   }
 
+  /// macOS TUN 开关（0.1.89）：只记偏好；写进配置/重载由
+  /// 调用方经 rebuildConfigWithCurrentSettings 做（与 TUN
+  /// 开关同一口径），失败回滚。
+  Future<void> setMacosTun(bool value) async {
+    state = state.copyWith(macosTun: value);
+    await _save(_macosTunKey, value);
+  }
+
   /// Windows 系统代理开关（0.1.88）：只记偏好；同步到插件与
   /// 核心在跑时立即应用/恢复由调用方经
   /// windows_system_proxy.dart 的单点函数做。
   Future<void> setSystemProxy(bool value) async {
     state = state.copyWith(systemProxy: value);
     await _save(_systemProxyKey, value);
+  }
+
+  /// 关窗隐藏 Dock 图标（macOS 0.1.89）：只记偏好，窗口
+  /// 显隐时由 main 经托盘控制器钩子切 activation policy。
+  Future<void> setHideDockWhenHidden(bool value) async {
+    state = state.copyWith(hideDockWhenHidden: value);
+    await _save(_hideDockKey, value);
+  }
+
+  /// 状态栏网速显示（macOS 0.1.89）：只记偏好，速率订阅与
+  /// 标题更新由 main 按偏好＋核心状态启停。
+  Future<void> setStatusBarSpeed(bool value) async {
+    state = state.copyWith(statusBarSpeed: value);
+    await _save(_statusBarSpeedKey, value);
   }
 
   /// 更新通道选择（0.1.37）：只存选择本身，通道地址走远程配置；
@@ -278,22 +331,30 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
 /// 设置页开关（全项目共用这一个 provider，设置页、自动更新、配置
 /// 生成都读它）。
-final settingsProvider =
-    NotifierProvider<SettingsNotifier, SettingsState>(
-      SettingsNotifier.new,
-    );
+final settingsProvider = NotifierProvider<SettingsNotifier, SettingsState>(
+  SettingsNotifier.new,
+);
 
 /// 启动大开关前是否强制打开 TUN（0.1.88 口径）：
-/// 安卓 VPN 必须 TUN，关着自动打开（原行为不变）；Windows
-/// TUN 改可选（系统代理可独立接管），不强制；macOS 无 TUN
-/// 入站（applyNodes 单点压 false），不强制。
+/// 安卓 VPN 必须 TUN，关着自动打开（原行为不变）；桌面
+/// TUN 可选（系统代理可独立接管），不强制。
 bool forceTunOnStart({required bool isAndroid, required bool tun}) =>
     isAndroid && !tun;
 
-/// Windows 双关判定（0.1.88）：TUN 与系统代理都关时核心照跑
-/// 但不接管任何流量，界面文案须说清，防假运行误解。
+/// 本机有效 TUN 值（0.1.89，纯判定单点）：macOS 读独立
+/// 偏好 [SettingsState.macosTun]（默认关），其余平台读
+/// [SettingsState.tun]。全部配置生成调用点都经这里，不
+/// 各自判断平台。
+bool effectiveTunEnabled({
+  required bool isMacOS,
+  required SettingsState settings,
+}) => isMacOS ? settings.macosTun : settings.tun;
+
+/// 桌面双关判定（Windows 0.1.88、macOS 0.1.89 同口径）：
+/// TUN 与系统代理都关时核心照跑但不接管任何流量，界面
+/// 文案须说清，防假运行误解。[tun] 传有效 TUN 值。
 bool noTrafficTakeover({
-  required bool isWindows,
+  required bool isDesktop,
   required bool tun,
   required bool systemProxy,
-}) => isWindows && !tun && !systemProxy;
+}) => isDesktop && !tun && !systemProxy;

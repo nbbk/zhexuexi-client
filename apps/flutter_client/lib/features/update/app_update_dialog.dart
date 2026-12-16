@@ -24,6 +24,11 @@ import '../../l10n/l10n.dart';
 /// 进程退出后替换整个安装文件夹并拉起新版。替换失败脚本会回滚旧版。
 /// 点“更新并重启”后应用立即退出，没法再取消，文案里写明。
 ///
+/// macOS 流程（0.1.89）：点“立即更新”下载对应架构 DMG（带进度、
+/// 可取消）→ 下完核 SHA-256 → 挂载取 .app 校验、清隔离属性 →
+/// 停核心恢复系统代理/DNS → 脚本交换 bundle 并拉起新版，失败
+/// 回滚旧版。源上没有 macOS 包时仍是打开下载页手动下载。
+///
 /// 已下载过同一版本时（[alreadyDownloaded] 非空）：直接进
 /// “已下载”相，点“安装”（Windows 是“更新并重启”）直接走安装，
 /// 不用重新下载；点“重新下载”才走下载流程。下载完校验通过后待安
@@ -100,6 +105,10 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       _phase = _Phase.readyToInstall;
     }
   }
+
+  /// 桌面自更新（Windows zip / macOS DMG）：文案口径一致，
+  /// 都是下载完自动替换并重启。
+  bool get _selfUpdate => widget.info.isWindowsZip || widget.info.isMacosDmg;
 
   String get _notes {
     final notes = widget.info.releaseNotes.trim();
@@ -241,7 +250,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                       ? (Platform.isMacOS
                           ? trf('来自{0}，点“去下载”在浏览器里打开 macOS 安装包下载页。', [info.sourceName])
                           : trf('来自{0}，点“去下载”在浏览器里打开 Windows 安装包下载页。', [info.sourceName]))
-                      : info.isWindowsZip
+                      : _selfUpdate
                           ? trf('来自{0}，点“立即更新”下载新版，下载完自动替换并重启应用。', [info.sourceName])
                           : trf('来自{0}，点“立即更新”下载安装。', [info.sourceName]),
                 ),
@@ -263,17 +272,17 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ],
           ),
         _Phase.noChecksumConfirm => Text(
-            info.isWindowsZip
+            _selfUpdate
                 ? tr('这个版本没有提供校验值（SHA-256），无法核对安装包有没有被改过。确定要继续更新吗？（将替换应用文件并重启）')
                 : tr('这个版本没有提供校验值（SHA-256），无法核对安装包有没有被改过。确定要继续安装吗？'),
           ),
         _Phase.installing => Text(
-            info.isWindowsZip
+            _selfUpdate
                 ? tr('正在准备重启更新，应用即将退出并自动拉起新版…')
                 : tr('正在调起系统安装…'),
           ),
         _Phase.readyToInstall => Text(
-            info.isWindowsZip
+            _selfUpdate
                 ? trf('已下载 v{0}，无需重新下载。\n点“更新并重启”直接替换并重启应用，点后立即退出、没法取消。', [info.version])
                 : trf('已下载 v{0}，无需重新下载。\n点“安装”直接调起系统安装。', [info.version]),
           ),
@@ -282,7 +291,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                 ? (Platform.isMacOS
                     ? tr('已在浏览器打开下载页，下载 DMG 后打开，把应用拖进「应用程序」文件夹即可。')
                     : tr('已在浏览器打开下载页，下载 Windows 安装包后解压，双击 哲学系.exe 即可运行。'))
-                : info.isWindowsZip
+                : _selfUpdate
                     ? tr('已拉起更新程序，应用即将退出并自动重启为新版。')
                     : tr('已调起系统安装，请在系统安装界面点“安装”完成更新。安装完成后重新打开客户端即可。'),
           ),
@@ -323,7 +332,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
             TextButton(
               onPressed: () => _install(_downloaded!),
-              child: Text(info.isWindowsZip ? tr('更新并重启') : tr('安装')),
+              child: Text(_selfUpdate ? tr('更新并重启') : tr('安装')),
             ),
           ],
         _Phase.noChecksumConfirm => [
@@ -333,7 +342,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
             TextButton(
               onPressed: () => _install(_downloaded!),
-              child: Text(info.isWindowsZip ? tr('仍要更新') : tr('仍要安装')),
+              child: Text(_selfUpdate ? tr('仍要更新') : tr('仍要安装')),
             ),
           ],
         _Phase.done => [

@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_sing_box/flutter_sing_box.dart';
-import 'package:flutter_sing_box/src/macos/macos_system_proxy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 真机存在的 networksetup 命令全集（本应用用到的）。
@@ -24,6 +23,10 @@ const knownCommands = {
   '-setsocksfirewallproxystate',
   '-setautoproxyurl',
   '-setautoproxystate',
+  '-getproxybypassdomains',
+  '-setproxybypassdomains',
+  '-getdnsservers',
+  '-setdnsservers',
 };
 
 /// 严格假执行器：未知命令非零；直调写命令无权限失败，
@@ -57,6 +60,12 @@ class StrictFakeRunner {
       );
     }
     if (cmd == '-getautoproxyurl') return ok('URL: (null)\nEnabled: No\n');
+    if (cmd == '-getproxybypassdomains') {
+      return ok("There aren't any bypass domains set on Wi-Fi.\n");
+    }
+    if (cmd == '-getdnsservers') {
+      return ok("There aren't any DNS Servers set on Wi-Fi.\n");
+    }
     if (cmd.startsWith('-get')) {
       return ok(
         applied
@@ -177,7 +186,7 @@ void main() {
         ),
       );
       expect(helper, isNot(contains('-setsocksproxy')));
-      expect(MacosSystemProxyService.helperVersion, '2');
+      expect(MacosSystemProxyService.helperVersion, '3');
     });
   });
 

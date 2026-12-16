@@ -15,13 +15,22 @@ import '../../l10n/l10n.dart';
 ///   "download_url": "https://.../app-arm64-v8a-release.apk",
 ///   "sha256": "<64 位小写 hex>",
 ///   "android": {"download_url": "...", "sha256": "..."},
-///   "windows": {"download_url": "...", "sha256": "..."}
+///   "windows": {"download_url": "...", "sha256": "..."},
+///   "macos": {
+///     "arm64": {"download_url": "...-arm64.dmg", "sha256": "..."},
+///     "x64": {"download_url": "...-x64.dmg", "sha256": "..."}
+///   }
 /// }
 /// ```
 /// - 顶层 `download_url` / `sha256` 是安卓默认（自托管旧契约
 ///   `{version, download_url, sha256, release_notes}` 原样可用）；
 /// - `android` / `windows` 对象按平台覆盖（Windows 优先取
 ///   `windows`，没有时回落顶层；安卓同理）；
+/// - `macos` 对象按架构分 `arm64` / `x64` 两个子对象（0.1.89
+///   应用内更新）；也认扁平写法 `macos: {download_url, sha256}`
+///   （单架构部署）。没有 `macos` 节或没有本机架构的包时回落
+///   浏览器打开 Release 页手动下载（0.1.88 及以前的服务器
+///   version.json 就是这样，兼容不破）；
 /// - `sha256` 须是 64 位 hex 才认，不合规当作没给（下载后走
 ///   “无校验值”确认，不拿脏值比对；与 GitHub 的 parseSha256Text
 ///   同口径）。
@@ -36,6 +45,7 @@ class VersionJsonUpdateSource implements UpdateSource {
     Dio? dio,
     this.windows = false,
     this.macos = false,
+    this.macosArch,
     this.macosReleasePageUrl = '',
   }) : _http = http ?? UpdateHttp(coreRunning: () => false, directDio: dio);
 
@@ -52,9 +62,13 @@ class VersionJsonUpdateSource implements UpdateSource {
   /// Windows 分支开关（provider 按 Platform.isWindows 传；测试注入）。
   final bool windows;
 
-  /// macOS 分支开关（0.1.77 第一批）：version.json 还没有 macos 节，
-  /// 只拿版本号，下载地址给 GitHub Release 页、openExternally 手动下。
+  /// macOS 分支开关（0.1.77 第一批只查版；0.1.89 起 version.json
+  /// 有 macos 节就应用内下载 DMG，没有才回落 Release 页手动下）。
   final bool macos;
+
+  /// 本机架构（`arm64` / `x64`，provider 按进程 ABI 传；测试注入）。
+  /// 为 null 时不选包、回落手动下载。
+  final String? macosArch;
 
   /// macOS 手动下载页（provider 按配置仓库拼，换品牌跟着走）。
   final String macosReleasePageUrl;
@@ -113,6 +127,7 @@ class VersionJsonUpdateSource implements UpdateSource {
       json,
       windows: windows,
       macos: macos,
+      macosArch: macosArch,
       macosReleasePageUrl: macosReleasePageUrl,
       sourceName: sourceName,
     );
@@ -137,14 +152,28 @@ class VersionJsonUpdateSource implements UpdateSource {
     Map<String, dynamic> json, {
     required bool windows,
     bool macos = false,
+    String? macosArch,
     String macosReleasePageUrl = '',
     required String sourceName,
   }) {
     final version = json['version'] as String?;
     if (version == null || version.trim().isEmpty) return null;
     if (macos) {
-      // macOS 第一批：不取 android/windows 下载地址（那是 APK/zip），
-      // 只报版本，弹窗打开 Release 页手动下载 DMG。
+      // macOS（0.1.89）：取 macos 节里本机架构的 DMG 应用内下载；
+      // 节缺失/架构包缺失/地址为空时回落 Release 页手动下载
+      // （旧服务器 version.json 没有 macos 节，兼容不破），
+      // 绝不拿 android/windows 的 APK/zip 地址充数。
+      final entry = _macosEntry(json['macos'], macosArch);
+      final dmgUrl = entry?['download_url'] as String?;
+      if (entry != null && dmgUrl != null && dmgUrl.isNotEmpty) {
+        return UpdateReleaseInfo(
+          version: normalizeSemver(version),
+          downloadUrl: dmgUrl,
+          sha256: _validSha256(entry['sha256'] as String?),
+          releaseNotes: json['release_notes'] as String? ?? '',
+          sourceName: sourceName,
+        );
+      }
       return UpdateReleaseInfo(
         version: normalizeSemver(version),
         downloadUrl: macosReleasePageUrl,
@@ -167,6 +196,19 @@ class VersionJsonUpdateSource implements UpdateSource {
       releaseNotes: json['release_notes'] as String? ?? '',
       sourceName: sourceName,
     );
+  }
+
+  /// macos 节里本机架构的条目：优先 `macos.<arch>` 子对象，
+  /// 其次扁平 `macos.download_url`（单架构部署）；都没有返回
+  /// null（回落手动下载）。架构未知（null）时只认扁平写法。
+  static Map<String, dynamic>? _macosEntry(Object? macos, String? arch) {
+    if (macos is! Map<String, dynamic>) return null;
+    if (arch != null) {
+      final byArch = macos[arch];
+      if (byArch is Map<String, dynamic>) return byArch;
+    }
+    if (macos['download_url'] is String) return macos;
+    return null;
   }
 
   /// 64 位 hex 才认，否则当作没给校验值。

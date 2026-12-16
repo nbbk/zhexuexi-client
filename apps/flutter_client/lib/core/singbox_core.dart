@@ -31,8 +31,7 @@ final _ansiEscapePattern = RegExp(
   r'\x1B(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_])',
 );
 
-String stripAnsiEscapes(String text) =>
-    text.replaceAll(_ansiEscapePattern, '');
+String stripAnsiEscapes(String text) => text.replaceAll(_ansiEscapePattern, '');
 
 /// 一行核心日志（0.1.75 运行日志页）。
 ///
@@ -71,8 +70,7 @@ class CoreLogEntry {
   /// [CoreService.coreLogTail]；日志页复制的是当前可见行。
   String get formatted {
     String two(int value) => value.toString().padLeft(2, '0');
-    final time =
-        '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
+    final time = '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
     return '$time [$levelName] $message';
   }
 }
@@ -208,8 +206,7 @@ class CoreService {
        _geoipDatabase = geoipDatabase ?? GeoipDatabase(),
        _hopPortStore = hopPortStore ?? HopPortStore(),
        _ipv6EgressStore = ipv6EgressStore ?? NodeIPv6EgressStore(),
-       _usingConfigPath =
-           usingConfigPath ?? _defaultUsingConfigPath,
+       _usingConfigPath = usingConfigPath ?? _defaultUsingConfigPath,
        _ensureSelectedProfile =
            ensureSelectedProfile ?? _defaultEnsureSelectedProfile,
        _clashApi = clashApiClient ?? ClashApiClient(),
@@ -401,9 +398,9 @@ class CoreService {
     // 里 ServicesBinding 未初始化时即如此），zone 兜底吞掉；
     // 订阅失败只记一行 debugPrint，诊断包里尾巴为空即表示
     // “没取到行”，不编造。
-    runZonedGuarded(() {
-      _logSubscription = _plugin.logStream.listen(
-        (batch) {
+    runZonedGuarded(
+      () {
+        _logSubscription = _plugin.logStream.listen((batch) {
           if (batch.isEmpty) return;
           final now = DateTime.now();
           final entries = <CoreLogEntry>[];
@@ -426,20 +423,19 @@ class CoreService {
           if (!_coreLogController.isClosed) {
             _coreLogController.add(List.unmodifiable(entries));
           }
-        },
-        onError: (_) {},
-      );
-    }, (Object e, StackTrace _) {
-      debugPrint('[CoreService] 订阅核心日志流失败 $e');
-    });
+        }, onError: (_) {});
+      },
+      (Object e, StackTrace _) {
+        debugPrint('[CoreService] 订阅核心日志流失败 $e');
+      },
+    );
     _pluginSubscription = _plugin.proxyStateStream.listen((state) {
       _status = switch (state) {
         ProxyStarted() => CoreStatus.started,
         ProxyStarting() => CoreStatus.starting,
         ProxyStopping() => CoreStatus.stopping,
-        ProxyStopped(:final errMessage) => errMessage == null
-            ? CoreStatus.stopped
-            : CoreStatus.error,
+        ProxyStopped(:final errMessage) =>
+          errMessage == null ? CoreStatus.stopped : CoreStatus.error,
       };
       if (state is ProxyStopped) _lastError = state.errMessage;
       // bind 失败时诊断端口归属（0.1.31）：2080 被占时分清是自家旧
@@ -542,10 +538,11 @@ class CoreService {
     String? lanProxyUsername,
     String? lanProxyPassword,
   }) async {
-    // macOS 第一批（0.1.77）系统代理模式：不写 TUN 入站（要管理员
-    // helper，第二批）。调用点传什么都压成 false，单点收口，
-    // 设置页也不显示 TUN 开关（见 settings_page）。
-    if (Platform.isMacOS) tunEnabled = false;
+    // macOS TUN（0.1.89）：调用点传的是有效 TUN 值（macOS
+    // 读独立偏好 macosTun、默认关，见 settings_notifier 的
+    // effectiveTunEnabled），这里不再压 false；配置走
+    // macOS 变体（utun 自动命名＋DNS hijack），核心由特权
+    // 助手以 root 拉起（见 flutter_sing_box_macos）。
     // 规则模式有节点时先确保 geoip 与 geosite 规则集落盘（0.1.36
     // geoip、0.1.37 geosite）：任一库拷不出来就 loud 失败——返回
     // ok:false（不写文件、不重载，旧配置继续跑，界面显示原因），绝不
@@ -562,7 +559,9 @@ class CoreService {
       } catch (e) {
         return ConfigApplyResult(
           ok: false,
-          errors: [trf('规则库 geoip-cn.srs 未就绪：{0}；规则模式无法分流，已保留旧配置', [e])],
+          errors: [
+            trf('规则库 geoip-cn.srs 未就绪：{0}；规则模式无法分流，已保留旧配置', [e]),
+          ],
         );
       }
       try {
@@ -570,7 +569,9 @@ class CoreService {
       } catch (e) {
         return ConfigApplyResult(
           ok: false,
-          errors: [trf('规则库 geosite-cn.srs 未就绪：{0}；规则模式无法分流，已保留旧配置', [e])],
+          errors: [
+            trf('规则库 geosite-cn.srs 未就绪：{0}；规则模式无法分流，已保留旧配置', [e]),
+          ],
         );
       }
     }
@@ -593,6 +594,7 @@ class CoreService {
       geoipDbPath: geoipDbPath,
       geositeDbPath: geositeDbPath,
       tunEnabled: tunEnabled,
+      macosTun: Platform.isMacOS && tunEnabled,
       lanProxy: lanProxy,
       lanProxyPort: lanProxyPort,
       lanProxyUsername: lanProxyUsername,
@@ -856,10 +858,7 @@ class CoreService {
     if (_lastAppliedNodes == null) return false;
     if (_lastSelectedNodeName != selectedNodeName) return false;
     if (_lastSelectedNodeEgress == current) return false;
-    return rebuildWithSelection(
-      selectedNodeName,
-      autoSelect: _lastAutoSelect,
-    );
+    return rebuildWithSelection(selectedNodeName, autoSelect: _lastAutoSelect);
   }
 
   /// 生成配置用的逐节点出口 v6 探测表（0.1.46，P1-4）：去重键→状态。
@@ -1070,10 +1069,7 @@ class CoreService {
     while (_hopAttemptsThisStart < maxHopAttempts) {
       final stored = await _hopPortStore.readPort(target.dedupKey);
       final current = stored ?? target.port;
-      final port = pickHopPort(
-        range,
-        exclude: {..._triedHopPorts, current},
-      );
+      final port = pickHopPort(range, exclude: {..._triedHopPorts, current});
       // 段内端口全试过（段极窄时才可能，如 443-444）→不再重试。
       if (port == null) return false;
       _hopAttemptsThisStart++;
@@ -1087,8 +1083,11 @@ class CoreService {
       _setProbe(
         ProbeState(
           failed: false,
-          hopStatus:
-              trf('{0}，正在尝试跳跃端口 {1}（第 {2} 次）…', [failingText, port, _hopAttemptsThisStart]),
+          hopStatus: trf('{0}，正在尝试跳跃端口 {1}（第 {2} 次）…', [
+            failingText,
+            port,
+            _hopAttemptsThisStart,
+          ]),
           at: DateTime.now(),
         ),
       );
@@ -1204,13 +1203,11 @@ class CoreService {
       final request = await client.getUrl(
         Uri.parse('https://www.gstatic.com/generate_204'),
       );
-      final response = await request
-          .close()
-          .timeout(const Duration(seconds: 10));
-      await response.drain<void>();
-      debugPrint(
-        '[CoreService] 真实流量拨测 status=${response.statusCode}',
+      final response = await request.close().timeout(
+        const Duration(seconds: 10),
       );
+      await response.drain<void>();
+      debugPrint('[CoreService] 真实流量拨测 status=${response.statusCode}');
       return true;
     } catch (e) {
       debugPrint('[CoreService] 真实流量拨测失败 $e');
@@ -1281,8 +1278,7 @@ class CoreService {
   /// 核心日志环形缓冲（内存，不写盘；新一轮成功启动时清空上一轮）。
   final List<CoreLogEntry> _coreLogEntries = [];
   int _nextCoreLogSequence = 0;
-  final _coreLogController =
-      StreamController<List<CoreLogEntry>>.broadcast();
+  final _coreLogController = StreamController<List<CoreLogEntry>>.broadcast();
 
   /// 核心日志流的订阅（init 时建，dispose 时取消）。
   StreamSubscription<List<ClientLog>>? _logSubscription;
@@ -1294,17 +1290,14 @@ class CoreService {
   DateTime? get blackoutAt => _blackoutAt;
 
   /// 核心日志全量缓冲快照（最近 [coreLogMaxLines] 行）。
-  List<CoreLogEntry> get coreLogEntries =>
-      List.unmodifiable(_coreLogEntries);
+  List<CoreLogEntry> get coreLogEntries => List.unmodifiable(_coreLogEntries);
 
   /// 核心日志增量流（每批只推新行，日志页增量追加，不全量重建）。
   Stream<List<CoreLogEntry>> get coreLogStream => _coreLogController.stream;
 
   /// 诊断包用的核心日志尾巴：只取最近 50 行并格式化。
   List<String> get coreLogTail {
-    final start = _coreLogEntries.length > 50
-        ? _coreLogEntries.length - 50
-        : 0;
+    final start = _coreLogEntries.length > 50 ? _coreLogEntries.length - 50 : 0;
     return List.unmodifiable(
       _coreLogEntries.skip(start).map((entry) => entry.formatted),
     );
@@ -1318,8 +1311,8 @@ class CoreService {
   static String _delayFailureText(ProxyDelayFailure? failure) =>
       switch (failure) {
         ProxyDelayFailure.notFound => tr('节点不在运行配置里'),
-        ProxyDelayFailure.timeout =>
-          tr('拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，建议换个节点或点「重新拨测」再试一次'),
+        ProxyDelayFailure.timeout => tr('拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，建议换个节点或点「重新拨测」再试一次',
+        ),
         ProxyDelayFailure.apiUnreachable => tr('控制接口无响应'),
         // 0.1.51：接口接了请求但没回音／回了怪东西，各给一句自己的原因。
         ProxyDelayFailure.apiTimeout => tr('控制接口响应超时'),
@@ -1367,7 +1360,8 @@ class CoreService {
       case WindowsServiceStatus.stopped:
         if (!await _plugin.startService()) {
           throw StateError(
-            tr('系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
+            tr('系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次',
+            ),
           );
         }
         return;
@@ -1387,17 +1381,22 @@ class CoreService {
         if (afterInstall == WindowsServiceStatus.stopped) {
           if (!await _plugin.startService()) {
             throw StateError(
-              tr('系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
+              tr('系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次',
+              ),
             );
           }
           return;
         }
         throw StateError(
-          trf('系统服务 Clash Sing Service 安装后状态异常（{0}），请重试或以管理员身份运行客户端', [afterInstall]),
+          trf('系统服务 Clash Sing Service 安装后状态异常（{0}），请重试或以管理员身份运行客户端', [
+            afterInstall,
+          ]),
         );
       default:
         throw StateError(
-          trf('无法确认系统服务 Clash Sing Service 的状态（{0}），请以管理员身份运行一次客户端再试', [status]),
+          trf('无法确认系统服务 Clash Sing Service 的状态（{0}），请以管理员身份运行一次客户端再试', [
+            status,
+          ]),
         );
     }
   }
@@ -1437,8 +1436,9 @@ class CoreService {
     final owner = await _portOwner.findOwner(port);
     if (owner == null) return;
     if (!owner.isSingBox) {
-      _lastError =
-          trf('端口 {0} 被 {1}（PID {2}）占着，代理核心起不来：请先关掉它，再点开关启动。（原始报错：{3}）', [port, owner.imageName, owner.pid, rawError]);
+      _lastError = trf('端口 {0} 被 {1}（PID {2}）占着，代理核心起不来：请先关掉它，再点开关启动。（原始报错：{3}）',
+        [port, owner.imageName, owner.pid, rawError],
+      );
       _status = CoreStatus.error;
       _statusController.add(_status);
       return;
@@ -1474,7 +1474,9 @@ class CoreService {
     }
     _lastError = freed
         ? trf('已回收占着端口 {0} 的旧 sing-box 进程，请再点一次开关启动。', [port])
-        : trf('端口 {0} 被旧版 sing-box（PID {1}）占着，自动回收失败：请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。（原始报错：{2}）', [port, owner.pid, rawError]);
+        : trf('端口 {0} 被旧版 sing-box（PID {1}）占着，自动回收失败：请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。（原始报错：{2}）',
+            [port, owner.pid, rawError],
+          );
     _status = CoreStatus.error;
     _statusController.add(_status);
   }
@@ -1482,9 +1484,7 @@ class CoreService {
   /// 从 sing-box 的 bind 报错里抠端口号（`listen tcp …:<端口>: bind`）。
   /// 不是 bind 报错时返回 null（不触发诊断）。
   static int? _bindPortOf(String error) {
-    final match = RegExp(
-      r'listen tcp [^\s:]+:(\d+): bind',
-    ).firstMatch(error);
+    final match = RegExp(r'listen tcp [^\s:]+:(\d+): bind').firstMatch(error);
     if (match == null) return null;
     return int.tryParse(match.group(1)!);
   }
@@ -1561,17 +1561,17 @@ class CoreService {
         _proxyDnsEverOk = true;
       } else if (_proxyDnsEverOk && _blackoutAt == null) {
         _blackoutAt = DateTime.now();
-        blackoutMark =
-            trf('疑似黑断 {0}:{1}:{2}', [_blackoutAt!.hour.toString().padLeft(2, '0'), _blackoutAt!.minute.toString().padLeft(2, '0'), _blackoutAt!.second.toString().padLeft(2, '0')]);
+        blackoutMark = trf('疑似黑断 {0}:{1}:{2}', [
+          _blackoutAt!.hour.toString().padLeft(2, '0'),
+          _blackoutAt!.minute.toString().padLeft(2, '0'),
+          _blackoutAt!.second.toString().padLeft(2, '0'),
+        ]);
       }
       // 按 chain 首元（叶子出站）聚合连接数与累计流量。
       final byOutbound = <String, _OutboundAggregate>{};
       for (final entry in entries) {
         final leaf = entry.chains.first;
-        final agg = byOutbound.putIfAbsent(
-          leaf,
-          () => _OutboundAggregate(),
-        );
+        final agg = byOutbound.putIfAbsent(leaf, () => _OutboundAggregate());
         agg.count++;
         agg.upload += entry.upload;
         agg.download += entry.download;
@@ -1580,8 +1580,12 @@ class CoreService {
           ? tr('无连接')
           : byOutbound.entries
                 .map(
-                  (e) =>
-                      trf('{0}：{1}条 ↑{2} ↓{3}', [e.key, e.value.count, _formatBytes(e.value.upload), _formatBytes(e.value.download)]),
+                  (e) => trf('{0}：{1}条 ↑{2} ↓{3}', [
+                    e.key,
+                    e.value.count,
+                    _formatBytes(e.value.upload),
+                    _formatBytes(e.value.download),
+                  ]),
                 )
                 .join('；');
       // 0.1.10 TUN 证据：只看入站类型 tun 的流（App 经 TUN 来的
@@ -1609,9 +1613,24 @@ class CoreService {
       }
       final tunText = tunTcp.count + tunUdp.count == 0
           ? tr('TUN 无连接')
-          : trf('TUN tcp：{0}条 ↑{1} ↓{2}；udp：{3}条 ↑{4} ↓{5}；只发不收：{6}条', [tunTcp.count, _formatBytes(tunTcp.upload), _formatBytes(tunTcp.download), tunUdp.count, _formatBytes(tunUdp.upload), _formatBytes(tunUdp.download), tunUploadOnly]);
-      final row =
-          trf('+{0}s 直连DNS {1} | 代理DNS {2} | 连接 {3}条 | {4}| {5}{6}', [rel, _dnsText(directDns), _dnsText(proxyDns), entries.length, outboundText, tunText, blackoutMark == null ? '' : ' ｜ $blackoutMark']);
+          : trf('TUN tcp：{0}条 ↑{1} ↓{2}；udp：{3}条 ↑{4} ↓{5}；只发不收：{6}条', [
+              tunTcp.count,
+              _formatBytes(tunTcp.upload),
+              _formatBytes(tunTcp.download),
+              tunUdp.count,
+              _formatBytes(tunUdp.upload),
+              _formatBytes(tunUdp.download),
+              tunUploadOnly,
+            ]);
+      final row = trf('+{0}s 直连DNS {1} | 代理DNS {2} | 连接 {3}条 | {4}| {5}{6}', [
+        rel,
+        _dnsText(directDns),
+        _dnsText(proxyDns),
+        entries.length,
+        outboundText,
+        tunText,
+        blackoutMark == null ? '' : ' ｜ $blackoutMark',
+      ]);
       _timeline.add(row);
       while (_timeline.length > sampleMaxEntries) {
         _timeline.removeAt(0);
@@ -1629,8 +1648,9 @@ class CoreService {
     }
   }
 
-  static String _dnsText(DnsQueryResult result) =>
-      result.ok ? trf('通过 {0}ms', [result.latencyMs]) : trf('失败（{0}）', [result.error]);
+  static String _dnsText(DnsQueryResult result) => result.ok
+      ? trf('通过 {0}ms', [result.latencyMs])
+      : trf('失败（{0}）', [result.error]);
 
   static String _formatBytes(int bytes) {
     if (bytes < 1024) return '${bytes}B';
@@ -1662,9 +1682,7 @@ class CoreService {
   /// main() 已调过 `MMKV.initialize()` 之后才可能被点到，所以这里的
   /// ProfileStorage 访问一定发生在 MMKV 初始化之后；首次启动建好档案
   /// 再调 startVpn，不会报 EmptyConfiguration。
-  static Future<void> _defaultEnsureSelectedProfile(
-    String configPath,
-  ) async {
+  static Future<void> _defaultEnsureSelectedProfile(String configPath) async {
     final storage = ProfileStorage();
     if (storage.getSelectedProfile() != null) return;
     final id = storage.generateProfileId;

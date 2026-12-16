@@ -21,6 +21,7 @@ import '../../core/userinfo.dart';
 import '../../services/android_widget_service.dart';
 import '../../services/announcement_service.dart';
 import '../../services/config_rebuild.dart';
+import '../../services/desktop_core_guard.dart';
 import '../../services/custom_rules_notifier.dart';
 import '../../services/egress_check.dart';
 import '../../services/lan_address.dart';
@@ -31,6 +32,7 @@ import '../../services/speed_result_store.dart';
 import '../../services/remote_config_notifier.dart';
 import '../../services/routing_mode_notifier.dart';
 import '../../services/settings_notifier.dart';
+import '../../services/macos_system_proxy.dart';
 import '../../services/windows_system_proxy.dart';
 import '../../services/single_node_store.dart';
 import '../../features/announcements/announcement_list_page.dart';
@@ -54,8 +56,7 @@ class HomePage extends ConsumerStatefulWidget {
   ///
   /// 只记这一条横幅：关过就不再出现，即使远程配置源仍是 bundled；
   /// offline（cached）与强制更新那两条是状态提示，不走这个键、不能关。
-  static const bundledConfigHintDismissedKey =
-      'dismissed_bundled_config_hint';
+  static const bundledConfigHintDismissedKey = 'dismissed_bundled_config_hint';
 
   /// 跳到“我的”页（绑定订阅）的回调。
   final VoidCallback onGoToMe;
@@ -174,8 +175,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         for (var i = 0; i < 50 && mounted; i++) {
           final nodes = ref.read(nodesProvider);
           final switching =
-              _status == CoreStatus.starting ||
-              _status == CoreStatus.stopping;
+              _status == CoreStatus.starting || _status == CoreStatus.stopping;
           if (nodes.status != NodesStatus.loading && !switching) break;
           await Future<void>.delayed(const Duration(milliseconds: 200));
         }
@@ -235,7 +235,9 @@ class _HomePageState extends ConsumerState<HomePage> {
             nodesState.nodes,
             currentNode,
           );
-    await ref.read(egressCheckProvider.notifier).check(
+    await ref
+        .read(egressCheckProvider.notifier)
+        .check(
           coreRunning: _status == CoreStatus.started,
           nodeKey: currentNode?.dedupKey,
           mixedPort: lan.port,
@@ -254,11 +256,14 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 说明而不是上一个节点的 IP。
   String _egressSubtitle(EgressCheckState egress, String? nodeKey) {
     if (egress.checking) return tr('检测中…');
-    final result =
-        egressResultValid(egress, nodeKey) ? egress.result : null;
+    final result = egressResultValid(egress, nodeKey) ? egress.result : null;
     if (result == null) return tr('点“检测”查当前两族出口');
     final via = result.viaTunnel ? tr('经隧道') : tr('直连');
-    return trf('IPv4 {0} · IPv6 {1}（{2}）', [result.ipv4 ?? tr('无'), result.ipv6 ?? tr('无'), via]);
+    return trf('IPv4 {0} · IPv6 {1}（{2}）', [
+      result.ipv4 ?? tr('无'),
+      result.ipv6 ?? tr('无'),
+      via,
+    ]);
   }
 
   /// 点“当前出口”卡片弹详情弹窗（0.1.48）：顶上是当前节点全名
@@ -341,7 +346,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     // TUN 强制只剩安卓（0.1.88）：安卓 VPN 必须 TUN，关着自动
     // 打开并提示（没有 TUN 入站流量进不去核心，假运行问题 6）；
     // Windows TUN 改可选、系统代理可独立接管，不再强制；
-    // macOS 本来就是系统代理模式。Windows 双关时核心照跑但
+    // macOS TUN 独立偏好默认关。桌面双关时核心照跑但
     // 不接管流量，先说清再启动，状态文案也持续提示。
     if (forceTunOnStart(
       isAndroid: Platform.isAndroid,
@@ -351,15 +356,24 @@ class _HomePageState extends ConsumerState<HomePage> {
       _showSnack(tr('已自动开启 TUN，否则无法代理'));
     }
     if (noTrafficTakeover(
-      isWindows: Platform.isWindows,
-      tun: ref.read(settingsProvider).tun,
+      isDesktop: Platform.isWindows || Platform.isMacOS,
+      tun: effectiveTunEnabled(
+        isMacOS: Platform.isMacOS,
+        settings: ref.read(settingsProvider),
+      ),
       systemProxy: ref.read(settingsProvider).systemProxy,
     )) {
       _showSnack(tr('TUN 与系统代理都关着，核心运行也不会接管流量'));
     }
+    // 桌面端口冲突自动换端口（0.1.89）：mixed 端口被占
+    // 时换空闲端口并提示，配置/系统代理/环境变量同源
+    // 跟着新端口走（见 desktop_core_guard.dart）。
+    final portNotice = await ensureMixedPortFree(ref);
+    if (portNotice != null && mounted) _showSnack(portNotice);
     // 启动前把系统代理偏好与 mixed 端口同步进插件（Windows
     // 单点，见 windows_system_proxy.dart）。
     syncWindowsSystemProxyPreference(ref);
+    syncMacosSystemProxyPreference(ref);
     setState(() => _busy = true);
     try {
       final mode = ref.read(routingModeProvider).mode;
@@ -378,7 +392,10 @@ class _HomePageState extends ConsumerState<HomePage> {
         // 自定义规则与 TUN 开关跟着一起进配置（切片 6）：启动不能把
         // 设置页配好的规则与 TUN 丢掉。
         customRules: ref.read(customRulesProvider.notifier).activeRules,
-        tunEnabled: ref.read(settingsProvider).tun,
+        tunEnabled: effectiveTunEnabled(
+          isMacOS: Platform.isMacOS,
+          settings: ref.read(settingsProvider),
+        ),
         // 局域网代理同样要带上（不带就回落默认值，等于悄悄关了它）。
         lanProxy: ref.read(lanProxyProvider).enabled,
         lanProxyPort: ref.read(lanProxyProvider).port,
@@ -455,9 +472,7 @@ class _HomePageState extends ConsumerState<HomePage> {
       return;
     }
     if (ref.read(nodesProvider).nodes.isEmpty) {
-      _showSnack(
-        next ? tr('局域网代理已开启，下次启动核心时生效') : tr('局域网代理已关闭，下次启动核心时生效'),
-      );
+      _showSnack(next ? tr('局域网代理已开启，下次启动核心时生效') : tr('局域网代理已关闭，下次启动核心时生效'));
     }
   }
 
@@ -512,10 +527,8 @@ class _HomePageState extends ConsumerState<HomePage> {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       setState(
-        () =>
-            _bundledHintDismissed =
-                prefs.getBool(HomePage.bundledConfigHintDismissedKey) ??
-                false,
+        () => _bundledHintDismissed =
+            prefs.getBool(HomePage.bundledConfigHintDismissedKey) ?? false,
       );
     } catch (_) {
       // 读不到就按没关过处理，横幅正常出现，不静默吞掉提示。
@@ -593,8 +606,11 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 说清，不让「运行中」冒充已代理。
     if (_status == CoreStatus.started &&
         noTrafficTakeover(
-          isWindows: Platform.isWindows,
-          tun: ref.read(settingsProvider).tun,
+          isDesktop: Platform.isWindows || Platform.isMacOS,
+          tun: effectiveTunEnabled(
+            isMacOS: Platform.isMacOS,
+            settings: ref.read(settingsProvider),
+          ),
           systemProxy: ref.read(settingsProvider).systemProxy,
         )) {
       return (tr('运行中'), tr('未接管流量：TUN 与系统代理都关着'));
@@ -668,335 +684,339 @@ class _HomePageState extends ConsumerState<HomePage> {
     final narrow = liquidGlassPageOwnsAppBar(context);
     return CustomScrollView(
       slivers: [
-        if (narrow)
-          LiquidGlassSliverAppBar(title: Text(widget.appName)),
+        if (narrow) LiquidGlassSliverAppBar(title: Text(widget.appName)),
         SliverPadding(
           padding: EdgeInsets.all(AppTokens.spacingMd),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-        // 远程配置状态条（切片 7）：拉不到配置时给一句提示，不静默；
-        // 强制更新时拦住大开关（点开关弹升级说明）。
-        // 强制更新提示（0.1.59）：标题与副标题完整显示、不省略——
-        // 与下面 bundled 提示同款做法（问题 9）：不设 maxLines、
-        // 不设省略号，允许换行，卡片高度由内容定（不固定 72）。
-        if (remoteState.forceUpdateRequired)
-          GlassCard(
-            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
-            child: ListTile(
-              leading: AppIcon(icon: AppIcons.download),
-              title: Text(
-                tr('当前版本过低，请升级后使用'),
-              ),
-              subtitle: Text(
-                trf('最低可用版本 {0}', [remoteState.config.minAppVersion]),
-              ),
-              trailing: TextButton(
-                onPressed: _showForceUpdateDialog,
-                child: Text(tr('查看详情')),
-              ),
-            ),
-          ),
-        // 离线提示（0.1.59）：标题完整显示、不省略，卡片高度由内容定
-        // （同款做法，见 bundled 提示）；只在真正拉取失败后才出现——
-        // 拉取进行中（checking）不显示，启动那一下不再闪一条。
-        // 拉失败后 checking 复位、offline 仍 true，提示条照常出现；
-        // 拉成功变 fresh，offline 变 false，提示条消失。
-        if (remoteState.offline && !remoteState.checking)
-          GlassCard(
-            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
-            child: ListTile(
-              leading: AppIcon(icon: AppIcons.cloudOff),
-              title: Text(
-                tr('配置中心暂时连不上，正在用上次的配置'),
-              ),
-              trailing: TextButton(
-                onPressed: _retryConfig,
-                child: Text(tr('重试')),
-              ),
-            ),
-          ),
-        // bundled 配置提示：只在仍用包内默认配置、且用户没关过时出现；
-        // 点右上角 × 就整条消失并记下来，下次打开不再出现（重试保留）。
-        // offline（cached）与强制更新那两条不在这里，不可关闭。
-        //
-        // 标题与副标题完整显示（问题 9）：实测 390 宽下标题只剩 148px、
-        // intrinsic 198px，单行＋省略号会被截成“首次启动需要联网…”；
-        // 这里不设 maxLines、不设省略号，允许换行，卡片高度由内容定
-        //（不固定 72，见 GlassCard.height 不传即自适应）。
-        if (remoteState.source == RemoteConfigSource.bundled &&
-            !_bundledHintDismissed)
-          GlassCard(
-            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
-            child: ListTile(
-              leading: AppIcon(icon: AppIcons.cloudOff),
-              title: Text(tr('首次启动需要联网拉取配置')),
-              subtitle: Text(tr('拉不到配置也能先手动粘贴订阅使用')),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextButton(
-                    onPressed: _retryConfig,
-                    child: Text(tr('重试')),
-                  ),
-                  IconButton(
-                    icon: AppIcon(
-                      icon: AppIcons.x,
-                      size: AppIconSize.sm,
+              // 远程配置状态条（切片 7）：拉不到配置时给一句提示，不静默；
+              // 强制更新时拦住大开关（点开关弹升级说明）。
+              // 强制更新提示（0.1.59）：标题与副标题完整显示、不省略——
+              // 与下面 bundled 提示同款做法（问题 9）：不设 maxLines、
+              // 不设省略号，允许换行，卡片高度由内容定（不固定 72）。
+              if (remoteState.forceUpdateRequired)
+                GlassCard(
+                  margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
+                  child: ListTile(
+                    leading: AppIcon(icon: AppIcons.download),
+                    title: Text(tr('当前版本过低，请升级后使用')),
+                    subtitle: Text(
+                      trf('最低可用版本 {0}', [remoteState.config.minAppVersion]),
                     ),
-                    tooltip: tr('关闭提示'),
-                    onPressed: _dismissBundledConfigHint,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        // 公告栏（0.1.2）：有公告才显示，没有就隐藏、不留占位、
-        // 布局收起；失败有缓存显示缓存，加载中/失败无缓存时不显示。
-        // 有公告时跑马灯只滚标题行（displayLine），全文在列表页看；
-        // 整卡可点，进公告列表页。
-        if (announcementList != null && announcementList.isNotEmpty)
-          GlassCard(
-            height: _homeCardHeight,
-            margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
-                onTap: () => Navigator.push(
-                  context,
-                  appPageRoute(
-                    context,
-                    (_) => AnnouncementListPage(),
+                    trailing: TextButton(
+                      onPressed: _showForceUpdateDialog,
+                      child: Text(tr('查看详情')),
+                    ),
                   ),
                 ),
-                child: Padding(
+              // 离线提示（0.1.59）：标题完整显示、不省略，卡片高度由内容定
+              // （同款做法，见 bundled 提示）；只在真正拉取失败后才出现——
+              // 拉取进行中（checking）不显示，启动那一下不再闪一条。
+              // 拉失败后 checking 复位、offline 仍 true，提示条照常出现；
+              // 拉成功变 fresh，offline 变 false，提示条消失。
+              if (remoteState.offline && !remoteState.checking)
+                GlassCard(
+                  margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
+                  child: ListTile(
+                    leading: AppIcon(icon: AppIcons.cloudOff),
+                    title: Text(tr('配置中心暂时连不上，正在用上次的配置')),
+                    trailing: TextButton(
+                      onPressed: _retryConfig,
+                      child: Text(tr('重试')),
+                    ),
+                  ),
+                ),
+              // bundled 配置提示：只在仍用包内默认配置、且用户没关过时出现；
+              // 点右上角 × 就整条消失并记下来，下次打开不再出现（重试保留）。
+              // offline（cached）与强制更新那两条不在这里，不可关闭。
+              //
+              // 标题与副标题完整显示（问题 9）：实测 390 宽下标题只剩 148px、
+              // intrinsic 198px，单行＋省略号会被截成“首次启动需要联网…”；
+              // 这里不设 maxLines、不设省略号，允许换行，卡片高度由内容定
+              //（不固定 72，见 GlassCard.height 不传即自适应）。
+              if (remoteState.source == RemoteConfigSource.bundled &&
+                  !_bundledHintDismissed)
+                GlassCard(
+                  margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
+                  child: ListTile(
+                    leading: AppIcon(icon: AppIcons.cloudOff),
+                    title: Text(tr('首次启动需要联网拉取配置')),
+                    subtitle: Text(tr('拉不到配置也能先手动粘贴订阅使用')),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: _retryConfig,
+                          child: Text(tr('重试')),
+                        ),
+                        IconButton(
+                          icon: AppIcon(icon: AppIcons.x, size: AppIconSize.sm),
+                          tooltip: tr('关闭提示'),
+                          onPressed: _dismissBundledConfigHint,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              // 公告栏（0.1.2）：有公告才显示，没有就隐藏、不留占位、
+              // 布局收起；失败有缓存显示缓存，加载中/失败无缓存时不显示。
+              // 有公告时跑马灯只滚标题行（displayLine），全文在列表页看；
+              // 整卡可点，进公告列表页。
+              if (announcementList != null && announcementList.isNotEmpty)
+                GlassCard(
+                  height: _homeCardHeight,
+                  margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(
+                        AppTokens.radiusLarge,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        appPageRoute(context, (_) => AnnouncementListPage()),
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: AppTokens.spacingMd,
+                        ),
+                        child: Row(
+                          children: [
+                            AppIcon(icon: AppIcons.megaphone),
+                            SizedBox(width: AppTokens.spacingSm),
+                            Expanded(
+                              child: AnnouncementMarquee(
+                                lines: announcementList
+                                    .map((a) => a.displayLine)
+                                    .toList(),
+                              ),
+                            ),
+                            AppIcon(icon: AppIcons.chevronRight),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
+              // 大开关：深蓝渐变＋呼吸动效（开）/灰色静态（关），
+              // 中心图标是真实 Logo 图（0.1.30 起，不再用手绘近似版）。
+              Center(
+                child: BreathingPowerButton(
+                  // 宽窗口下按宽度 1/3 会涨到 400+（0.1.18 真机：巨型灰圈），
+                  // 钳到上限（见 [AppTokens.powerButtonMaxSize]）。
+                  size: math.min(
+                    MediaQuery.of(context).size.width / 3,
+                    AppTokens.powerButtonMaxSize,
+                  ),
+                  isOn: _status == CoreStatus.started,
+                  enabled: !switching,
+                  onPressed: _onToggle,
+                ),
+              ),
+              SizedBox(height: AppTokens.spacingXs),
+              Center(
+                child: Text(
+                  _statusTexts().$1,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              SizedBox(height: 2),
+              Center(
+                child: Text(
+                  _statusTexts().$2,
+                  style: theme.textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              // 探活失败时（核心在跑、出站不通）的“重新拨测”入口
+              //（2026-11-26 二轮修复）：只重跑一次拨测，不停核心、
+              // 不重建配置；跑完探活流推新结果，上面那行失败提示自动
+              // 刷新或消失。大开关仍是停核心，不兼做重测。
+              if (_status == CoreStatus.started && _probeFailed)
+                TextButton(
+                  onPressed: _probing ? null : _retryProbe,
+                  child: Text(_probing ? tr('拨测中…') : tr('重新拨测')),
+                ),
+              // 失败原因常驻显示（2026-11-26）：只在失败态显示 CoreService
+              // 记下的最后一次错误原因；只读，不改状态机。
+              if (_status == CoreStatus.error) ...[
+                SizedBox(height: 4),
+                Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: AppTokens.spacingMd,
                   ),
-                  child: Row(
-                    children: [
-                      AppIcon(icon: AppIcons.megaphone),
-                      SizedBox(width: AppTokens.spacingSm),
-                      Expanded(
-                        child: AnnouncementMarquee(
-                          lines: announcementList
-                              .map((a) => a.displayLine)
-                              .toList(),
-                        ),
+                  child: Text(
+                    _readableError(
+                      ref.read(coreServiceProvider).lastError ?? tr('连接失败，请重试'),
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
+              // 当前节点：点一下弹节点列表弹窗选节点（问题 5）。
+              // ListTile 的 onTap 要有 Material 祖先才能画按压墨水，
+              // GlassCard 的底色 DecoratedBox 会盖住它（会抛断言）；
+              // 照节点行的做法包一层透明 Material＋InkWell（见 _NodeRow）。
+              GlassCard(
+                height: _homeCardHeight,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
+                    onTap: _showNodePicker,
+                    child: ListTile(
+                      leading: AppIcon(icon: AppIcons.globe),
+                      title: Text(
+                        currentNode == null
+                            ? tr('当前节点：未选择')
+                            : trf('当前节点：{0}', [currentNode.name]),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      AppIcon(icon: AppIcons.chevronRight),
-                    ],
+                      subtitle: Text(
+                        _currentNodeSubtitle(currentNode),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: currentNode == null
+                          ? TextButton(
+                              onPressed: widget.onGoToMe,
+                              child: Text(tr('去订阅')),
+                            )
+                          : AppIcon(icon: AppIcons.chevronRight),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
-        // 大开关：深蓝渐变＋呼吸动效（开）/灰色静态（关），
-        // 中心图标是真实 Logo 图（0.1.30 起，不再用手绘近似版）。
-        Center(
-          child: BreathingPowerButton(
-            // 宽窗口下按宽度 1/3 会涨到 400+（0.1.18 真机：巨型灰圈），
-            // 钳到上限（见 [AppTokens.powerButtonMaxSize]）。
-            size: math.min(
-              MediaQuery.of(context).size.width / 3,
-              AppTokens.powerButtonMaxSize,
-            ),
-            isOn: _status == CoreStatus.started,
-            enabled: !switching,
-            onPressed: _onToggle,
-          ),
-        ),
-        SizedBox(height: AppTokens.spacingXs),
-        Center(
-          child: Text(_statusTexts().$1, style: theme.textTheme.titleMedium),
-        ),
-        SizedBox(height: 2),
-        Center(
-          child: Text(
-            _statusTexts().$2,
-            style: theme.textTheme.bodySmall,
-            textAlign: TextAlign.center,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        // 探活失败时（核心在跑、出站不通）的“重新拨测”入口
-        //（2026-11-26 二轮修复）：只重跑一次拨测，不停核心、
-        // 不重建配置；跑完探活流推新结果，上面那行失败提示自动
-        // 刷新或消失。大开关仍是停核心，不兼做重测。
-        if (_status == CoreStatus.started && _probeFailed)
-          TextButton(
-            onPressed: _probing ? null : _retryProbe,
-            child: Text(_probing ? tr('拨测中…') : tr('重新拨测')),
-          ),
-        // 失败原因常驻显示（2026-11-26）：只在失败态显示 CoreService
-        // 记下的最后一次错误原因；只读，不改状态机。
-        if (_status == CoreStatus.error) ...[
-          SizedBox(height: 4),
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: AppTokens.spacingMd,
-            ),
-            child: Text(
-              _readableError(
-                ref.read(coreServiceProvider).lastError ?? tr('连接失败，请重试'),
-              ),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
-              ),
-              textAlign: TextAlign.center,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-        SizedBox(height: AppTokens.spacingMd + AppTokens.spacingXs),
-        // 当前节点：点一下弹节点列表弹窗选节点（问题 5）。
-        // ListTile 的 onTap 要有 Material 祖先才能画按压墨水，
-        // GlassCard 的底色 DecoratedBox 会盖住它（会抛断言）；
-        // 照节点行的做法包一层透明 Material＋InkWell（见 _NodeRow）。
-        GlassCard(
-          height: _homeCardHeight,
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
-              onTap: _showNodePicker,
-              child: ListTile(
-                leading: AppIcon(icon: AppIcons.globe),
-                title: Text(
-                  currentNode == null
-                      ? tr('当前节点：未选择')
-                      : trf('当前节点：{0}', [currentNode.name]),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  _currentNodeSubtitle(currentNode),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: currentNode == null
-                    ? TextButton(
-                        onPressed: widget.onGoToMe,
-                        child: Text(tr('去订阅')),
-                      )
-                    : AppIcon(icon: AppIcons.chevronRight),
-              ),
-            ),
-          ),
-        ),
-        SizedBox(height: AppTokens.spacingMd),
-        // 当前出口（0.1.46，P2-5；0.1.47 改走核心）：同时查 v4 与 v6
-        // 的出口 IP，分别显示两族出口或“无”。核心在跑时经本地 mixed
-        // 入站查当前节点的出口，核心没跑时直连查本机出口，副标题里
-        // 标口径（经隧道/直连）。
-        // 0.1.48：卡片显示不动（单行省略照旧），点卡片其他区域弹
-        // 详情弹窗（当前节点全名＋v4/v6 各一行带复制）；点“检测”
-        // 只跑检测、不弹弹窗（内层按钮手势优先，见节点页延迟芯片）。
-        GlassCard(
-          height: _homeCardHeight,
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
-              onTap: _showEgressDetail,
-              child: ListTile(
-                leading: AppIcon(icon: AppIcons.globe),
-                title: Text(tr('当前出口')),
-                subtitle: Text(
-                  _egressSubtitle(egress, currentNode?.dedupKey),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: TextButton(
-                  onPressed: egress.checking ? null : _onEgressCheck,
-                  child: Text(egress.checking ? tr('检测中…') : tr('检测')),
+              SizedBox(height: AppTokens.spacingMd),
+              // 当前出口（0.1.46，P2-5；0.1.47 改走核心）：同时查 v4 与 v6
+              // 的出口 IP，分别显示两族出口或“无”。核心在跑时经本地 mixed
+              // 入站查当前节点的出口，核心没跑时直连查本机出口，副标题里
+              // 标口径（经隧道/直连）。
+              // 0.1.48：卡片显示不动（单行省略照旧），点卡片其他区域弹
+              // 详情弹窗（当前节点全名＋v4/v6 各一行带复制）；点“检测”
+              // 只跑检测、不弹弹窗（内层按钮手势优先，见节点页延迟芯片）。
+              GlassCard(
+                height: _homeCardHeight,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusLarge),
+                    onTap: _showEgressDetail,
+                    child: ListTile(
+                      leading: AppIcon(icon: AppIcons.globe),
+                      title: Text(tr('当前出口')),
+                      subtitle: Text(
+                        _egressSubtitle(egress, currentNode?.dedupKey),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: TextButton(
+                        onPressed: egress.checking ? null : _onEgressCheck,
+                        child: Text(egress.checking ? tr('检测中…') : tr('检测')),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-        ),
-        SizedBox(height: AppTokens.spacingMd),
-        // 实时速率 + 流量三格（userinfo 头，中转口径）。
-        // 格子之间留 8px 缝隙（问题 8），不改卡片高度与内容。
-        Row(
-          children: [
-            Expanded(
-              child: _StatCell(label: tr('实时速率'), value: rateText),
-            ),
-            SizedBox(width: AppTokens.spacingXs),
-            Expanded(
-              child: _StatCell(label: tr('已用 / 总量'), value: _usedTotalText(info)),
-            ),
-            SizedBox(width: AppTokens.spacingXs),
-            Expanded(
-              child: _StatCell(label: tr('剩余流量'), value: _remainingText(info)),
-            ),
-          ],
-        ),
-        SizedBox(height: AppTokens.spacingXs),
-        Row(
-          children: [
-            Expanded(
-              child: _StatCell(label: tr('到期日'), value: _expireText(info)),
-            ),
-            SizedBox(width: AppTokens.spacingXs),
-            Expanded(
-              child: _StatCell(label: tr('流量口径'), value: tr('全部节点')),
-            ),
-            SizedBox(width: AppTokens.spacingXs),
-            Expanded(
-              child: _StatCell(
-                label: tr('局域网代理'),
-                value: _lanProxyCellValue(),
-                onTap: _onLanProxyCellTap,
+              SizedBox(height: AppTokens.spacingMd),
+              // 实时速率 + 流量三格（userinfo 头，中转口径）。
+              // 格子之间留 8px 缝隙（问题 8），不改卡片高度与内容。
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatCell(label: tr('实时速率'), value: rateText),
+                  ),
+                  SizedBox(width: AppTokens.spacingXs),
+                  Expanded(
+                    child: _StatCell(
+                      label: tr('已用 / 总量'),
+                      value: _usedTotalText(info),
+                    ),
+                  ),
+                  SizedBox(width: AppTokens.spacingXs),
+                  Expanded(
+                    child: _StatCell(
+                      label: tr('剩余流量'),
+                      value: _remainingText(info),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-        SizedBox(height: 4),
-        Text(
-          info == null
-              ? tr('未拉到流量数据，刷新订阅后显示；流量按全部节点算')
-              : tr('流量口径：全部节点（限流按全部节点流量算，以面板用量为准）'),
-          style: theme.textTheme.bodySmall,
-          textAlign: TextAlign.center,
-        ),
-        // 限流状态行（切片 8）：只在接近限额 / 已超量时出现，
-        // 文案与我的页订阅卡片同一套口径。
-        if (trafficLimitText(info) != null) ...[
-          SizedBox(height: 4),
-          Text(
-            trafficLimitText(info)!,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: trafficLimitStatus(info) == TrafficLimitStatus.exceeded
-                  ? theme.colorScheme.error
-                  : theme.colorScheme.onSurface,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-        SizedBox(height: AppTokens.spacingMd),
-        // 模式切换（三档，切换后重载配置，失败回滚旧模式）。
-        // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动），
-        // 选中文字用主题深蓝（白片上可读）；行为与旧 SegmentedButton
-        // 一致（_onModeChanged 仍收 Set<String>，这里包一层）。
-        // 0.1.64：总高回 0.1.61 的 48（SegmentedButton 最小高 40＋
-        // 触摸目标补 8；LiquidGlassSegmented 内层高 40，总高
-        // 40＋内边距 6＋边框 2＝48）。
-        LiquidGlassSegmented<String>(
-          segments: [
-            (value: 'rule', label: tr('规则模式')),
-            (value: 'global', label: tr('全局模式')),
-            (value: 'direct', label: tr('直连模式')),
-          ],
-          selected: modeState.mode.storageValue,
-          onChanged: modeState.switching
-              ? null
-              : (value) => _onModeChanged({value}),
-        ),
+              SizedBox(height: AppTokens.spacingXs),
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatCell(
+                      label: tr('到期日'),
+                      value: _expireText(info),
+                    ),
+                  ),
+                  SizedBox(width: AppTokens.spacingXs),
+                  Expanded(
+                    child: _StatCell(label: tr('流量口径'), value: tr('全部节点')),
+                  ),
+                  SizedBox(width: AppTokens.spacingXs),
+                  Expanded(
+                    child: _StatCell(
+                      label: tr('局域网代理'),
+                      value: _lanProxyCellValue(),
+                      onTap: _onLanProxyCellTap,
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: 4),
+              Text(
+                info == null
+                    ? tr('未拉到流量数据，刷新订阅后显示；流量按全部节点算')
+                    : tr('流量口径：全部节点（限流按全部节点流量算，以面板用量为准）'),
+                style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+              // 限流状态行（切片 8）：只在接近限额 / 已超量时出现，
+              // 文案与我的页订阅卡片同一套口径。
+              if (trafficLimitText(info) != null) ...[
+                SizedBox(height: 4),
+                Text(
+                  trafficLimitText(info)!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color:
+                        trafficLimitStatus(info) == TrafficLimitStatus.exceeded
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.onSurface,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              SizedBox(height: AppTokens.spacingMd),
+              // 模式切换（三档，切换后重载配置，失败回滚旧模式）。
+              // 0.1.62：液态玻璃分段控件（白片 thumb .55s 主弹簧滑动），
+              // 选中文字用主题深蓝（白片上可读）；行为与旧 SegmentedButton
+              // 一致（_onModeChanged 仍收 Set<String>，这里包一层）。
+              // 0.1.64：总高回 0.1.61 的 48（SegmentedButton 最小高 40＋
+              // 触摸目标补 8；LiquidGlassSegmented 内层高 40，总高
+              // 40＋内边距 6＋边框 2＝48）。
+              LiquidGlassSegmented<String>(
+                segments: [
+                  (value: 'rule', label: tr('规则模式')),
+                  (value: 'global', label: tr('全局模式')),
+                  (value: 'direct', label: tr('直连模式')),
+                ],
+                selected: modeState.mode.storageValue,
+                onChanged: modeState.switching
+                    ? null
+                    : (value) => _onModeChanged({value}),
+              ),
             ]),
           ),
         ),
@@ -1114,15 +1134,12 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
       _testing = true;
       _error = null;
     });
-    final ok = await ref
-        .read(nodesProvider.notifier)
-        .testSingleSpeed(selected);
+    final ok = await ref.read(nodesProvider.notifier).testSingleSpeed(selected);
     if (!mounted) return;
     setState(() {
       _testing = false;
       if (!ok) {
-        _error =
-            ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
+        _error = ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
       }
     });
   }
@@ -1142,8 +1159,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     setState(() {
       _testingAll = false;
       if (!ok) {
-        _error =
-            ref.read(nodesProvider).speedTestError ?? tr('测速失败，请稍后再试');
+        _error = ref.read(nodesProvider).speedTestError ?? tr('测速失败，请稍后再试');
       }
     });
   }
@@ -1160,8 +1176,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     if (!mounted) return;
     if (!ok) {
       setState(() {
-        _error =
-            ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
+        _error = ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
       });
     }
   }
@@ -1177,8 +1192,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     if (!mounted) return;
     if (!ok) {
       setState(() {
-        _error =
-            ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
+        _error = ref.read(nodesProvider).speedTestError ?? tr('正在测速，请稍后再试');
       });
     }
   }
@@ -1203,9 +1217,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
       return Text(
         '${node.latencyMs}ms',
         style: TextStyle(
-          color: stale
-              ? appThemeTokensOf(context).secondaryText
-              : okColor,
+          color: stale ? appThemeTokensOf(context).secondaryText : okColor,
         ),
       );
     }
@@ -1273,9 +1285,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
                       expanded: _expandedGroups.contains(group.key),
                       testingGroup: testingGroupKey == group.key,
                       testingAny:
-                          testingAll ||
-                          _testing ||
-                          testingGroupKey != null,
+                          testingAll || _testing || testingGroupKey != null,
                       onTap: () {
                         setState(() {
                           if (_expandedGroups.contains(group.key)) {
@@ -1286,9 +1296,8 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
                         });
                       },
                       onTestGroup: () => _testGroup(group),
-                      onCancelTest: () => ref
-                          .read(nodesProvider.notifier)
-                          .cancelSpeedTest(),
+                      onCancelTest: () =>
+                          ref.read(nodesProvider.notifier).cancelSpeedTest(),
                     ),
                     if (_expandedGroups.contains(group.key))
                       for (final node in group.nodes)
@@ -1323,17 +1332,14 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
           children: [
             TextButton(
               onPressed: testingAll
-                  ? () =>
-                        ref.read(nodesProvider.notifier).cancelSpeedTest()
+                  ? () => ref.read(nodesProvider.notifier).cancelSpeedTest()
                   : _testAll,
               style: _dialogActionStyle,
               child: Text(testingAll ? tr('取消测速') : tr('测速全部')),
             ),
             TextButton(
               onPressed:
-                  _testing ||
-                      testingAll ||
-                      nodesState.selectedNode == null
+                  _testing || testingAll || nodesState.selectedNode == null
                   ? null
                   : _testSelected,
               style: _dialogActionStyle,
@@ -1479,15 +1485,9 @@ class _NodeRow extends StatelessWidget {
     return ListTile(
       selected: isSelected,
       selectedTileColor: theme.colorScheme.primary.withValues(alpha: 0.08),
-      title: Text(
-        node.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(node.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Tooltip(
-        message: testingThis
-            ? tr('正在测速…')
-            : tr('点一下只测这一个节点'),
+        message: testingThis ? tr('正在测速…') : tr('点一下只测这一个节点'),
         child: InkWell(
           borderRadius: BorderRadius.circular(AppTokens.radiusSmall),
           onTap: canTestSingle ? onTestSingle : null,

@@ -43,7 +43,7 @@ class GitHubUpdateSource implements UpdateSource {
   /// 查版与 .sha256 拉取都走 [UpdateHttp]：核心开着先走本机
   /// 127.0.0.1:2080 代理，代理不通回落直连（见 [UpdateHttp]）。
   /// [windows] 为真时走 Windows 分支（取 zip 下载链接、不下载）。
-  GitHubUpdateSource({UpdateHttp? http, Dio? dio, this.windows = false, this.macos = false})
+  GitHubUpdateSource({UpdateHttp? http, Dio? dio, this.windows = false, this.macos = false, this.macosArch})
       : _http = http ??
             UpdateHttp(coreRunning: () => false, directDio: dio);
 
@@ -52,10 +52,13 @@ class GitHubUpdateSource implements UpdateSource {
   /// Windows 分支开关（provider 按 Platform.isWindows 传；测试注入）。
   final bool windows;
 
-  /// macOS 分支开关（0.1.77 第一批）：只查版、给 Release 页地址，
-  /// 弹窗在浏览器打开手动下载 DMG，不做应用内下载安装
-  /// （更新通道等用户定，见 077 记录）。
+  /// macOS 分支开关（0.1.77 第一批只查版；0.1.89 起取对应架构
+  /// DMG 应用内下载，Release 里没有该架构 DMG 时回落 Release
+  /// 页手动下载）。
   final bool macos;
+
+  /// 本机架构（`arm64` / `x64`，provider 按进程 ABI 传；测试注入）。
+  final String? macosArch;
 
   static const String repoOwner = 'nbbk';
   static const String repoName = 'zhexuexi-client';
@@ -100,11 +103,26 @@ class GitHubUpdateSource implements UpdateSource {
       throw UpdateException.network(trf('连不上 GitHub：{0}', [e]));
     }
     if (macos) {
-      final info = parseReleaseJsonMacos(json);
+      final info = parseReleaseJsonMacos(json, arch: macosArch);
       if (info == null) {
         throw UpdateException.parse(
           tr('GitHub Release 信息不完整。'),
         );
+      }
+      // DMG 的 .sha256 资产有地址时拉一次文本（与 Windows 同口径）；
+      // 拉不到按“没给校验值”处理，下载完由用户决定是否继续。
+      if (info.sha256Url != null) {
+        final sha = await _fetchSha256(info.sha256Url!);
+        if (sha != null) {
+          return UpdateReleaseInfo(
+            version: info.version,
+            downloadUrl: info.downloadUrl,
+            sha256: sha,
+            sha256Url: info.sha256Url,
+            releaseNotes: info.releaseNotes,
+            sourceName: info.sourceName,
+          );
+        }
       }
       return info;
     }
@@ -218,16 +236,68 @@ class GitHubUpdateSource implements UpdateSource {
     );
   }
 
-  /// macOS 分支（0.1.77）：不找安装包资产，只取版本号与 Release
-  /// 页地址（html_url），openExternally 让弹窗去浏览器下载 DMG。
+  /// macOS 分支（0.1.77 只查版；0.1.89 应用内更新）：找对应
+  /// 架构的 DMG 资产 `zhexuexi-macos-<版本号>-<arch>.dmg`
+  /// （CI 产物名，精确匹配优先，兜底 `zhexuexi-macos-*-<arch>.dmg`），
+  /// 并找同名 `.sha256` 资产；找到 DMG 时 openExternally 为
+  /// false（应用内下载→交换 bundle 重启）。Release 里没有该
+  /// 架构 DMG（或架构未知）时回落 Release 页地址、
+  /// openExternally 手动下载（0.1.88 行为，兼容不破）。
   static UpdateReleaseInfo? parseReleaseJsonMacos(
-    Map<String, dynamic> json,
-  ) {
+    Map<String, dynamic> json, {
+    String? arch,
+  }) {
     final tag = json['tag_name'] as String?;
     if (tag == null || tag.isEmpty) return null;
+    final version = normalizeSemver(tag);
+    if (arch != null) {
+      final assets = json['assets'];
+      if (assets is List) {
+        String? dmgName;
+        String? findDmg(bool Function(String name) matches) {
+          for (final asset in assets) {
+            if (asset is! Map<String, dynamic>) continue;
+            final name = asset['name'] as String?;
+            if (name == null || !matches(name)) continue;
+            final url = asset['browser_download_url'] as String?;
+            if (url != null && url.isNotEmpty) {
+              dmgName = name;
+              return url;
+            }
+          }
+          return null;
+        }
+
+        final dmgUrl =
+            findDmg((name) => name == 'zhexuexi-macos-$version-$arch.dmg') ??
+                findDmg(
+                  (name) =>
+                      name.startsWith('zhexuexi-macos-') &&
+                      name.endsWith('-$arch.dmg'),
+                );
+        if (dmgUrl != null && dmgName != null) {
+          String? sha256Url;
+          for (final asset in assets) {
+            if (asset is! Map<String, dynamic>) continue;
+            if (asset['name'] == '$dmgName.sha256') {
+              final url = asset['browser_download_url'] as String?;
+              if (url != null && url.isNotEmpty) sha256Url = url;
+              break;
+            }
+          }
+          return UpdateReleaseInfo(
+            version: version,
+            downloadUrl: dmgUrl,
+            sha256Url: sha256Url,
+            releaseNotes: json['body'] as String? ?? '',
+            sourceName: 'GitHub',
+          );
+        }
+      }
+    }
     final pageUrl = json['html_url'] as String?;
     return UpdateReleaseInfo(
-      version: normalizeSemver(tag),
+      version: version,
       downloadUrl: (pageUrl != null && pageUrl.isNotEmpty)
           ? pageUrl
           : 'https://github.com/$repoOwner/$repoName/releases/latest',

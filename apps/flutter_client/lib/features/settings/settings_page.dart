@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_sing_box/flutter_sing_box.dart' show MacosProxyResult;
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../brand/remote_config.dart';
 import '../../core/app_motion.dart';
@@ -29,10 +31,14 @@ import '../../services/app_update/app_updater.dart';
 import '../../services/app_update/oss_update_source.dart';
 import '../../services/app_update/self_hosted_update_source.dart';
 import '../../services/config_rebuild.dart';
+import '../../services/data_backup.dart';
+import '../../services/single_node_store.dart';
+import '../../services/subscriptions_notifier.dart';
 import '../../services/custom_rules_notifier.dart';
 import '../../services/diagnostics_service.dart';
 import '../../services/lan_address.dart';
 import '../../services/lan_proxy_notifier.dart';
+import '../../services/macos_system_proxy.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/per_app_proxy_notifier.dart';
 import '../../services/remote_config_notifier.dart';
@@ -124,6 +130,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   /// 与模式切换同一行为）。写配置失败时把开关拨回去，不留“界面
   /// 开着、配置没开”的两张皮。
   Future<void> _onTunChanged(bool value) async {
+    // macOS TUN（0.1.89）：独立偏好 macosTun，记偏好后
+    // 重建配置（核心在跑时重载，root 核心随之启停）；
+    // 失败回滚，不留界面与配置两张皮。
+    if (Platform.isMacOS) {
+      final settings = ref.read(settingsProvider.notifier);
+      final prev = ref.read(settingsProvider).macosTun;
+      if (value == prev) return;
+      await settings.setMacosTun(value);
+      final ok = await rebuildConfigWithCurrentSettings(ref);
+      if (!mounted) return;
+      if (!ok) {
+        await settings.setMacosTun(prev);
+        _showSnack(tr('TUN 切换失败，已保持原设置'));
+      } else if (ref.read(coreServiceProvider).status != CoreStatus.started) {
+        _showSnack(value ? tr('TUN 已开启，下次启动核心时生效') : tr('TUN 已关闭，下次启动核心时生效'));
+      }
+      return;
+    }
     final settings = ref.read(settingsProvider.notifier);
     final prev = ref.read(settingsProvider).tun;
     if (value == prev) return;
@@ -160,23 +184,57 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  /// Windows 系统代理开关（0.1.88）：记偏好＋同步插件，核心
-  /// 在跑立即写/恢复注册表；失败开关回滚并提示，不假勾。
-  /// 核心没跑只记偏好，下次启动生效。
+  /// 桌面系统代理开关（Windows 0.1.88、macOS 0.1.89）：
+  /// 记偏好＋同步插件，核心在跑立即应用/恢复；失败开关
+  /// 回滚并提示，不假勾。核心没跑只记偏好，下次启动生效。
   Future<void> _onSystemProxyChanged(bool value) async {
     final prev = ref.read(settingsProvider).systemProxy;
     if (value == prev) return;
-    final ok = await setWindowsSystemProxy(ref, value);
+    // macOS 与 Windows 同口径（0.1.89）：核心在跑立即
+    // 应用/恢复，失败回滚。
+    final ok = Platform.isMacOS
+        ? await setMacosSystemProxy(ref, value)
+        : await setWindowsSystemProxy(ref, value);
     if (!mounted) return;
     if (!ok) {
       _showSnack(tr('系统代理切换失败，已保持原设置'));
     } else if (ref.read(coreServiceProvider).status != CoreStatus.started) {
-      _showSnack(
-        value
-            ? tr('系统代理已开启，下次启动核心时生效')
-            : tr('系统代理已关闭，下次启动核心时生效'),
-      );
+      _showSnack(value ? tr('系统代理已开启，下次启动核心时生效') : tr('系统代理已关闭，下次启动核心时生效'));
     }
+  }
+
+  /// 卸载特权助手（0.1.89，macOS）：二次确认讲清后果，
+  /// 确认后停核心、恢复系统代理与 DNS、授权删除助手；
+  /// 结果按型提示，不假报成功。
+  Future<void> _onUninstallHelper() async {
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('卸载特权助手')),
+        content: Text(
+          tr('卸载后代理会先停止、系统代理与 DNS 恢复原设置，特权助手被删除。下次开启代理时会重新弹窗授权安装。'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(tr('取消')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(tr('卸载')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final result = await uninstallMacosHelper(ref);
+    if (!mounted) return;
+    _showSnack(switch (result) {
+      MacosProxyResult.ok => tr('特权助手已卸载'),
+      MacosProxyResult.cancelled => tr('已取消管理员授权，特权助手未卸载'),
+      MacosProxyResult.authFailed => tr('管理员授权失败，特权助手未卸载'),
+      _ => tr('特权助手卸载失败，原始错误已记在日志页'),
+    });
   }
 
   /// 出口优先开关（0.1.46，P2-5；0.1.47 改真覆盖）：先记偏好，再重建
@@ -354,41 +412,37 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               Text(trf('用户名：{0}', [lan.username])),
               Text(tr('密码：见下方局域网代理设置里的密码栏，可以改。')),
               SizedBox(height: 12),
+              Text('iPhone', style: TextStyle(fontWeight: FontWeight.bold)),
               Text(
-                'iPhone',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              Text(
-                trf('设置 → 无线局域网 → 点当前 Wi-Fi 后的 ⓘ → 配置代理 → 手动 → 服务器填 {0}，端口填 {1} → 打开“鉴定”，填用户名和密码。', [host, lan.port]),
+                trf('设置 → 无线局域网 → 点当前 Wi-Fi 后的 ⓘ → 配置代理 → 手动 → 服务器填 {0}，端口填 {1} → 打开“鉴定”，填用户名和密码。',
+                  [host, lan.port],
+                ),
               ),
               SizedBox(height: 8),
               Text(tr('安卓'), style: TextStyle(fontWeight: FontWeight.bold)),
               Text(
-                trf('设置 → WLAN → 长按当前网络 → 修改网络 → 高级选项 → 代理 → 手动 → 主机名填 {0}，端口填 {1}；有的系统没有鉴权输入框。', [host, lan.port]),
+                trf('设置 → WLAN → 长按当前网络 → 修改网络 → 高级选项 → 代理 → 手动 → 主机名填 {0}，端口填 {1}；有的系统没有鉴权输入框。',
+                  [host, lan.port],
+                ),
               ),
               SizedBox(height: 8),
+              Text('Windows', style: TextStyle(fontWeight: FontWeight.bold)),
               Text(
-                'Windows',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              Text(
-                trf('设置 → 网络和 Internet → 代理 → 手动设置代理 → 开 → 地址填 {0}，端口填 {1}。', [host, lan.port]),
+                trf('设置 → 网络和 Internet → 代理 → 手动设置代理 → 开 → 地址填 {0}，端口填 {1}。', [
+                  host,
+                  lan.port,
+                ]),
               ),
               SizedBox(height: 8),
+              Text('macOS', style: TextStyle(fontWeight: FontWeight.bold)),
               Text(
-                'macOS',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              Text(
-                trf('系统设置 → Wi-Fi → 详情 → 代理 → 手动配置代理 → 网页代理(HTTP)与安全网页代理(HTTPS)都填“{0}:{1}”，勾选“代理服务器要求密码”，填用户名和密码。', [host, lan.port]),
+                trf('系统设置 → Wi-Fi → 详情 → 代理 → 手动配置代理 → 网页代理(HTTP)与安全网页代理(HTTPS)都填“{0}:{1}”，勾选“代理服务器要求密码”，填用户名和密码。',
+                  [host, lan.port],
+                ),
               ),
               SizedBox(height: 12),
-              Text(
-                tr('注意：地址是本机当前局域网地址，换 Wi-Fi 或重连后变了，要按首页显示的新地址改。'),
-              ),
-              Text(
-                tr('主开关必须开着（已连接）才有流量；刚开局域网代理要重启一次核心才生效（主开关关一下再开）。'),
-              ),
+              Text(tr('注意：地址是本机当前局域网地址，换 Wi-Fi 或重连后变了，要按首页显示的新地址改。')),
+              Text(tr('主开关必须开着（已连接）才有流量；刚开局域网代理要重启一次核心才生效（主开关关一下再开）。')),
             ],
           ),
         ),
@@ -503,7 +557,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               Text(tr('2. GitHub：官方 Release。国内直连 GitHub 有时慢，自动兜底时会等它超时再换下一条。')),
               Text(tr('3. 自家服务器：运营方自己的服务器，前两条都拿不到时才试。')),
               SizedBox(height: 12),
-              Text(tr('固定选一个通道后只走它，失败不换通道、如实报错——更新查不到时用它定位是哪条通道出了问题，平时用默认的自动就行。')),
+              Text(
+                tr('固定选一个通道后只走它，失败不换通道、如实报错——更新查不到时用它定位是哪条通道出了问题，平时用默认的自动就行。'),
+              ),
               SizedBox(height: 12),
               Text(
                 tr('通道地址不用在这里填：地址走远程配置，由管理员在 client-config.json 里配好重签发布，下次启动生效；换通道不用发新版。'),
@@ -578,6 +634,61 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  /// 导出数据备份（0.1.89，桌面）：先警告文件含订阅
+  /// 链接等敏感信息，确认后写 JSON 到数据目录 backups/
+  /// 并打开所在目录。不含登录令牌/密码与局域网代理密码
+  /// （口径见 data_backup.dart）。
+  Future<void> _exportDataBackup() async {
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('导出数据备份')),
+        content: Text(
+          tr('备份文件包含订阅链接与手动节点链接，拿到文件的人就能用你的订阅，请妥善保管、不要发给别人。登录令牌与密码不在备份里，换机后需重新登录。'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(tr('取消')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(tr('导出')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ref.read(subscriptionsProvider.notifier).load();
+      final backup = buildDataBackup(
+        exportedAt: DateTime.now(),
+        appVersion: _appVersion,
+        settings: ref.read(settingsProvider),
+        lanProxy: ref.read(lanProxyProvider),
+        mode: ref.read(routingModeProvider).mode,
+        subscriptions: ref.read(subscriptionsProvider),
+        singleNodeTexts: await SingleNodeStore().listRawTexts(),
+        customRules: ref.read(customRulesProvider),
+        selectedNodeName: ref.read(nodesProvider).selectedNodeName,
+        themeId: ref.read(appThemeProvider),
+      );
+      final path = await writeDataBackup(backup);
+      if (!mounted) return;
+      _showSnack(trf('备份已导出：{0}', [path]));
+      await _openDataDir();
+    } catch (e) {
+      if (mounted) _showSnack(trf('备份导出失败：{0}', [e]));
+    }
+  }
+
+  /// 打开数据目录（0.1.89，桌面）：与托盘「打开目录」
+  /// 同一目录。
+  Future<void> _openDataDir() async {
+    final dir = await getApplicationSupportDirectory();
+    await Process.run(Platform.isMacOS ? 'open' : 'explorer', [dir.path]);
+  }
+
   /// 导出诊断包：生成报告文本，放弹窗里给用户看与复制。
   /// 报告里没有订阅链接、令牌与节点地址（见 diagnostics_service.dart）。
   Future<void> _exportDiagnostics() async {
@@ -617,7 +728,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       customRules: ref.read(customRulesProvider.notifier).activeRules,
       geoipDbPath: geoipDbPath,
       geositeDbPath: geositeDbPath,
-      tunEnabled: settings.tun,
+      tunEnabled: effectiveTunEnabled(
+        isMacOS: Platform.isMacOS,
+        settings: settings,
+      ),
+      macosTun: Platform.isMacOS && settings.macosTun,
       // 诊断快照要忠实于当前生成配置，局域网代理也带上。
       lanProxy: ref.read(lanProxyProvider).enabled,
       lanProxyPort: ref.read(lanProxyProvider).port,
@@ -643,7 +758,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         currentLatencyMs: current?.latencyMs,
         lastSpeedTestAt: nodesState.speedTestAt,
         lastUpdated: nodesState.lastUpdated,
-        tunEnabled: settings.tun,
+        tunEnabled: effectiveTunEnabled(
+          isMacOS: Platform.isMacOS,
+          settings: settings,
+        ),
         customRulesCount: rules.length,
         autoUpdateEnabled: settings.autoUpdate,
         coreLastError: core.lastError,
@@ -765,14 +883,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ? tr('检查失败，请检查网络后重试。')
         : trf('检查失败，请检查网络后重试。\n{0}', [result.failureMessage]);
     final message = switch (result.status) {
-      RemoteConfigRefreshStatus.updated =>
-        trf('已更新到配置 v{0}。品牌已同步，订阅地址下次更新时生效。', [result.config.configVersion]),
-      RemoteConfigRefreshStatus.upToDate =>
-        trf('已是最新配置（v{0}）。', [result.config.configVersion]),
-      RemoteConfigRefreshStatus.offlineCached =>
-        trf('配置中心暂时连不上，正在用上次的配置（v{0}）。', [result.config.configVersion]),
-      RemoteConfigRefreshStatus.failed =>
-        trf('{0}\n直连失败后，开关已开且核心已连接时会经代理再试一轮；开关没开时代理轮不跑，开着开关再点一次会经代理再试。', [failedDetail]),
+      RemoteConfigRefreshStatus.updated => trf('已更新到配置 v{0}。品牌已同步，订阅地址下次更新时生效。',
+        [result.config.configVersion],
+      ),
+      RemoteConfigRefreshStatus.upToDate => trf('已是最新配置（v{0}）。', [
+        result.config.configVersion,
+      ]),
+      RemoteConfigRefreshStatus.offlineCached => trf('配置中心暂时连不上，正在用上次的配置（v{0}）。',
+        [result.config.configVersion],
+      ),
+      RemoteConfigRefreshStatus.failed => trf('{0}\n直连失败后，开关已开且核心已连接时会经代理再试一轮；开关没开时代理轮不跑，开着开关再点一次会经代理再试。',
+        [failedDetail],
+      ),
       RemoteConfigRefreshStatus.notPublished => tr('远程配置暂未发布（配置中心还未上线），请稍后再试。'),
     };
     await showAppDialog<void>(
@@ -823,10 +945,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     Spacer(),
                     IconButton(
-                      icon: AppIcon(
-                        icon: AppIcons.x,
-                        size: AppIconSize.sm,
-                      ),
+                      icon: AppIcon(icon: AppIcons.x, size: AppIconSize.sm),
                       tooltip: tr('关闭'),
                       onPressed: () => Navigator.of(sheetContext).pop(),
                     ),
@@ -900,10 +1019,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     Spacer(),
                     IconButton(
-                      icon: AppIcon(
-                        icon: AppIcons.x,
-                        size: AppIconSize.sm,
-                      ),
+                      icon: AppIcon(icon: AppIcons.x, size: AppIconSize.sm),
                       tooltip: tr('关闭'),
                       onPressed: () => Navigator.of(sheetContext).pop(),
                     ),
@@ -920,9 +1036,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             color: tokens.gold,
                           )
                         : null,
-                    onTap: () => ref
-                        .read(settingsProvider.notifier)
-                        .setLocale(locale),
+                    onTap: () =>
+                        ref.read(settingsProvider.notifier).setLocale(locale),
                   ),
               ],
             ),
@@ -976,7 +1091,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           builder: (context) => AlertDialog(
             title: Text(tr('检查应用更新')),
             content: Text(
-              trf('检查失败，请检查网络后重试。\n{0}\n核心开着时先走本机代理，代理不通回落直连；核心没开时直接直连。', [result.failureMessage]),
+              trf('检查失败，请检查网络后重试。\n{0}\n核心开着时先走本机代理，代理不通回落直连；核心没开时直接直连。', [
+                result.failureMessage,
+              ]),
             ),
             actions: [
               TextButton(
@@ -995,8 +1112,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       CoreStatus.starting => tr('连接中…'),
       CoreStatus.started => tr('已连接'),
       CoreStatus.stopping => tr('断开中…'),
-      CoreStatus.error =>
-        trf('连接失败{0}', [core.lastError == null ? '' : '：${core.lastError}']),
+      CoreStatus.error => trf('连接失败{0}', [
+        core.lastError == null ? '' : '：${core.lastError}',
+      ]),
     };
   }
 
@@ -1054,8 +1172,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       DnsStrategySource.disabled => tr('已关闭，仅 IPv4'),
     };
     final effectiveStrategyDetail = nodesState.selectedNodeName == null
-        ? trf('{0} · {1} · 未选节点', [effectiveStrategyLabel, effectiveSourceLabel])
-        : trf('{0} · {1} · 当前节点 {2}', [effectiveStrategyLabel, effectiveSourceLabel, nodesState.selectedNodeName]);
+        ? trf('{0} · {1} · 未选节点', [
+            effectiveStrategyLabel,
+            effectiveSourceLabel,
+          ])
+        : trf('{0} · {1} · 当前节点 {2}', [
+            effectiveStrategyLabel,
+            effectiveSourceLabel,
+            nodesState.selectedNodeName,
+          ]);
 
     // 夜晚模式（0.1.2）：渐变底（#070F1C→#082E63→#0B3D84）由导航壳
     // （AppShell）的 GlassBackground 统一画，不再露 Scaffold 纯色底。
@@ -1292,45 +1417,73 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           .read(settingsProvider.notifier)
                           .setKeepAlive(value),
                     ),
-                  if (Platform.isMacOS)
-                    ListTile(
-                      title: Text(tr('系统代理模式')),
+                  if (Platform.isWindows || Platform.isMacOS) ...[
+                    SwitchListTile(
+                      title: Text(tr('系统代理')),
                       subtitle: Text(
-                        tr('macOS 版走系统代理：开开关自动设置（首次需要输入管理员密码授权并安装特权助手，之后自动设置），关开关自动恢复；不认系统代理的应用不走代理；设置失败时可在日志页查看原始错误'),
+                        Platform.isMacOS
+                            ? tr('浏览器等认系统代理的应用走代理，不认系统代理的应用直连；首次需要输入管理员密码授权并安装特权助手，之后自动设置，关开关自动恢复原设置')
+                            : tr('浏览器等认系统代理的应用走代理，不认系统代理的应用直连；关开关自动恢复原设置'),
                       ),
-                    )
-                  else ...[
-                    if (Platform.isWindows)
-                      SwitchListTile(
-                        title: Text(tr('系统代理')),
-                        subtitle: Text(
-                          tr('浏览器等认系统代理的应用走代理，不认系统代理的应用直连；关开关自动恢复原设置'),
-                        ),
-                        value: settings.systemProxy,
-                        onChanged: _onSystemProxyChanged,
-                      ),
+                      value: settings.systemProxy,
+                      onChanged: _onSystemProxyChanged,
+                    ),
                     SwitchListTile(
                       title: Text(tr('TUN 模式')),
                       subtitle: Text(
-                        Platform.isWindows
-                            ? tr('虚拟网卡接管全部流量，可与系统代理独立开关；切换后重载配置')
-                            : tr('系统级 TUN 接管流量，不开就没有代理；切换后重载配置'),
+                        Platform.isMacOS
+                            ? tr('虚拟网卡接管全部流量，不认系统代理的应用也走代理；与系统代理独立开关，首次开启需要管理员授权，切换后重载配置')
+                            : tr('虚拟网卡接管全部流量，可与系统代理独立开关；切换后重载配置'),
                       ),
-                      value: settings.tun,
+                      value: Platform.isMacOS
+                          ? settings.macosTun
+                          : settings.tun,
                       onChanged: _onTunChanged,
                     ),
                     if (noTrafficTakeover(
-                      isWindows: Platform.isWindows,
-                      tun: settings.tun,
+                      isDesktop: true,
+                      tun: effectiveTunEnabled(
+                        isMacOS: Platform.isMacOS,
+                        settings: settings,
+                      ),
                       systemProxy: settings.systemProxy,
                     ))
                       ListTile(
                         title: Text(tr('未接管流量')),
-                        subtitle: Text(
-                          tr('TUN 与系统代理都关着：核心运行也不会接管流量，打开任意一个即可'),
-                        ),
+                        subtitle: Text(tr('TUN 与系统代理都关着：核心运行也不会接管流量，打开任意一个即可')),
                       ),
-                  ],
+                    if (Platform.isMacOS) ...[
+                      SwitchListTile(
+                        title: Text(tr('关窗后隐藏 Dock 图标')),
+                        subtitle: Text(tr('关闭窗口挂后台时只留状态栏图标，打开面板后 Dock 图标恢复')),
+                        value: settings.hideDockWhenHidden,
+                        onChanged: (value) => ref
+                            .read(settingsProvider.notifier)
+                            .setHideDockWhenHidden(value),
+                      ),
+                      SwitchListTile(
+                        title: Text(tr('状态栏显示网速')),
+                        subtitle: Text(tr('核心运行时在状态栏图标旁显示上下行速率')),
+                        value: settings.statusBarSpeed,
+                        onChanged: (value) => ref
+                            .read(settingsProvider.notifier)
+                            .setStatusBarSpeed(value),
+                      ),
+                      ListTile(
+                        title: Text(tr('卸载特权助手')),
+                        subtitle: Text(
+                          tr('删除负责设置系统代理与 TUN 的特权助手；卸载前会先停止代理并恢复原设置'),
+                        ),
+                        onTap: _onUninstallHelper,
+                      ),
+                    ],
+                  ] else
+                    SwitchListTile(
+                      title: Text(tr('TUN 模式')),
+                      subtitle: Text(tr('系统级 TUN 接管流量，不开就没有代理；切换后重载配置')),
+                      value: settings.tun,
+                      onChanged: _onTunChanged,
+                    ),
                 ],
               ),
               SizedBox(height: 24),
@@ -1352,9 +1505,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ),
                       ),
                       onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PerAppProxyPage(),
-                        ),
+                        MaterialPageRoute(builder: (_) => PerAppProxyPage()),
                       ),
                     ),
                   ],
@@ -1454,17 +1605,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     title: Text(tr('运行日志')),
                     subtitle: Text(tr('实时查看核心日志，可暂停、筛选与复制')),
                     leading: AppIcon(icon: AppIcons.scrollText),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => CoreLogPage(),
-                      ),
-                    ),
+                    onTap: () => Navigator.of(context)
+                        .push(MaterialPageRoute(builder: (_) => CoreLogPage())),
                   ),
                   ListTile(
                     title: Text(tr('导出诊断包')),
-                    subtitle: Text(
-                      tr('版本号、状态、节点名、DNS 配置与最近错误；不含订阅链接、令牌与节点地址'),
-                    ),
+                    subtitle: Text(tr('版本号、状态、节点名、DNS 配置与最近错误；不含订阅链接、令牌与节点地址')),
                     leading: AppIcon(icon: AppIcons.bug),
                     onTap: _exportDiagnostics,
                   ),
@@ -1480,6 +1626,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     leading: AppIcon(icon: AppIcons.trash),
                     onTap: _clearCache,
                   ),
+                  if (Platform.isWindows || Platform.isMacOS) ...[
+                    ListTile(
+                      title: Text(tr('导出数据备份')),
+                      subtitle: Text(
+                        tr('订阅、手动节点与设置导出为 JSON 文件，换机迁移用；不含登录令牌与密码'),
+                      ),
+                      leading: AppIcon(icon: AppIcons.scrollText),
+                      onTap: _exportDataBackup,
+                    ),
+                    ListTile(
+                      title: Text(tr('打开数据目录')),
+                      subtitle: Text(tr('订阅缓存、配置与备份文件所在目录')),
+                      leading: AppIcon(icon: AppIcons.scrollText),
+                      onTap: _openDataDir,
+                    ),
+                  ],
                 ],
               ),
               SizedBox(height: 24),
@@ -1501,7 +1663,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ListTile(
                     title: Text(tr('远程配置版本')),
                     trailing: Text(
-                      trf('v{0}{1}', [remoteState.config.configVersion, remoteState.offline ? tr('（上次的配置）') : '']),
+                      trf('v{0}{1}', [
+                        remoteState.config.configVersion,
+                        remoteState.offline ? tr('（上次的配置）') : '',
+                      ]),
                     ),
                   ),
                   ListTile(
@@ -1552,17 +1717,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               updateState.pendingVersion != null
                           // Windows 上已下载的是 zip：副标题按 Windows 口径写
                           //（0.1.26；安卓那行还是“点击安装”）。
-                          ? Platform.isWindows
-                                ? trf('已下载 v{0}，点击更新并重启', [updateState.pendingVersion])
-                                : trf('已下载 v{0}，点击安装', [updateState.pendingVersion])
+                          ? (Platform.isWindows || Platform.isMacOS)
+                                ? trf('已下载 v{0}，点击更新并重启', [
+                                    updateState.pendingVersion,
+                                  ])
+                                : trf('已下载 v{0}，点击安装', [
+                                    updateState.pendingVersion,
+                                  ])
                           : settings.updateChannel == UpdateChannel.auto
                           ? Platform.isMacOS
-                                ? tr('按更新通道检查新版本，有新版打开下载页手动下载 DMG')
+                                ? tr('按更新通道检查 macOS 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启')
                                 : Platform.isWindows
                                 ? tr('按更新通道检查 Windows 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启')
                                 : tr('按更新通道检查新版本（阿里云 OSS → GitHub → 自家服务器）')
                           : Platform.isWindows
-                          ? trf('从{0}检查 Windows 新版本，有新版下载后自动替换重启', [settings.updateChannel.label])
+                          ? trf('从{0}检查 Windows 新版本，有新版下载后自动替换重启', [
+                              settings.updateChannel.label,
+                            ])
+                          : Platform.isMacOS
+                          ? trf('从{0}检查 macOS 新版本，有新版下载后自动替换重启', [
+                              settings.updateChannel.label,
+                            ])
                           : trf('从{0}检查新版本', [settings.updateChannel.label]),
                     ),
                     // 0.1.29：点后检查中给进度提示（与上面“检查更新”同一套
@@ -1788,8 +1963,7 @@ class _ThemeSheetCell extends StatelessWidget {
                   maxLines: 1,
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.normal,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
                     color: selected ? null : tokens.secondaryText,
                   ),
                 ),

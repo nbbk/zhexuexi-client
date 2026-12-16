@@ -41,6 +41,8 @@ class _FakeTrayOps implements TrayIconOps {
   @override
   Future<void> setToolTip(String toolTip) async {}
   @override
+  Future<void> setTitle(String title) async {}
+  @override
   Future<void> setContextMenu(Menu m) async => menu = m;
   @override
   Future<void> popUpContextMenu() async => calls.add('pop');

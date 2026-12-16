@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import '../l10n/l10n.dart';
 
 /// 一帧实时流量：`up` / `down` 是字节/秒（Clash API `/traffic` 的口径）。
@@ -104,6 +105,7 @@ class DnsQueryResult {
   /// 失败原因（人话，采样行直接用）；成功时为 null。
   final String? error;
 }
+
 enum ProxyDelayFailure {
   /// 连不上 Clash API（核心没起、端口没监听、连接被拒/重置）：
   /// 接口已死。
@@ -140,6 +142,7 @@ class ProxyDelayResult {
   /// 是否测到了延迟。
   bool get ok => delay != null;
 }
+
 ///
 /// 只读 `/traffic`（流式，每秒推一帧）；测速与选出站在切片 4。
 /// 实现按阶段 0 的验证脚本 `docs/validation/stage0/clash_client.dart`：
@@ -169,9 +172,8 @@ class ClashApiClient {
           trf('Clash API /traffic 返回 {0}', [response.statusCode]),
         );
       }
-      await for (final line in response
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())) {
+      await for (final line
+          in response.transform(utf8.decoder).transform(const LineSplitter())) {
         final sample = _parseLine(line);
         if (sample != null) yield sample;
       }
@@ -350,9 +352,9 @@ class ClashApiClient {
       final request = await client
           .getUrl(uri)
           .timeout(const Duration(seconds: 10));
-      final response = await request
-          .close()
-          .timeout(const Duration(seconds: 10));
+      final response = await request.close().timeout(
+        const Duration(seconds: 10),
+      );
       final body = await response
           .transform(utf8.decoder)
           .join()
@@ -375,8 +377,10 @@ class ClashApiClient {
         if (delay is! num || delay <= 0) continue;
         final measuredAt = _parseHistoryTime(latest['time']);
         if (measuredAt == null) continue;
-        out[entry.key] =
-            GroupHistoryEntry(delayMs: delay.toInt(), measuredAt: measuredAt);
+        out[entry.key] = GroupHistoryEntry(
+          delayMs: delay.toInt(),
+          measuredAt: measuredAt,
+        );
       }
       return out;
     } catch (_) {
@@ -391,9 +395,7 @@ class ClashApiClient {
   static DateTime? _parseHistoryTime(Object? value) {
     if (value is String) return DateTime.tryParse(value);
     if (value is num) {
-      final ms = value > 1000000000000
-          ? value.toInt()
-          : (value * 1000).toInt();
+      final ms = value > 1000000000000 ? value.toInt() : (value * 1000).toInt();
       return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
     }
     return null;
@@ -466,20 +468,14 @@ class ClashApiClient {
       return ProxyDelayResult(delay: delay.toInt());
     } on SocketException {
       // 连不上：端口没监听、连接被拒/重置——接口已死。
-      return const ProxyDelayResult(
-        failure: ProxyDelayFailure.apiUnreachable,
-      );
+      return const ProxyDelayResult(failure: ProxyDelayFailure.apiUnreachable);
     } on TimeoutException {
       // Dart 侧超时：接口接了请求但在预算内没回——接口活着但没回音。
-      return const ProxyDelayResult(
-        failure: ProxyDelayFailure.apiTimeout,
-      );
+      return const ProxyDelayResult(failure: ProxyDelayFailure.apiTimeout);
     } on Object {
       // 其他往返异常（HttpException、响应体不是 JSON 等）：
       // 接口有响应但不正常，不是拨号失败。
-      return const ProxyDelayResult(
-        failure: ProxyDelayFailure.apiError,
-      );
+      return const ProxyDelayResult(failure: ProxyDelayFailure.apiError);
     } finally {
       client.close();
     }
@@ -510,9 +506,9 @@ class ClashApiClient {
       final uri = Uri.parse(
         '$_baseUrl/proxies/${Uri.encodeComponent(groupName)}',
       );
-      final request = await client.putUrl(uri).timeout(
-        const Duration(seconds: 10),
-      );
+      final request = await client
+          .putUrl(uri)
+          .timeout(const Duration(seconds: 10));
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode({'name': proxyName}));
       final response = await request.close().timeout(
@@ -520,8 +516,7 @@ class ClashApiClient {
       );
       await response.drain<void>();
       final statusCode = response.statusCode;
-      if (statusCode == HttpStatus.noContent ||
-          statusCode == HttpStatus.ok) {
+      if (statusCode == HttpStatus.noContent || statusCode == HttpStatus.ok) {
         return ProxySelectResult(ok: true, statusCode: statusCode);
       }
       if (statusCode == HttpStatus.badRequest ||
@@ -608,6 +603,27 @@ class ClashApiClient {
     }
   }
 
+  /// 关闭全部现有连接（0.1.89，托盘/状态栏菜单）：
+  /// `DELETE /connections`（sing-box Clash API 支持）。
+  /// 成功回 true；核心没跑/接口不通回 false，不抛异常。
+  Future<bool> closeAllConnections() async {
+    final client = _httpClientFactory();
+    try {
+      final request = await client
+          .deleteUrl(Uri.parse('$_baseUrl/connections'))
+          .timeout(const Duration(seconds: 5));
+      final response = await request.close().timeout(
+        const Duration(seconds: 5),
+      );
+      await response.drain<void>();
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
+    }
+  }
+
   /// DNS 探针（2026-11-27 0.1.9 采样时序）：`GET /dns/query?name=…&type=A`，
   /// 走核心的 DNS 规则选服务器（不经过 Dart 侧 DNS）。
   ///
@@ -616,10 +632,7 @@ class ClashApiClient {
   /// 等到那个响应；Dart 先超时会把“服务端已判失败”误报成“连不上”。
   /// 成功只认 HTTP 200 且回包 `Status`（DNS Rcode）为 0；其余一律
   /// 失败（原因写进 [DnsQueryResult.error]），不抛异常。
-  Future<DnsQueryResult> queryDns(
-    String name, {
-    String type = 'A',
-  }) async {
+  Future<DnsQueryResult> queryDns(String name, {String type = 'A'}) async {
     final stopwatch = Stopwatch()..start();
     final client = _httpClientFactory();
     try {
@@ -633,10 +646,7 @@ class ClashApiClient {
       final body = await response.transform(utf8.decoder).join();
       stopwatch.stop();
       if (response.statusCode != HttpStatus.ok) {
-        return DnsQueryResult(
-          ok: false,
-          error: 'HTTP ${response.statusCode}',
-        );
+        return DnsQueryResult(ok: false, error: 'HTTP ${response.statusCode}');
       }
       final parsed = jsonDecode(body);
       if (parsed is! Map<String, dynamic>) {
@@ -672,7 +682,8 @@ class ClashApiClient {
 
   /// 读 selector 组 [groupName] 当前选中的出站名（`now` 字段）；
   /// 读不到返回 null。供界面确认切换结果用。
-  Future<String?> selectedProxy(String groupName) async {    final client = _httpClientFactory();
+  Future<String?> selectedProxy(String groupName) async {
+    final client = _httpClientFactory();
     try {
       final uri = Uri.parse(
         '$_baseUrl/proxies/${Uri.encodeComponent(groupName)}',
@@ -695,6 +706,7 @@ class ClashApiClient {
       client.close();
     }
   }
+
   ///
   /// 注意：不能用 `Stream.timeout`——它对 async* 源流不触发超时
   /// （实测：源流永不推帧时 `.timeout().first` 一直挂住，见
@@ -724,9 +736,7 @@ class ClashApiClient {
       },
       onDone: () {
         if (!completer.isCompleted) {
-          completer.completeError(
-            StateError(tr('Clash API /traffic 未推帧就断开')),
-          );
+          completer.completeError(StateError(tr('Clash API /traffic 未推帧就断开')));
         }
         timer.cancel();
       },

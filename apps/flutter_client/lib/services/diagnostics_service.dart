@@ -148,14 +148,13 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
     '当前节点延迟：$latency',
     '上次测速：${timeOrDash(input.lastSpeedTestAt)}',
     '上次订阅更新：${timeOrDash(input.lastUpdated)}',
-    Platform.isMacOS ? '代理模式：系统代理' : 'TUN：${input.tunEnabled ? '开启' : '关闭'}',
+    'TUN：${input.tunEnabled ? '开启' : '关闭'}',
     '自定义规则：${input.customRulesCount} 条',
     '订阅自动更新：${input.autoUpdateEnabled ? '开启' : '关闭'}',
     'DNS 防泄漏：已开启，不可关闭',
     for (final entry in SingboxConfigBuilder.dnsSummary)
       'DNS ${entry.label}：${entry.value}',
-    if (input.configSnapshot != null)
-      '当前配置 route/dns：${input.configSnapshot}',
+    if (input.configSnapshot != null) '当前配置 route/dns：${input.configSnapshot}',
     if (input.connectionChains != null && input.connectionChains!.isNotEmpty)
       '实时连接：${input.connectionChains!.join('；')}',
     '最近错误：${errors.isEmpty ? '无' : errors.join('；')}',
@@ -184,8 +183,7 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
     else ...[
       '采样时序（开开关后每 20 秒采一次）：',
       ...input.timeline!,
-      if (input.blackoutAt != null)
-        '疑似黑断时刻：${input.blackoutAt}',
+      if (input.blackoutAt != null) '疑似黑断时刻：${input.blackoutAt}',
     ],
     // 0.1.9 核心日志尾巴：Dart 侧经插件 logStream 取到才印行；
     // 没取到行时如实写“暂无日志行”，不要编造、不要留空让人以为有。
@@ -243,7 +241,9 @@ class DiagnosticsService {
     return ConnectivityCheckResult(
       coreRunning: true,
       clashApiReachable: reachable,
-      detail: reachable ? '核心在跑，Clash API 连通' : '核心在跑，但 Clash API 连不上（127.0.0.1:9090 无响应）',
+      detail: reachable
+          ? '核心在跑，Clash API 连通'
+          : '核心在跑，但 Clash API 连不上（127.0.0.1:9090 无响应）',
     );
   }
 

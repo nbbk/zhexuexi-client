@@ -85,10 +85,7 @@ void main() {
       expect(registry.values['ProxyEnable'], _dword(1));
       expect(registry.values['ProxyServer'], _sz('10.0.0.2:8080'));
       expect(registry.values['ProxyOverride'], _sz('*.example.com'));
-      expect(
-        registry.values['AutoConfigURL'],
-        _sz('http://example.com/pac'),
-      );
+      expect(registry.values['AutoConfigURL'], _sz('http://example.com/pac'));
       expect(CsSettingsStorage().systemProxyActive, isFalse);
       expect(CsSettingsStorage().systemProxyBackup, isNull);
     });
@@ -257,19 +254,19 @@ void main() {
 
     test('双关判定只在 Windows', () {
       expect(
-        noTrafficTakeover(isWindows: true, tun: false, systemProxy: false),
+        noTrafficTakeover(isDesktop: true, tun: false, systemProxy: false),
         isTrue,
       );
       expect(
-        noTrafficTakeover(isWindows: true, tun: true, systemProxy: false),
+        noTrafficTakeover(isDesktop: true, tun: true, systemProxy: false),
         isFalse,
       );
       expect(
-        noTrafficTakeover(isWindows: true, tun: false, systemProxy: true),
+        noTrafficTakeover(isDesktop: true, tun: false, systemProxy: true),
         isFalse,
       );
       expect(
-        noTrafficTakeover(isWindows: false, tun: false, systemProxy: false),
+        noTrafficTakeover(isDesktop: false, tun: false, systemProxy: false),
         isFalse,
       );
     });

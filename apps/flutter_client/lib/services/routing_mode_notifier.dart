@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -73,7 +75,11 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
     // 自定义规则与 TUN 开关跟着模式一起进配置：模式切换不能把
     // 设置页配好的规则与 TUN 丢掉；回滚那次同样要带。
     final customRules = ref.read(customRulesProvider.notifier).activeRules;
-    final tunEnabled = ref.read(settingsProvider).tun;
+    // 有效 TUN（0.1.89）：macOS 读独立偏好 macosTun。
+    final tunEnabled = effectiveTunEnabled(
+      isMacOS: Platform.isMacOS,
+      settings: ref.read(settingsProvider),
+    );
     // 出口优先（0.1.46，P2-5；0.1.47 默认档改成“跟随节点”）：模式
     // 切换与回滚都带上，不带就回落默认 `跟随节点`，等于悄悄改了
     // 用户的开关。
@@ -82,21 +88,27 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
     final lan = ref.read(lanProxyProvider);
     final lanCreds = lan.authCredentials;
     try {
-      final result = await core.applyNodes(
-        nodes,
-        mode: next,
-        // 带着当前选中的节点生成配置：模式切换不能把节点页选过的节点
-        // 换回默认规则；回滚那次同样要带。
-        selectedNodeName: selected,
-        autoSelect: autoSelect,
-        egressPreference: egressPreference,
-        customRules: customRules,
-        tunEnabled: tunEnabled,
-        lanProxy: lan.enabled,
-        lanProxyPort: lan.port,
-        lanProxyUsername: lanCreds?.username,
-        lanProxyPassword: lanCreds?.password,
-      );
+      // 超时兜底（0.1.89）：重载正常 1-2 秒，30 秒还没
+      // 回来按失败处理并复位 switching——此前 applyNodes
+      // 一旦挂住，switching 永久为真，托盘模式/节点项
+      // 一直灰着点不动。
+      final result = await core
+          .applyNodes(
+            nodes,
+            mode: next,
+            // 带着当前选中的节点生成配置：模式切换不能把节点页选过的节点
+            // 换回默认规则；回滚那次同样要带。
+            selectedNodeName: selected,
+            autoSelect: autoSelect,
+            egressPreference: egressPreference,
+            customRules: customRules,
+            tunEnabled: tunEnabled,
+            lanProxy: lan.enabled,
+            lanProxyPort: lan.port,
+            lanProxyUsername: lanCreds?.username,
+            lanProxyPassword: lanCreds?.password,
+          )
+          .timeout(const Duration(seconds: 30));
       if (!result.ok) {
         // 校验失败要把真实原因写进 errorMessage（2026-11-26：以前
         // 只剩固定句，首页弹的也是固定句，用户不知道为什么切不了）：
@@ -115,24 +127,23 @@ class RoutingModeNotifier extends Notifier<RoutingModeState> {
       // 重载抛错：磁盘已是新模式配置，立即用旧模式重写一份回滚；
       // 回滚本身失败也不再抛，状态仍是旧模式，界面提示失败。
       try {
-        await core.applyNodes(
-          nodes,
-          mode: prev,
-          selectedNodeName: selected,
-          autoSelect: autoSelect,
-          egressPreference: egressPreference,
-          customRules: customRules,
-          tunEnabled: tunEnabled,
-          lanProxy: lan.enabled,
-          lanProxyPort: lan.port,
-          lanProxyUsername: lanCreds?.username,
-          lanProxyPassword: lanCreds?.password,
-        );
+        await core
+            .applyNodes(
+              nodes,
+              mode: prev,
+              selectedNodeName: selected,
+              autoSelect: autoSelect,
+              egressPreference: egressPreference,
+              customRules: customRules,
+              tunEnabled: tunEnabled,
+              lanProxy: lan.enabled,
+              lanProxyPort: lan.port,
+              lanProxyUsername: lanCreds?.username,
+              lanProxyPassword: lanCreds?.password,
+            )
+            .timeout(const Duration(seconds: 10));
       } catch (_) {}
-      state = state.copyWith(
-        switching: false,
-        errorMessage: tr('切换失败，已保持原模式'),
-      );
+      state = state.copyWith(switching: false, errorMessage: tr('切换失败，已保持原模式'));
       return false;
     }
     try {

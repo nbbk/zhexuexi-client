@@ -62,6 +62,18 @@ class UpdateReleaseInfo {
       return downloadUrl.toLowerCase().endsWith('.zip');
     }
   }
+
+  /// macOS 自更新包（0.1.89）：下载地址以 `.dmg` 结尾，界面按
+  /// “下载→交换 bundle 重启”走；`openExternally` 为真时不看这个
+  ///（源上没有 macos 包时回落浏览器手动下载，与 0.1.88 一致）。
+  bool get isMacosDmg {
+    if (openExternally) return false;
+    try {
+      return Uri.parse(downloadUrl).path.toLowerCase().endsWith('.dmg');
+    } catch (_) {
+      return downloadUrl.toLowerCase().endsWith('.dmg');
+    }
+  }
 }
 
 /// 更新失败的原因分类（报错文案按它区分，不笼统说“失败”）。

@@ -3,7 +3,6 @@
 import 'dart:io';
 
 import 'package:flutter_sing_box/flutter_sing_box.dart';
-import 'package:flutter_sing_box/src/macos/macos_system_proxy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 假 networksetup：内存里维护一个服务的代理状态。
@@ -17,6 +16,8 @@ class FakeNetworkSetup {
     'socks': (enabled: false, server: '', port: 0),
   };
   bool pacEnabled = true;
+  List<String> bypass = [];
+  List<String> dns = [];
   String pacUrl = 'https://example.com/proxy.pac';
 
   Future<ProcessResult> run(String exe, List<String> args) async {
@@ -34,6 +35,31 @@ class FakeNetworkSetup {
     }
     if (cmd == '-getautoproxyurl') {
       return ok('URL: $pacUrl\nEnabled: ${pacEnabled ? 'Yes' : 'No'}\n');
+    }
+    // 0.1.89：bypass/DNS 读写（内存清单）。
+    if (cmd == '-getproxybypassdomains') {
+      return ok(
+        bypass.isEmpty
+            ? "There aren't any bypass domains set on Wi-Fi.\n"
+            : '${bypass.join('\n')}\n',
+      );
+    }
+    if (cmd == '-setproxybypassdomains') {
+      if (failSet) return ProcessResult(0, 14, '', 'no permission');
+      bypass = args.skip(2).where((d) => d.isNotEmpty).toList();
+      return ok('');
+    }
+    if (cmd == '-getdnsservers') {
+      return ok(
+        dns.isEmpty
+            ? "There aren't any DNS Servers set on Wi-Fi.\n"
+            : '${dns.join('\n')}\n',
+      );
+    }
+    if (cmd == '-setdnsservers') {
+      if (failSet) return ProcessResult(0, 14, '', 'no permission');
+      dns = args[2] == 'empty' ? [] : args.skip(2).toList();
+      return ok('');
     }
     if (cmd == '-setautoproxyurl') {
       if (failSet) return ProcessResult(0, 14, '', 'no permission');

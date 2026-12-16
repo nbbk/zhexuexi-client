@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_sing_box/flutter_sing_box.dart';
-import 'package:flutter_sing_box/src/macos/macos_system_proxy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 假执行器：networksetup 写命令按 [directWriteOk] 成败；
@@ -51,6 +50,10 @@ class FakeRunner {
       '-setsocksfirewallproxystate',
       '-setautoproxyurl',
       '-setautoproxystate',
+      '-getproxybypassdomains',
+      '-setproxybypassdomains',
+      '-getdnsservers',
+      '-setdnsservers',
     };
     if (!known.contains(cmd)) {
       return ProcessResult(0, 1, '', 'unknown command $cmd');
@@ -62,6 +65,12 @@ class FakeRunner {
     }
     if (cmd == '-getautoproxyurl') {
       return ok('URL: (null)\nEnabled: No\n');
+    }
+    if (cmd == '-getproxybypassdomains') {
+      return ok("There aren't any bypass domains set on Wi-Fi.\n");
+    }
+    if (cmd == '-getdnsservers') {
+      return ok("There aren't any DNS Servers set on Wi-Fi.\n");
     }
     if (cmd.startsWith('-get')) {
       return ok(
@@ -273,12 +282,13 @@ void main() {
         ]),
         isTrue,
       );
-      // 白名单外命令
+      // 白名单外命令（-setdnsservers 已于 0.1.89 入白名单，
+      // 这里用仍在白名单外的命令验拒绝）
       expect(
         MacosSystemProxyService.isHelperCommandAllowed([
-          '-setdnsservers',
+          '-setnetworkserviceenabled',
           'Wi-Fi',
-          '8.8.8.8',
+          'off',
         ]),
         isFalse,
       );

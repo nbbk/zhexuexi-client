@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/core_provider.dart';
@@ -48,7 +50,10 @@ Future<bool> _rebuild(
       // 不带就回落默认 `跟随节点`，等于悄悄改了用户的开关。
       egressPreference: read(settingsProvider).egressPreference,
       customRules: read(customRulesProvider.notifier).activeRules,
-      tunEnabled: read(settingsProvider).tun,
+      tunEnabled: effectiveTunEnabled(
+        isMacOS: Platform.isMacOS,
+        settings: read(settingsProvider),
+      ),
       lanProxy: lan.enabled,
       lanProxyPort: lan.port,
       lanProxyUsername: creds?.username,
