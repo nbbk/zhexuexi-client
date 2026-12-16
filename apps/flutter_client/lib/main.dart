@@ -18,7 +18,11 @@ import 'services/android_widget_service.dart';import 'services/app_update/app_up
 import 'services/app_update/app_updater.dart';
 import 'services/app_update/semver.dart';
 import 'services/heartbeat_service.dart';
+import 'services/config_rebuild.dart';
+import 'services/custom_rules_notifier.dart';
+import 'services/lan_proxy_notifier.dart';
 import 'services/nodes_notifier.dart';
+import 'services/routing_mode_notifier.dart';
 import 'services/remote_config_notifier.dart';
 import 'services/settings_notifier.dart';
 import 'services/subscription_auto_refresh.dart';
@@ -87,11 +91,12 @@ Future<void> main() async {
   // 须在 runApp 之前接好，不然用户一开窗点 × 就直接退了。
   // 托盘接不上不阻断启动：init 内部托盘就绪后才开拦截关闭，万一
   // 哪步失败，× 仍按旧行为直接退出。
-  if (Platform.isWindows) {
+  if (Platform.isWindows || Platform.isMacOS) {
     try {
-      await WindowsTrayController.instance.init();
+      await DesktopTrayController.instance.init();
     } catch (_) {
-      // 托盘不可用时不阻断启动；没有托盘就回到旧行为（点 × 直接退出）。
+      // 托盘/状态栏不可用时不阻断启动；没有托盘就回到旧行为
+      //（点 × 直接退出）。
     }
   }
   runApp(const ProviderScope(child: ZhexuexiApp()));
@@ -107,6 +112,7 @@ class ZhexuexiApp extends ConsumerStatefulWidget {
 class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   StreamSubscription<CoreStatus>? _widgetStatusSub;
   StreamSubscription<CoreStatus>? _heartbeatStatusSub;
+  StreamSubscription<CoreStatus>? _trayStatusSub;
   bool _coreReadyForWidget = false;
 
   /// 启动安静查已为哪个版本弹过新版提示（同一版本只弹一次，
@@ -143,11 +149,48 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     // 托盘“完全退出”前先停核心（0.1.31）：停代理＋杀残留测速核心，
     // 不留孤儿占 2080（0.1.30 真机教训）；点 × 藏托盘不走这里，
     // 代理保持运行。
-    if (Platform.isWindows) {
-      WindowsTrayController.instance.onBeforeQuit =
+    if (Platform.isWindows || Platform.isMacOS) {
+      final tray = DesktopTrayController.instance;
+      tray.onBeforeQuit =
           () => ref.read(coreServiceProvider).shutdownForExit();
+      tray.onSelectMode = (mode) async {
+        final ok = await ref.read(routingModeProvider.notifier).setMode(mode);
+        if (!ok) await tray.showWindow();
+        _syncTrayState();
+      };
+      tray.onToggleProxy = _toggleProxyFromTray;
+      tray.onToggleTun = () async {
+        if (!Platform.isWindows) return;
+        final prev = ref.read(settingsProvider).tun;
+        await ref.read(settingsProvider.notifier).setTun(!prev);
+        final ok = await rebuildConfigWithCurrentSettings(ref);
+        if (!ok) {
+          await ref.read(settingsProvider.notifier).setTun(prev);
+          await tray.showWindow();
+        }
+        _syncTrayState();
+      };
+      tray.onCopyEnv = () async {
+        await Clipboard.setData(
+          ClipboardData(
+            text: proxyEnvText(
+              port: ref.read(lanProxyProvider).port,
+              isWindows: Platform.isWindows,
+            ),
+          ),
+        );
+      };
+      tray.onOpenDir = () async {
+        final dir = await getApplicationSupportDirectory();
+        await Process.run(Platform.isMacOS ? 'open' : 'explorer', [dir.path]);
+      };
+      _trayStatusSub = ref
+          .read(coreServiceProvider)
+          .statusStream
+          .listen((_) => _syncTrayState());
+      _syncTrayState();
     }
-    // macOS 退出收尾（0.1.77）：关窗即退（AppDelegate 同口径），
+    // macOS 退出收尾（0.1.77；0.1.87 起关窗挂后台、状态栏/Dock 退出）：
     // 退之前停核心＋恢复系统代理，不留孤儿进程占端口、更不留
     // 指向死端口的系统代理。Windows 走托盘“完全退出”那条，不动。
     if (Platform.isMacOS) {
@@ -198,6 +241,67 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     unawaited(maybeAutoRefreshSubscription(ref));
   }
 
+  /// 托盘/状态栏菜单状态同步（0.1.87）：模式、代理运行、TUN
+  /// 与客户端内操作同源，菜单打勾反映真实状态。
+  void _syncTrayState() {
+    if (!Platform.isWindows && !Platform.isMacOS) return;
+    DesktopTrayController.instance.updateState(
+      TrayMenuState(
+        mode: ref.read(routingModeProvider).mode,
+        proxyRunning:
+            ref.read(coreServiceProvider).status == CoreStatus.started,
+        tunEnabled: ref.read(settingsProvider).tun,
+        busy: ref.read(routingModeProvider).switching,
+      ),
+    );
+  }
+
+  /// 托盘「系统代理」开关（0.1.87）：与首页大开关同一逻辑——
+  /// 在跑就停，没跑按当前模式生成配置再启动；失败显示窗口让
+  /// 用户在界面里看原因，不静默。
+  Future<void> _toggleProxyFromTray() async {
+    final core = ref.read(coreServiceProvider);
+    try {
+      if (core.status == CoreStatus.started) {
+        await core.stop();
+        return;
+      }
+      final nodesState = ref.read(nodesProvider);
+      if (nodesState.nodes.isEmpty ||
+          ref.read(remoteConfigProvider).forceUpdateRequired) {
+        await DesktopTrayController.instance.showWindow();
+        return;
+      }
+      if (!Platform.isMacOS && !ref.read(settingsProvider).tun) {
+        await ref.read(settingsProvider.notifier).setTun(true);
+      }
+      final lan = ref.read(lanProxyProvider);
+      final creds = lan.authCredentials;
+      final result = await core.applyNodes(
+        nodesState.nodes,
+        mode: ref.read(routingModeProvider).mode,
+        selectedNodeName: nodesState.selectedNodeName,
+        autoSelect: nodesState.autoSelectEnabled,
+        egressPreference: ref.read(settingsProvider).egressPreference,
+        customRules: ref.read(customRulesProvider.notifier).activeRules,
+        tunEnabled: ref.read(settingsProvider).tun,
+        lanProxy: lan.enabled,
+        lanProxyPort: lan.port,
+        lanProxyUsername: creds?.username,
+        lanProxyPassword: creds?.password,
+      );
+      if (!result.ok) {
+        await DesktopTrayController.instance.showWindow();
+        return;
+      }
+      await core.start();
+    } catch (_) {
+      await DesktopTrayController.instance.showWindow();
+    } finally {
+      _syncTrayState();
+    }
+  }
+
   Future<void> _initCore() async {
     try {
       await ref.read(coreServiceProvider).init();
@@ -240,6 +344,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
   void dispose() {
     _widgetStatusSub?.cancel();
     _heartbeatStatusSub?.cancel();
+    _trayStatusSub?.cancel();
     super.dispose();
   }
 
@@ -326,6 +431,10 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       ref.listen(remoteConfigProvider, (_, _) {
         _syncAndroidWidget(includeStatus: _coreReadyForWidget);
       });
+    }
+    if (Platform.isWindows || Platform.isMacOS) {
+      ref.listen(routingModeProvider, (_, _) => _syncTrayState());
+      ref.listen(settingsProvider, (_, _) => _syncTrayState());
     }
     final brand = ref.watch(remoteConfigProvider).config.brand;
     // 外观主题（暗色十套＋亮色十套，默认墨蓝）：设置页切换，

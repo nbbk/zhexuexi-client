@@ -88,6 +88,11 @@ class _FakeTrayOps implements TrayIconOps {
   Future<void> popUpContextMenu() async {
     calls.add('popUpContextMenu');
   }
+
+  @override
+  Future<void> destroy() async {
+    calls.add('trayDestroy');
+  }
 }
 
 /// 为可读性，fake 与 controller 一起建（共用一份调用日志）。
@@ -131,15 +136,19 @@ void main() {
   });
 
   group('WindowsTrayController 接线（fake）', () {
-    test('init：托盘图标用修好的 logo.png，菜单有显示窗口/完全退出，拦截关闭最后才开', () async {
+    test('init：托盘图标用修好的 logo.png，菜单齐全，拦截关闭最后才开', () async {
       final b = _ControllerBundle();
       await b.controller.init();
-      // 图标是修好的透明圆角 logo.png（0.1.27 第 ④ 项），不是 ico。
       expect(b.trayOps.iconPath, WindowsTrayController.trayIconAsset);
       expect(b.trayOps.iconPath, 'assets/logo/logo.png');
       final items = b.trayOps.menu?.items ?? const [];
-      expect(items.map((e) => e.key), ['show', 'quit']);
-      expect(items.map((e) => e.label), ['显示窗口', '完全退出']);
+      expect(
+        items.map((e) => e.key).whereType<String>(),
+        [
+          'show', 'mode_rule', 'mode_global', 'mode_direct',
+          'system_proxy', 'tun', 'copy_env', 'open_dir', 'quit',
+        ],
+      );
       // 安全顺序：图标＋菜单就绪后才开 setPreventClose，万一托盘
       // 哪步失败，× 仍按旧行为直接退出，不会藏起窗口没托盘可点。
       expect(
@@ -187,33 +196,34 @@ void main() {
       expect(b.calls, containsAllInOrder(['show', 'focus']));
     });
 
-    test('托盘菜单“显示窗口”：窗口重新显示并获得焦点', () async {
+    test('托盘菜单“打开面板”：窗口重新显示并获得焦点', () async {
       final b = _ControllerBundle();
       b.controller.onTrayMenuItemClick(
-        MenuItem(key: 'show', label: '显示窗口'),
+        MenuItem(key: 'show', label: '打开面板'),
       );
       await Future<void>.value();
       expect(b.calls, containsAllInOrder(['show', 'focus']));
       expect(b.calls, isNot(contains('destroy')));
     });
 
-    test('托盘菜单“完全退出”：真终结进程（调 destroy，不是再藏起来）', () {
+    test('托盘菜单“退出应用”：真终结进程（调 destroy，不是再藏起来）', () async {
       final b = _ControllerBundle();
       b.controller.onTrayMenuItemClick(
-        MenuItem(key: 'quit', label: '完全退出'),
+        MenuItem(key: 'quit', label: '退出应用'),
       );
-      expect(b.calls, contains('destroy'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(b.calls, containsAllInOrder(['trayDestroy', 'destroy']));
       expect(b.calls, isNot(contains('hide')));
     });
 
-    group('“完全退出”前停核心（0.1.31）', () {
+    group('“退出应用”前停核心（0.1.31）', () {
       test('先跑收尾、再 destroy（顺序）', () async {
         final b = _ControllerBundle();
         b.controller.onBeforeQuit = () async {
           b.calls.add('beforeQuit');
         };
         b.controller.onTrayMenuItemClick(
-          MenuItem(key: 'quit', label: '完全退出'),
+          MenuItem(key: 'quit', label: '退出应用'),
         );
         await Future<void>.delayed(const Duration(milliseconds: 100));
         expect(b.calls, containsAllInOrder(['beforeQuit', 'destroy']));
@@ -225,7 +235,7 @@ void main() {
           throw StateError('停核心失败');
         };
         b.controller.onTrayMenuItemClick(
-          MenuItem(key: 'quit', label: '完全退出'),
+          MenuItem(key: 'quit', label: '退出应用'),
         );
         await Future<void>.delayed(const Duration(milliseconds: 100));
         expect(b.calls, contains('destroy'));
@@ -238,7 +248,7 @@ void main() {
         b.controller.onBeforeQuit = () =>
             Completer<void>().future;
         b.controller.onTrayMenuItemClick(
-          MenuItem(key: 'quit', label: '完全退出'),
+          MenuItem(key: 'quit', label: '退出应用'),
         );
         await Future<void>.delayed(const Duration(milliseconds: 300));
         expect(b.calls, contains('destroy'));
@@ -247,7 +257,7 @@ void main() {
       test('不接收尾时行为与以前一致（直接 destroy）', () async {
         final b = _ControllerBundle();
         b.controller.onTrayMenuItemClick(
-          MenuItem(key: 'quit', label: '完全退出'),
+          MenuItem(key: 'quit', label: '退出应用'),
         );
         await Future<void>.delayed(const Duration(milliseconds: 50));
         expect(b.calls, contains('destroy'));
