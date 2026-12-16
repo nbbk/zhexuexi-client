@@ -47,7 +47,10 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     // 先自愈（杀孤儿核心＋恢复系统代理）再释放二进制：不原地覆盖
     // 正在运行的旧核心文件，复制失败也不阻断自愈。
     await _healOrphanCore(dir);
-    if (CsSettingsStorage().systemProxyActive) {
+    // 标志在、或备份文件在（0.1.88：崩溃落在写备份与置标志
+    // 之间时标志为 false，但系统代理已指向死端口）都恢复。
+    if (CsSettingsStorage().systemProxyActive ||
+        await _proxyService(dir.path).hasBackup()) {
       await _proxyService(dir.path).disable();
     }
     final ok = await AssetUtil.copyAssetToDirectory(

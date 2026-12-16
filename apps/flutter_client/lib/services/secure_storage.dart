@@ -33,8 +33,12 @@ FlutterSecureStorage createSecureStorage({bool? isMacOS}) {
 /// 共享状态按底层实例的 identity 区分：生产路径底层是同一个
 /// const 实例，天然共享；测试注入不同的 fake 底层互不串扰。
 ///
-/// 语义与插件一致：[write] 传 null 等于删除该 key；错误原样向上
-/// 抛（PlatformException 不包装，调用方的错误分型不受影响）。
+/// 语义与插件一致：[write] 传 null 等于删除该 key。0.1.88 起
+/// 钥匙串读取/写入失败不再向上抛阻断业务（覆盖升级后旧条目
+/// ACL 拒绝曾让登录被「钥匙串读取失败」永久阻断、重启不自愈）：
+/// 读失败重试一次，仍失败删坏条目重建并尝试旧条目迁移找回；
+/// 删也失败则降级内存缓存（本进程可登录可写，旧数据不删）；
+/// 写失败降级内存提交、后续写重试落盘。
 /// 单次调用传入的平台 options 被忽略，底层访问一律走 legacy
 /// keychain——vault 的存在前提就是这个口径。
 ///
@@ -81,18 +85,74 @@ class MacosVaultSecureStorage extends FlutterSecureStorage {
   }
 
   /// 首次加载（须在串行队列内调用）：读 vault 一次；vault 不存在
-  /// 时读旧条目做迁移。加载成功后 [state.cache] 非空，后续操作
-  /// 零钥匙串读访问。失败时缓存保持未加载、错误向上抛，下次
-  /// 操作重新尝试（旧条目原样保留，不丢数据）。
+  /// 时读旧条目做迁移。0.1.88 自愈降级：读失败（旧条目 ACL
+  /// 拒绝等）重试一次，仍失败删 vault 条目重建并尝试旧条目
+  /// 迁移找回；vault 内容损坏同样删坏条目重建；删除也失败时
+  /// 降级为空内存缓存（旧数据不删、本进程可正常登录与写入，
+  /// 写落盘失败只存内存）。任何路径都不抛错阻断业务。
   Future<void> _ensureLoaded(_VaultState state) async {
     if (state.cache != null) return;
-    final raw = await _underlying.read(key: vaultKey, mOptions: _legacyOptions);
+    String? raw;
+    try {
+      raw = await _readVaultWithRetry();
+    } catch (_) {
+      // ACL 拒绝等读失败：删 vault 重建。删成功说明条目可处置，
+      // 继续走旧条目迁移找回；删失败说明用户拒绝处置旧数据，
+      // 降级内存缓存不删数据、不阻断登录。
+      try {
+        await _underlying.delete(key: vaultKey, mOptions: _legacyOptions);
+      } catch (_) {
+        state.cache = <String, String>{};
+        state.degraded = true;
+        return;
+      }
+      raw = null;
+    }
     if (raw != null) {
-      state.cache = _decodeVault(raw);
+      try {
+        state.cache = _decodeVault(raw);
+        return;
+      } on FormatException {
+        // vault 损坏：删坏条目重建，旧条目还在则迁移找回。
+        try {
+          await _underlying.delete(key: vaultKey, mOptions: _legacyOptions);
+        } catch (_) {
+          state.cache = <String, String>{};
+          state.degraded = true;
+          return;
+        }
+      }
+    }
+    await _migrateLegacyEntries(state);
+  }
+
+  /// 读 vault，失败重试一次（授权弹窗第二次机会）。
+  Future<String?> _readVaultWithRetry() async {
+    try {
+      return await _underlying.read(key: vaultKey, mOptions: _legacyOptions);
+    } catch (_) {
+      return _underlying.read(key: vaultKey, mOptions: _legacyOptions);
+    }
+  }
+
+  /// 旧条目迁移（vault 不存在/已删坏条目时）：读全部旧条目合并
+  /// 进 vault。读失败尝试 deleteAll 清坏条目重建；清也失败降级
+  /// 空内存缓存。写 vault 失败保留旧条目、缓存先用旧数据、
+  /// 标记降级，后续写落盘成功后再删旧条目。
+  Future<void> _migrateLegacyEntries(_VaultState state) async {
+    Map<String, String> legacy;
+    try {
+      legacy = await _underlying.readAll(mOptions: _legacyOptions);
+    } catch (_) {
+      try {
+        await _underlying.deleteAll(mOptions: _legacyOptions);
+        state.cache = <String, String>{};
+      } catch (_) {
+        state.cache = <String, String>{};
+        state.degraded = true;
+      }
       return;
     }
-    // vault 不存在：可能是全新安装，也可能是旧版本的多条目数据。
-    final legacy = await _underlying.readAll(mOptions: _legacyOptions);
     final entries = Map<String, String>.of(legacy)..remove(vaultKey);
     if (entries.isEmpty) {
       // 无旧数据：先只建空缓存，vault 条目等首次写入时再创建，
@@ -100,37 +160,36 @@ class MacosVaultSecureStorage extends FlutterSecureStorage {
       state.cache = <String, String>{};
       return;
     }
-    // 迁移：先把旧数据整体写入 vault，写成功才删旧条目。写失败
-    // 时旧条目原样保留、缓存不建立，下次操作重试迁移。
-    await _underlying.write(
-      key: vaultKey,
-      value: jsonEncode(entries),
-      mOptions: _legacyOptions,
-    );
     state.cache = entries;
-    // vault 已落盘、数据安全；删旧条目失败不丢数据，但错误仍
-    // 向上抛（与现有口径一致），失败的 key 记下来，后续操作时
-    // 尽力重试清理（重试失败不再抛，避免清理问题卡死全部存储）。
-    Object? firstError;
-    StackTrace? firstTrace;
+    try {
+      await _underlying.write(
+        key: vaultKey,
+        value: jsonEncode(entries),
+        mOptions: _legacyOptions,
+      );
+    } catch (_) {
+      // vault 没落盘：旧条目绝不能删，记待清理，落盘成功后再删。
+      state.degraded = true;
+      state.pendingLegacyDeletes.addAll(entries.keys);
+      return;
+    }
+    // vault 已落盘、数据安全；删旧条目失败记待清理后续重试，
+    // 不抛错阻断当前操作。
     for (final key in entries.keys) {
       try {
         await _underlying.delete(key: key, mOptions: _legacyOptions);
-      } catch (e, st) {
+      } catch (_) {
         state.pendingLegacyDeletes.add(key);
-        firstError ??= e;
-        firstTrace ??= st;
       }
-    }
-    if (firstError != null) {
-      Error.throwWithStackTrace(firstError, firstTrace!);
     }
   }
 
   /// 尽力清理迁移时没删掉的旧条目（须在串行队列内调用）。
   /// 失败静默保留待下次再试，不影响当前操作。
   Future<void> _retryPendingLegacyDeletes(_VaultState state) async {
-    if (state.pendingLegacyDeletes.isEmpty) return;
+    // vault 未落盘（降级）时绝不删旧条目：旧条目是唯一副本，
+    // 等落盘成功后 _persist 再调本函数清理。
+    if (state.degraded || state.pendingLegacyDeletes.isEmpty) return;
     final pending = List<String>.of(state.pendingLegacyDeletes);
     state.pendingLegacyDeletes.clear();
     for (final key in pending) {
@@ -160,15 +219,23 @@ class MacosVaultSecureStorage extends FlutterSecureStorage {
     return result;
   }
 
-  /// 把 [next] 整体写回 vault，成功后才提交为缓存：写失败时缓存
-  /// 与钥匙串保持一致（都是旧值），错误向上抛。
+  /// 把 [next] 整体写回 vault。0.1.88：写失败降级内存提交
+  /// （缓存先更新、标记 degraded，后续写重试落盘），不抛错
+  /// 阻断登录等业务；落盘成功清降级标记并清理待删旧条目。
   Future<void> _persist(_VaultState state, Map<String, String> next) async {
-    await _underlying.write(
-      key: vaultKey,
-      value: jsonEncode(next),
-      mOptions: _legacyOptions,
-    );
-    state.cache = next;
+    try {
+      await _underlying.write(
+        key: vaultKey,
+        value: jsonEncode(next),
+        mOptions: _legacyOptions,
+      );
+      state.cache = next;
+      state.degraded = false;
+      await _retryPendingLegacyDeletes(state);
+    } catch (_) {
+      state.cache = next;
+      state.degraded = true;
+    }
   }
 
   @override
@@ -278,7 +345,13 @@ class MacosVaultSecureStorage extends FlutterSecureStorage {
     return _serialized((state) async {
       // 底层 deleteAll 一次清掉 vault 与可能残留的旧条目，避免
       // 下次启动把旧条目又迁移回来；无需先加载（省一次读访问）。
-      await _underlying.deleteAll(mOptions: _legacyOptions);
+      // 失败降级清内存缓存不抛错（0.1.88）。
+      try {
+        await _underlying.deleteAll(mOptions: _legacyOptions);
+        state.degraded = false;
+      } catch (_) {
+        state.degraded = true;
+      }
       state.cache = <String, String>{};
       state.pendingLegacyDeletes.clear();
     });
@@ -295,4 +368,8 @@ class _VaultState {
 
   /// 迁移时没删掉的旧条目 key，后续操作时尽力重试清理。
   final List<String> pendingLegacyDeletes = <String>[];
+
+  /// 降级状态（0.1.88）：钥匙串读/写失败时缓存只在内存，
+  /// 后续写重试落盘，成功后清标记。
+  bool degraded = false;
 }

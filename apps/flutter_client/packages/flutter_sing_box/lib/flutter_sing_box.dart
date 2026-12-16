@@ -4,6 +4,11 @@ export '../src/constants/index.dart';
 export '../src/utils/index.dart';
 export '../src/core/index.dart';
 export '../src/storage/index.dart';
+// Windows 系统代理服务（0.1.88）：应用层核心在跑时切换开关
+// 立即应用/恢复、托盘回读真实状态要用。文件内 win32 FFI 只在
+// Windows 调用时才真正打开 DLL，其余平台 import 无副作用
+// （flutter_sing_box_windows.dart 本就经主 library 导出）。
+export '../src/windows/system_proxy_service.dart';
 
 // 导出各平台的 Dart 实现，供 Flutter 自动生成的 dart_plugin_registrant.dart
 // 通过主 library 访问并调用其 registerWith()（pubspec 中已声明 dartPluginClass）。

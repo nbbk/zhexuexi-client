@@ -124,6 +124,30 @@ class CsSettingsStorage {
     storage.setBool(_Keys.systemProxyActive, value);
   }
 
+  /// Windows 系统代理偏好（0.1.88）：核心启动时是否把系统代理
+  /// 指向本机 mixed 入站，默认开。与 TUN 独立开关；应用层设置
+  /// （shared_preferences）是源头，启动前同步到这里供插件
+  /// started 时判定（旧 [proxyMode] 枚举保留兼容，不再作判定）。
+  bool get systemProxyEnabled {
+    return storage.getBool(_Keys.systemProxyEnabled, defaultValue: true);
+  }
+
+  set systemProxyEnabled(bool value) {
+    storage.setBool(_Keys.systemProxyEnabled, value);
+  }
+
+  /// Windows 系统代理原注册表值备份（0.1.88，JSON 字符串）：
+  /// enable 前存 ProxyEnable/ProxyServer/ProxyOverride/
+  /// AutoConfigURL 四项（含「不存在」），disable 时逐项恢复；
+  /// 恢复成功后清掉。无备份为 null。
+  String? get systemProxyBackup {
+    return storage.getString(_Keys.systemProxyBackup);
+  }
+
+  set systemProxyBackup(String? value) {
+    storage.setString(_Keys.systemProxyBackup, value);
+  }
+
   /// 清空全部设置。
   void clear() {
     storage.clearAll();
@@ -144,4 +168,6 @@ class _Keys {
   static const String proxyMode = "proxy_mode";
   static const String mixedPort = "mixed_port";
   static const String systemProxyActive = "system_proxy_active";
+  static const String systemProxyEnabled = "system_proxy_enabled";
+  static const String systemProxyBackup = "system_proxy_backup";
 }

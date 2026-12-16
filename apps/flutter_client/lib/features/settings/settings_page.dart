@@ -40,6 +40,7 @@ import '../../services/remote_config_service.dart';
 import '../../services/routing_mode_notifier.dart';
 import '../../services/settings_notifier.dart';
 import '../../services/theme_notifier.dart';
+import '../../services/windows_system_proxy.dart';
 import '../../l10n/l10n.dart';
 
 /// 设置页（0.1.72 按用户参照图分区）：分区标题小字在上、下面一组
@@ -156,6 +157,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!result.ok && mounted) {
       await settings.setTun(prev);
       _showSnack(tr('TUN 切换失败，已保持原设置'));
+    }
+  }
+
+  /// Windows 系统代理开关（0.1.88）：记偏好＋同步插件，核心
+  /// 在跑立即写/恢复注册表；失败开关回滚并提示，不假勾。
+  /// 核心没跑只记偏好，下次启动生效。
+  Future<void> _onSystemProxyChanged(bool value) async {
+    final prev = ref.read(settingsProvider).systemProxy;
+    if (value == prev) return;
+    final ok = await setWindowsSystemProxy(ref, value);
+    if (!mounted) return;
+    if (!ok) {
+      _showSnack(tr('系统代理切换失败，已保持原设置'));
+    } else if (ref.read(coreServiceProvider).status != CoreStatus.started) {
+      _showSnack(
+        value
+            ? tr('系统代理已开启，下次启动核心时生效')
+            : tr('系统代理已关闭，下次启动核心时生效'),
+      );
     }
   }
 
@@ -1279,13 +1299,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         tr('macOS 版走系统代理：开开关自动设置（首次需要输入管理员密码授权并安装特权助手，之后自动设置），关开关自动恢复；不认系统代理的应用不走代理；设置失败时可在日志页查看原始错误'),
                       ),
                     )
-                  else
+                  else ...[
+                    if (Platform.isWindows)
+                      SwitchListTile(
+                        title: Text(tr('系统代理')),
+                        subtitle: Text(
+                          tr('浏览器等认系统代理的应用走代理，不认系统代理的应用直连；关开关自动恢复原设置'),
+                        ),
+                        value: settings.systemProxy,
+                        onChanged: _onSystemProxyChanged,
+                      ),
                     SwitchListTile(
                       title: Text(tr('TUN 模式')),
-                      subtitle: Text(tr('系统级 TUN 接管流量，不开就没有代理；切换后重载配置')),
+                      subtitle: Text(
+                        Platform.isWindows
+                            ? tr('虚拟网卡接管全部流量，可与系统代理独立开关；切换后重载配置')
+                            : tr('系统级 TUN 接管流量，不开就没有代理；切换后重载配置'),
+                      ),
                       value: settings.tun,
                       onChanged: _onTunChanged,
                     ),
+                    if (noTrafficTakeover(
+                      isWindows: Platform.isWindows,
+                      tun: settings.tun,
+                      systemProxy: settings.systemProxy,
+                    ))
+                      ListTile(
+                        title: Text(tr('未接管流量')),
+                        subtitle: Text(
+                          tr('TUN 与系统代理都关着：核心运行也不会接管流量，打开任意一个即可'),
+                        ),
+                      ),
+                  ],
                 ],
               ),
               SizedBox(height: 24),

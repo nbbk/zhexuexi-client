@@ -138,7 +138,6 @@ const Map<String, String> enStrings = {
   '停用这个订阅？': 'Disable this subscription?',
   '先粘贴订阅链接': 'Paste a subscription link first',
   '先粘贴订阅链接或节点链接': 'Paste a subscription or node link first',
-  '本机钥匙串读取失败，请重启应用后再试': 'Could not read the local keychain. Restart the app and try again.',
   '登录成功，但本机钥匙串保存失败，请重启应用后再试': 'Signed in, but saving to the local keychain failed. Restart the app and try again.',
   '还没有订阅，在上面粘贴订阅链接添加，\n或在节点页绑定主订阅。': 'No subscriptions yet. Paste a subscription link above to add one,\nor link your main subscription on the Nodes page.',
   '先选至少一个应用，再开启分应用代理': 'Select at least one app before turning on per-app proxy',
@@ -758,4 +757,13 @@ const Map<String, String> enStrings = {
       'From {0}. Tap Download to open the macOS installer download page in your browser.',
   '已在浏览器打开下载页，下载 DMG 后打开，把应用拖进「应用程序」文件夹即可。':
       'Download page opened in your browser. Download the DMG, open it, and drag the app into Applications.',
+  'TUN 与系统代理都关着，核心运行也不会接管流量': 'TUN and the system proxy are both off — the core will run without taking over any traffic',
+  '未接管流量：TUN 与系统代理都关着': 'Not taking over traffic: TUN and the system proxy are both off',
+  '未接管流量': 'Not taking over traffic',
+  'TUN 与系统代理都关着：核心运行也不会接管流量，打开任意一个即可': 'TUN and the system proxy are both off: the core runs without taking over traffic. Turn either one on',
+  '系统代理切换失败，已保持原设置': "Couldn't switch the system proxy; your previous setting was kept",
+  '系统代理已开启，下次启动核心时生效': 'System proxy is on; it will take effect next time the core starts',
+  '系统代理已关闭，下次启动核心时生效': 'System proxy is off; it will take effect next time the core starts',
+  '浏览器等认系统代理的应用走代理，不认系统代理的应用直连；关开关自动恢复原设置': 'Apps that honor the system proxy (such as browsers) use the proxy; apps that ignore it connect directly. Turning this off restores your previous settings',
+  '虚拟网卡接管全部流量，可与系统代理独立开关；切换后重载配置': 'A virtual network adapter takes over all traffic; independent of the system proxy switch. Toggling reloads the configuration',
 };

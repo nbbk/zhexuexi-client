@@ -46,6 +46,7 @@ class SettingsState {
     this.autoStart = false,
     this.keepAlive = false,
     this.tun = true,
+    this.systemProxy = true,
     this.updateChannel = UpdateChannel.auto,
     this.egressPreference = EgressPreference.followNode,
     this.locale = AppLocale.zh,
@@ -75,6 +76,13 @@ class SettingsState {
   /// 明确关过的用户保持关（不强行改回）。
   final bool tun;
 
+  /// Windows 系统代理（0.1.88）：核心启动时把系统代理指向本机
+  /// mixed 入站，浏览器等认系统代理的应用走代理；与 TUN 独立
+  /// 开关，可单开、双开、都关（都关核心照跑但不接管流量）。
+  /// 默认开；仅 Windows 显示/生效，macOS 本来就是系统代理模式
+  /// （恒开、无此开关），安卓走 VPN/TUN 不受影响。
+  final bool systemProxy;
+
   /// 应用内更新的通道选择（0.1.37）：默认自动（三通道按顺序兜底）；
   /// 固定到某一通道后只走它。只存选择本身，通道地址走远程配置。
   final UpdateChannel updateChannel;
@@ -95,6 +103,7 @@ class SettingsState {
     bool? autoStart,
     bool? keepAlive,
     bool? tun,
+    bool? systemProxy,
     UpdateChannel? updateChannel,
     EgressPreference? egressPreference,
     AppLocale? locale,
@@ -105,6 +114,7 @@ class SettingsState {
       autoStart: autoStart ?? this.autoStart,
       keepAlive: keepAlive ?? this.keepAlive,
       tun: tun ?? this.tun,
+      systemProxy: systemProxy ?? this.systemProxy,
       updateChannel: updateChannel ?? this.updateChannel,
       egressPreference: egressPreference ?? this.egressPreference,
       locale: locale ?? this.locale,
@@ -123,6 +133,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const String _autoStartKey = 'settings_auto_start';
   static const String _keepAliveKey = 'settings_keep_alive';
   static const String _tunKey = 'settings_tun';
+  static const String _systemProxyKey = 'settings_system_proxy';
   static const String _updateChannelKey = 'settings_update_channel';
   static const String _egressPreferenceKey = 'settings_egress_preference';
   static const String _localeKey = 'app_locale';
@@ -170,6 +181,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
         autoStart: prefs.getBool(_autoStartKey) ?? false,
         keepAlive: prefs.getBool(_keepAliveKey) ?? false,
         tun: prefs.getBool(_tunKey) ?? true,
+        systemProxy: prefs.getBool(_systemProxyKey) ?? true,
         updateChannel:
             UpdateChannel.fromKey(prefs.getString(_updateChannelKey)),
         egressPreference: EgressPreference.fromKey(
@@ -205,6 +217,14 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setTun(bool value) async {
     state = state.copyWith(tun: value);
     await _save(_tunKey, value);
+  }
+
+  /// Windows 系统代理开关（0.1.88）：只记偏好；同步到插件与
+  /// 核心在跑时立即应用/恢复由调用方经
+  /// windows_system_proxy.dart 的单点函数做。
+  Future<void> setSystemProxy(bool value) async {
+    state = state.copyWith(systemProxy: value);
+    await _save(_systemProxyKey, value);
   }
 
   /// 更新通道选择（0.1.37）：只存选择本身，通道地址走远程配置；
@@ -262,3 +282,18 @@ final settingsProvider =
     NotifierProvider<SettingsNotifier, SettingsState>(
       SettingsNotifier.new,
     );
+
+/// 启动大开关前是否强制打开 TUN（0.1.88 口径）：
+/// 安卓 VPN 必须 TUN，关着自动打开（原行为不变）；Windows
+/// TUN 改可选（系统代理可独立接管），不强制；macOS 无 TUN
+/// 入站（applyNodes 单点压 false），不强制。
+bool forceTunOnStart({required bool isAndroid, required bool tun}) =>
+    isAndroid && !tun;
+
+/// Windows 双关判定（0.1.88）：TUN 与系统代理都关时核心照跑
+/// 但不接管任何流量，界面文案须说清，防假运行误解。
+bool noTrafficTakeover({
+  required bool isWindows,
+  required bool tun,
+  required bool systemProxy,
+}) => isWindows && !tun && !systemProxy;

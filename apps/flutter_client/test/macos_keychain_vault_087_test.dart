@@ -276,52 +276,42 @@ void main() {
       expect(await storage.read(key: 'a'), '1');
     });
 
-    test('迁移写 vault 失败：旧条目保留、错误向上抛、下次重试成功', () async {
+    test('迁移写 vault 失败：降级内存可用、旧条目保留、后续写落盘后删旧', () async {
+      // 0.1.88 新口径：写失败不抛错阻断，缓存先用旧数据。
       final fake = _FakeUnderlying({'a': '1', 'b': '2'});
       fake.failWriteKeys.add(MacosVaultSecureStorage.vaultKey);
       final storage = MacosVaultSecureStorage(underlying: fake);
 
-      await expectLater(
-        storage.read(key: 'a'),
-        throwsA(isA<PlatformException>()),
-      );
+      expect(await storage.read(key: 'a'), '1', reason: '降级后旧数据可读');
       expect(fake.map, {'a': '1', 'b': '2'}, reason: '旧数据原样保留');
 
       fake.failWriteKeys.clear();
-      expect(await storage.read(key: 'a'), '1', reason: '下次操作重试迁移');
-      expect(fake.map.keys, [MacosVaultSecureStorage.vaultKey]);
-      expect(_decodeVault(fake), {'a': '1', 'b': '2'});
+      await storage.write(key: 'c', value: '3');
+      expect(fake.map.keys, [MacosVaultSecureStorage.vaultKey],
+          reason: '落盘成功后删旧条目');
+      expect(_decodeVault(fake), {'a': '1', 'b': '2', 'c': '3'});
     });
 
-    test('迁移删旧 key 失败：vault 已落盘不丢数据，错误上抛后重试清理', () async {
+    test('迁移删旧 key 失败：vault 已落盘不丢数据，不抛错、后续重试清理', () async {
       final fake = _FakeUnderlying({'a': '1', 'b': '2'});
       fake.failDeleteOnceKeys.add('b');
       final storage = MacosVaultSecureStorage(underlying: fake);
 
-      await expectLater(
-        storage.read(key: 'a'),
-        throwsA(isA<PlatformException>()),
-      );
+      expect(await storage.read(key: 'a'), '1');
       expect(_decodeVault(fake), {'a': '1', 'b': '2'}, reason: '数据已进 vault');
-      expect(fake.map.containsKey('a'), isFalse, reason: '删成功的旧 key 已清');
-      expect(fake.map['b'], '2', reason: '删失败的旧 key 还在');
-
-      // 后续操作重试清理并正常返回。
-      expect(await storage.read(key: 'b'), '2');
+      // 同一次操作内已重试清理：删失败的旧 key 也已清掉。
       expect(fake.map.keys, [MacosVaultSecureStorage.vaultKey]);
+      expect(await storage.read(key: 'b'), '2');
     });
 
-    test('底层读失败原样上抛，下次操作可重试', () async {
+    test('底层读失败一次：自动重试读成功，不阻断', () async {
+      // 0.1.88：授权弹窗拒绝后重试一次（第二次授权机会）。
       final fake = _FakeUnderlying({
         MacosVaultSecureStorage.vaultKey: jsonEncode({'a': '1'}),
       });
       fake.failNextRead = true;
       final storage = MacosVaultSecureStorage(underlying: fake);
 
-      await expectLater(
-        storage.read(key: 'a'),
-        throwsA(isA<PlatformException>()),
-      );
       expect(await storage.read(key: 'a'), '1');
     });
   });
@@ -347,7 +337,8 @@ void main() {
       expect(fake.readCount, 1, reason: '全程只在首次加载读过底层');
     });
 
-    test('写失败时缓存不提交，读到的仍是旧值', () async {
+    test('写失败降级内存提交，后续写重试落盘', () async {
+      // 0.1.88：写失败不抛错（登录令牌先存内存可用）。
       final fake = _FakeUnderlying({
         MacosVaultSecureStorage.vaultKey: jsonEncode({'a': '1'}),
       });
@@ -355,15 +346,13 @@ void main() {
       expect(await storage.read(key: 'a'), '1');
 
       fake.failWriteKeys.add(MacosVaultSecureStorage.vaultKey);
-      await expectLater(
-        storage.write(key: 'a', value: '2'),
-        throwsA(isA<PlatformException>()),
-      );
-      expect(await storage.read(key: 'a'), '1');
+      await storage.write(key: 'a', value: '2');
+      expect(await storage.read(key: 'a'), '2', reason: '内存降级已提交');
+      expect(_decodeVault(fake), {'a': '1'}, reason: '钥匙串仍是旧值');
 
       fake.failWriteKeys.clear();
-      await storage.write(key: 'a', value: '2');
-      expect(await storage.read(key: 'a'), '2');
+      await storage.write(key: 'b', value: '3');
+      expect(_decodeVault(fake), {'a': '2', 'b': '3'}, reason: '重试落盘成功');
     });
 
     test('delete / write null / deleteAll', () async {
@@ -414,18 +403,28 @@ void main() {
   });
 
   group('vault 内容损坏', () {
-    test('非 JSON 时抛 FormatException 且不动钥匙串数据', () async {
+    test('非 JSON 坏条目删除重建，可重新写入', () async {
+      // 0.1.88：坏条目自愈，不再永久阻断登录。
       final fake = _FakeUnderlying({
         MacosVaultSecureStorage.vaultKey: '不是 JSON',
       });
       final storage = MacosVaultSecureStorage(underlying: fake);
 
-      await expectLater(
-        storage.read(key: 'a'),
-        throwsA(isA<FormatException>()),
-      );
-      expect(fake.map[MacosVaultSecureStorage.vaultKey], '不是 JSON');
-      expect(fake.writeCount, 0, reason: '不静默覆盖损坏的 vault');
+      expect(await storage.read(key: 'a'), isNull);
+      expect(fake.map.containsKey(MacosVaultSecureStorage.vaultKey), isFalse,
+          reason: '坏条目已删除');
+      await storage.write(key: 'a', value: '1');
+      expect(_decodeVault(fake), {'a': '1'});
+    });
+
+    test('vault 损坏但旧条目还在：删坏条目后迁移找回', () async {
+      final fake = _FakeUnderlying({
+        MacosVaultSecureStorage.vaultKey: '不是 JSON',
+        'client_session_token': 'sess_1',
+      });
+      final storage = MacosVaultSecureStorage(underlying: fake);
+      expect(await storage.read(key: 'client_session_token'), 'sess_1');
+      expect(_decodeVault(fake), {'client_session_token': 'sess_1'});
     });
   });
 }

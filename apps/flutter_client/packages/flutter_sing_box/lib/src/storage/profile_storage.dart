@@ -36,47 +36,108 @@ class ProfileStorage {
       return await getApplicationCacheDirectory();
     } else if (io.Platform.isMacOS) {
       final dir = await getApplicationSupportDirectory();
-      await _migrateMacosDocumentsStorage(dir);
+      await migrateMacosStorageIfNeeded();
       return dir;
     }
     return await getApplicationDocumentsDirectory();
   }
 
   /// 0.1.84 前 macOS 存储落在 ~/Documents 根目录，一次性搬到应用
-  /// 支持目录；目标已有同名文件时不覆盖（新目录为准）。best-effort：
-  /// 搬不动不阻断启动，旧文件留在原地。
+  /// 支持目录（0.1.88 修两处丢数据口径）：
+  /// - 目标目录已存在时不再整项跳过：main 先 MMKV.initialize
+  ///   会建出空的 mmkv 目录，旧逻辑见目标存在就跳过，旧 MMKV
+  ///   数据永不迁移（覆盖升级后读到空库）；改为目录逐文件合并
+  ///   搬入、目标已有文件不覆盖（新目录为准）。
+  /// - 逐项隔离失败：一项 rename 抛错（如 iCloud 未下载文件）
+  ///   不中断其余项，失败项留原地，下次启动再试。
+  /// best-effort：搬不动不阻断启动，旧文件留在原地可手动找回。
   static bool _macosMigrated = false;
-  Future<void> _migrateMacosDocumentsStorage(io.Directory target) async {
-    if (_macosMigrated) return;
-    _macosMigrated = true;
+
+  /// 迁移候选条目（旧 Documents 根目录下的本应用文件/目录）。
+  static const List<String> macosMigrationNames = [
+    'sing-box',
+    'using_config.json',
+    'sing-box.pid',
+    'system-proxy-backup.json',
+    'profiles',
+    'mmkv',
+  ];
+
+  /// 单项迁移判定（纯逻辑，可单测）。
+  static MacosMigrationAction macosMigrationActionFor({
+    required bool sourceExists,
+    required bool sourceIsDirectory,
+    required bool targetExists,
+  }) {
+    if (!sourceExists) return MacosMigrationAction.skip;
+    if (!targetExists) return MacosMigrationAction.move;
+    if (sourceIsDirectory) return MacosMigrationAction.mergeDirectory;
+    return MacosMigrationAction.skip;
+  }
+
+  /// macOS 旧存储迁移入口：main 在 MMKV.initialize 之前调
+  /// （先搬后开库，避免空目录挡迁移与已打开的 mmap 文件被
+  /// 替换）；[getStorageDirectory] 也调，进程内只真跑一次。
+  /// [target]/[docs] 注入仅供测试（绕平台判定与一次标记）。
+  static Future<void> migrateMacosStorageIfNeeded({
+    io.Directory? target,
+    io.Directory? docs,
+  }) async {
+    final injected = target != null || docs != null;
+    if (!injected) {
+      if (!io.Platform.isMacOS || _macosMigrated) return;
+      _macosMigrated = true;
+    }
     try {
-      final docs = await getApplicationDocumentsDirectory();
-      if (docs.path == target.path) return;
-      await target.create(recursive: true);
-      const names = [
-        'sing-box',
-        'using_config.json',
-        'sing-box.pid',
-        'system-proxy-backup.json',
-        'profiles',
-        'mmkv',
-      ];
-      for (final name in names) {
-        final srcPath = p.join(docs.path, name);
-        final dstPath = p.join(target.path, name);
-        if (await io.FileSystemEntity.type(dstPath) !=
-            io.FileSystemEntityType.notFound) {
-          continue;
-        }
-        final type = await io.FileSystemEntity.type(srcPath);
-        if (type == io.FileSystemEntityType.file) {
-          await io.File(srcPath).rename(dstPath);
-        } else if (type == io.FileSystemEntityType.directory) {
-          await io.Directory(srcPath).rename(dstPath);
+      final dst = target ?? await getApplicationSupportDirectory();
+      final src = docs ?? await getApplicationDocumentsDirectory();
+      if (src.path == dst.path) return;
+      await dst.create(recursive: true);
+      for (final name in macosMigrationNames) {
+        try {
+          await _migrateMacosEntry(
+            p.join(src.path, name),
+            p.join(dst.path, name),
+          );
+        } catch (_) {
+          // 单项失败留原地，不中断其余项，下次启动再试。
         }
       }
     } catch (_) {
       // 迁移失败不阻断：新目录从空开始，旧数据仍在 Documents 可手动找回。
+    }
+  }
+
+  static Future<void> _migrateMacosEntry(
+    String srcPath,
+    String dstPath,
+  ) async {
+    final srcType = await io.FileSystemEntity.type(srcPath);
+    final dstType = await io.FileSystemEntity.type(dstPath);
+    final action = macosMigrationActionFor(
+      sourceExists: srcType != io.FileSystemEntityType.notFound,
+      sourceIsDirectory: srcType == io.FileSystemEntityType.directory,
+      targetExists: dstType != io.FileSystemEntityType.notFound,
+    );
+    switch (action) {
+      case MacosMigrationAction.skip:
+        return;
+      case MacosMigrationAction.move:
+        if (srcType == io.FileSystemEntityType.directory) {
+          await io.Directory(srcPath).rename(dstPath);
+        } else {
+          await io.File(srcPath).rename(dstPath);
+        }
+      case MacosMigrationAction.mergeDirectory:
+        if (dstType != io.FileSystemEntityType.directory) return;
+        await for (final entity in io.Directory(srcPath).list()) {
+          final name = p.basename(entity.path);
+          try {
+            await _migrateMacosEntry(entity.path, p.join(dstPath, name));
+          } catch (_) {
+            // 单文件失败留原地，不中断同目录其余文件。
+          }
+        }
     }
   }
 
@@ -218,6 +279,18 @@ class ProfileStorage {
   void clear() {
     storage.clearAll();
   }
+}
+
+/// macOS 旧存储单项迁移动作（0.1.88）。
+enum MacosMigrationAction {
+  /// 不动（源不存在，或目标已有同名文件以新目录为准）。
+  skip,
+
+  /// 整项搬移（目标不存在）。
+  move,
+
+  /// 目录合并：逐文件搬入，目标已有文件不覆盖。
+  mergeDirectory,
 }
 
 class _Keys {

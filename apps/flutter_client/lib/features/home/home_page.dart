@@ -31,6 +31,7 @@ import '../../services/speed_result_store.dart';
 import '../../services/remote_config_notifier.dart';
 import '../../services/routing_mode_notifier.dart';
 import '../../services/settings_notifier.dart';
+import '../../services/windows_system_proxy.dart';
 import '../../services/single_node_store.dart';
 import '../../features/announcements/announcement_list_page.dart';
 import '../../widgets/announcement_marquee.dart';
@@ -337,12 +338,28 @@ class _HomePageState extends ConsumerState<HomePage> {
       widget.onGoToMe();
       return;
     }
-    // TUN 关着时自动打开并提示：没有 TUN 入站就没有 VPN 接口，
-    // 核心即使起来了流量也进不去（假运行，问题 6）。
-    if (!Platform.isMacOS && !ref.read(settingsProvider).tun) {
+    // TUN 强制只剩安卓（0.1.88）：安卓 VPN 必须 TUN，关着自动
+    // 打开并提示（没有 TUN 入站流量进不去核心，假运行问题 6）；
+    // Windows TUN 改可选、系统代理可独立接管，不再强制；
+    // macOS 本来就是系统代理模式。Windows 双关时核心照跑但
+    // 不接管流量，先说清再启动，状态文案也持续提示。
+    if (forceTunOnStart(
+      isAndroid: Platform.isAndroid,
+      tun: ref.read(settingsProvider).tun,
+    )) {
       await ref.read(settingsProvider.notifier).setTun(true);
       _showSnack(tr('已自动开启 TUN，否则无法代理'));
     }
+    if (noTrafficTakeover(
+      isWindows: Platform.isWindows,
+      tun: ref.read(settingsProvider).tun,
+      systemProxy: ref.read(settingsProvider).systemProxy,
+    )) {
+      _showSnack(tr('TUN 与系统代理都关着，核心运行也不会接管流量'));
+    }
+    // 启动前把系统代理偏好与 mixed 端口同步进插件（Windows
+    // 单点，见 windows_system_proxy.dart）。
+    syncWindowsSystemProxyPreference(ref);
     setState(() => _busy = true);
     try {
       final mode = ref.read(routingModeProvider).mode;
@@ -572,6 +589,16 @@ class _HomePageState extends ConsumerState<HomePage> {
         _probeHopStatus != null) {
       return (tr('运行中'), _probeHopStatus!);
     }
+    // Windows 双关（0.1.88）：核心在跑但不接管流量，副标题
+    // 说清，不让「运行中」冒充已代理。
+    if (_status == CoreStatus.started &&
+        noTrafficTakeover(
+          isWindows: Platform.isWindows,
+          tun: ref.read(settingsProvider).tun,
+          systemProxy: ref.read(settingsProvider).systemProxy,
+        )) {
+      return (tr('运行中'), tr('未接管流量：TUN 与系统代理都关着'));
+    }
     return switch (_status) {
       CoreStatus.stopped => (tr('静候连接'), tr('轻触开启')),
       CoreStatus.starting => (tr('正在连接…'), tr('稍等片刻')),
@@ -614,6 +641,8 @@ class _HomePageState extends ConsumerState<HomePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final nodesState = ref.watch(nodesProvider);
+    // TUN/系统代理开关变化要刷新双关状态文案（0.1.88）。
+    ref.watch(settingsProvider);
     final modeState = ref.watch(routingModeProvider);
     final remoteState = ref.watch(remoteConfigProvider);
     final announcements = ref.watch(announcementsProvider);

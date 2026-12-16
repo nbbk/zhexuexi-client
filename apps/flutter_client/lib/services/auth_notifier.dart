@@ -129,17 +129,14 @@ class AuthNotifier extends Notifier<AuthState> {
     }
     final service = ref.read(authServiceProvider);
     // 先记下登录前的订阅绑定：绑定新订阅失败时要恢复它。
-    // 读取失败（钥匙串）也要分型提示，不能抛到界面外变成无反应。
+    // 0.1.88：读取失败（钥匙串 ACL 拒绝等）降级为无旧绑定继续
+    // 登录，不再阻断新登录（回滚时按无旧绑定清绑定）。
     final subscriptionService = ref.read(subscriptionServiceProvider);
-    final String? oldSubscriptionUrl;
+    String? oldSubscriptionUrl;
     try {
       oldSubscriptionUrl = await subscriptionService.readSubscriptionUrl();
     } catch (_) {
-      state = state.copyWith(
-        loading: false,
-        errorMessage: tr('本机钥匙串读取失败，请重启应用后再试'),
-      );
-      return false;
+      oldSubscriptionUrl = null;
     }
     AuthLoginResult result;
     try {

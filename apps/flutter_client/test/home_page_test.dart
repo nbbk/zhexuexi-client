@@ -629,7 +629,12 @@ void main() {
     expect(find.textContaining('已连接 '), findsOneWidget);
   });
 
-  testWidgets('点开关（TUN 关着）：自动打开 TUN 再启动，配置里有 tun 入站', (tester) async {
+  testWidgets('点开关（TUN 关着）：0.1.88 不再强制 TUN，照常启动且配置无 tun 入站', (
+    tester,
+  ) async {
+    // Windows TUN 改可选（系统代理独立接管）；强制只剩安卓
+    // （forceTunOnStart 纯判定在 windows_system_proxy_088_test
+    // 覆盖，测试机非安卓走不强制口径）。
     await pumpHome(
       tester,
       nodes: [_node('甲-直连')],
@@ -638,12 +643,13 @@ void main() {
     await tapSwitch(tester);
     expect(plugin.startCalls, 1);
     expect(find.text('运行中'), findsOneWidget);
-    expect(find.text('已自动开启 TUN，否则无法代理'), findsOneWidget);
+    expect(find.text('已自动开启 TUN，否则无法代理'), findsNothing);
     final decoded = jsonDecode(
       (await tester.runAsync<String>(() => File(configPath).readAsString()))!,
     ) as Map<String, dynamic>;
     final inbounds = decoded['inbounds'] as List;
-    expect(inbounds.any((e) => (e as Map)['type'] == 'tun'), isTrue);
+    expect(inbounds.any((e) => (e as Map)['type'] == 'tun'), isFalse);
+    expect(inbounds.any((e) => (e as Map)['type'] == 'mixed'), isTrue);
   });
 
   testWidgets('点开关（校验失败）：提示里带真实原因，不启动', (tester) async {

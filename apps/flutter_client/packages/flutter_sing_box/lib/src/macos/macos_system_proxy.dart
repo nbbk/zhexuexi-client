@@ -192,6 +192,12 @@ class MacosSystemProxyService {
   io.File get _backupFile =>
       io.File(p.join(storageDir, MacosConstants.systemProxyBackupFileName));
 
+  /// 原设置备份文件是否还在（0.1.88 自愈判定）：enable 写备份
+  /// 在前、置 systemProxyActive 标志在后，崩溃落在两者之间时
+  /// 标志是 false 但系统代理已指向本机——init 自愈不能只看
+  /// 标志，备份在也要恢复。
+  Future<bool> hasBackup() => _backupFile.exists();
+
   Future<io.ProcessResult> _ns(List<String> args) =>
       _runner('/usr/sbin/networksetup', args);
 

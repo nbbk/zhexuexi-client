@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
 import '../core/routing_mode.dart';
@@ -17,6 +18,7 @@ class TrayMenuState {
   const TrayMenuState({
     this.mode = RoutingMode.rule,
     this.proxyRunning = false,
+    this.systemProxyApplied,
     this.tunEnabled = false,
     this.showTun = false,
     this.busy = false,
@@ -24,8 +26,19 @@ class TrayMenuState {
 
   final RoutingMode mode;
 
-  /// 核心是否在跑（系统代理勾选与大开关同源）。
+  /// 核心是否在跑。macOS「系统代理」勾选与大开关同源（系统
+  /// 代理恒随核心启停）；Windows 勾选看 [systemProxyApplied]。
   final bool proxyRunning;
+
+  /// Windows 系统代理真实状态（0.1.88，回读注册表判定）：
+  /// 非 null 时「系统代理」勾选以它为准，不再等同大开关
+  /// （核心在跑但系统代理关着时不勾，核心没跑但残留指向
+  /// ours 时勾着提醒）。macOS 传 null，勾选回落
+  /// [proxyRunning]（原口径不变）。
+  final bool? systemProxyApplied;
+
+  /// 「系统代理」项的勾选值（纯判定，可单测）。
+  bool get systemProxyChecked => systemProxyApplied ?? proxyRunning;
 
   final bool tunEnabled;
 
@@ -38,6 +51,7 @@ class TrayMenuState {
   TrayMenuState copyWith({
     RoutingMode? mode,
     bool? proxyRunning,
+    bool? systemProxyApplied,
     bool? tunEnabled,
     bool? showTun,
     bool? busy,
@@ -45,6 +59,7 @@ class TrayMenuState {
     return TrayMenuState(
       mode: mode ?? this.mode,
       proxyRunning: proxyRunning ?? this.proxyRunning,
+      systemProxyApplied: systemProxyApplied ?? this.systemProxyApplied,
       tunEnabled: tunEnabled ?? this.tunEnabled,
       showTun: showTun ?? this.showTun,
       busy: busy ?? this.busy,
@@ -163,11 +178,13 @@ class DesktopTrayController with WindowListener, TrayListener {
     bool Function()? isWindows,
     bool Function()? isMacOS,
     this.quitTimeout = const Duration(seconds: 15),
+    void Function(int code)? exitProcess,
   }) : _policy = policy ?? TrayClosePolicy(),
        _windowOps = windowOps ?? _RealWindowOps(),
        _trayOps = trayOps ?? _RealTrayOps(),
        _isWindows = isWindows ?? (() => Platform.isWindows),
-       _isMacOS = isMacOS ?? (() => Platform.isMacOS);
+       _isMacOS = isMacOS ?? (() => Platform.isMacOS),
+       _exitProcess = exitProcess ?? exit;
 
   static final DesktopTrayController instance = DesktopTrayController();
 
@@ -188,6 +205,7 @@ class DesktopTrayController with WindowListener, TrayListener {
   final TrayIconOps _trayOps;
   final bool Function() _isWindows;
   final bool Function() _isMacOS;
+  final void Function(int code) _exitProcess;
   bool _initialized = false;
   TrayMenuState _state = const TrayMenuState();
 
@@ -198,6 +216,11 @@ class DesktopTrayController with WindowListener, TrayListener {
   /// 菜单动作回调（main 接 Riverpod 逻辑；不接时点击无动作）。
   Future<void> Function(RoutingMode mode)? onSelectMode;
   Future<void> Function()? onToggleProxy;
+
+  /// Windows「系统代理」点击（0.1.88）：切换系统代理偏好
+  /// （核心在跑立即应用/恢复，没跑只记偏好），不再启停核心。
+  /// macOS 不接此回调，点击仍走 [onToggleProxy] 大开关逻辑。
+  Future<void> Function()? onToggleSystemProxy;
   Future<void> Function()? onToggleTun;
   Future<void> Function()? onCopyEnv;
   Future<void> Function()? onOpenDir;
@@ -209,17 +232,26 @@ class DesktopTrayController with WindowListener, TrayListener {
   Future<void> init() async {
     if (!_isDesktop || _initialized) return;
     _initialized = true;
-    _state = _state.copyWith(showTun: _isWindows());
-    _windowOps.addListener(this);
-    _trayOps.addListener(this);
-    await _trayOps.setIcon(trayIconAsset);
-    await _trayOps.setToolTip('哲学系');
-    await _refreshMenu();
-    appLocaleListenable.addListener(() {
-      unawaited(_refreshMenu());
-    });
-    await _windowOps.ensureInitialized();
-    await _windowOps.setPreventClose(true);
+    try {
+      _state = _state.copyWith(showTun: _isWindows());
+      _windowOps.addListener(this);
+      _trayOps.addListener(this);
+      await _trayOps.setIcon(trayIconAsset);
+      await _trayOps.setToolTip('哲学系');
+      await _refreshMenu();
+      appLocaleListenable.addListener(() {
+        unawaited(_refreshMenu());
+      });
+      await _windowOps.ensureInitialized();
+      await _windowOps.setPreventClose(true);
+    } catch (e) {
+      // 0.1.88：初始化失败不闩锁，main 在 runApp 后会再调一次
+      // init 重试（此前 _initialized 先置位，失败后菜单在但
+      // 回调/拦截可能没接上且永远不再重试）。
+      _initialized = false;
+      debugPrint('托盘初始化失败，将重试: $e');
+      rethrow;
+    }
   }
 
   /// 同步菜单状态（模式/代理/TUN/忙碌变化时 main 调）。
@@ -234,15 +266,25 @@ class DesktopTrayController with WindowListener, TrayListener {
   /// 系统代理 / TUN（仅 Windows）/ 复制环境变量 / 打开目录 / 退出。
   Menu buildMenu() {
     final s = _state;
+    // 每项带 onClick 与 TrayListener 双路分发（0.1.88）：legacy
+    // API 点击时先调 item.onClick 再通知 listeners，任一路在
+    // 真机上没接通另一路仍能触发；_dispatchMenuKey 去重防双触发。
+    void Function(MenuItem) click(String key) =>
+        (_) => _dispatchMenuKey(key);
     MenuItem modeItem(String key, RoutingMode mode) => MenuItem.checkbox(
       key: key,
       label: mode.label,
       checked: s.mode == mode,
       disabled: s.busy,
+      onClick: click(key),
     );
     return Menu(
       items: [
-        MenuItem(key: showItemKey, label: tr('打开面板')),
+        MenuItem(
+          key: showItemKey,
+          label: tr('打开面板'),
+          onClick: click(showItemKey),
+        ),
         MenuItem.separator(),
         modeItem(modeRuleKey, RoutingMode.rule),
         modeItem(modeGlobalKey, RoutingMode.global),
@@ -251,8 +293,9 @@ class DesktopTrayController with WindowListener, TrayListener {
         MenuItem.checkbox(
           key: systemProxyKey,
           label: tr('系统代理'),
-          checked: s.proxyRunning,
+          checked: s.systemProxyChecked,
           disabled: s.busy,
+          onClick: click(systemProxyKey),
         ),
         if (s.showTun)
           MenuItem.checkbox(
@@ -260,11 +303,24 @@ class DesktopTrayController with WindowListener, TrayListener {
             label: tr('TUN 模式'),
             checked: s.tunEnabled,
             disabled: s.busy,
+            onClick: click(tunKey),
           ),
-        MenuItem(key: copyEnvKey, label: tr('复制环境变量')),
-        MenuItem(key: openDirKey, label: tr('打开目录')),
+        MenuItem(
+          key: copyEnvKey,
+          label: tr('复制环境变量'),
+          onClick: click(copyEnvKey),
+        ),
+        MenuItem(
+          key: openDirKey,
+          label: tr('打开目录'),
+          onClick: click(openDirKey),
+        ),
         MenuItem.separator(),
-        MenuItem(key: quitItemKey, label: tr('退出应用')),
+        MenuItem(
+          key: quitItemKey,
+          label: tr('退出应用'),
+          onClick: click(quitItemKey),
+        ),
       ],
     );
   }
@@ -296,9 +352,29 @@ class DesktopTrayController with WindowListener, TrayListener {
     unawaited(_trayOps.popUpContextMenu());
   }
 
+  String? _lastDispatchKey;
+  DateTime? _lastDispatchAt;
+
   @override
   void onTrayMenuItemClick(MenuItem menuItem) {
-    switch (menuItem.key) {
+    final key = menuItem.key;
+    if (key != null) _dispatchMenuKey(key);
+  }
+
+  /// 菜单点击分发（onClick 与 TrayListener 双路共用，300ms 内
+  /// 同 key 只触发一次防双路重复执行）。
+  void _dispatchMenuKey(String key) {
+    final now = DateTime.now();
+    if (_lastDispatchKey == key &&
+        _lastDispatchAt != null &&
+        now.difference(_lastDispatchAt!) <
+            const Duration(milliseconds: 300)) {
+      return;
+    }
+    _lastDispatchKey = key;
+    _lastDispatchAt = now;
+    debugPrint('托盘菜单点击: $key');
+    switch (key) {
       case showItemKey:
         unawaited(_showWindow());
       case modeRuleKey:
@@ -308,7 +384,13 @@ class DesktopTrayController with WindowListener, TrayListener {
       case modeDirectKey:
         unawaited(onSelectMode?.call(RoutingMode.direct) ?? Future.value());
       case systemProxyKey:
-        unawaited(onToggleProxy?.call() ?? Future.value());
+        // Windows 改切换系统代理偏好（0.1.88）；macOS 保持
+        // 大开关启停逻辑不变。
+        if (_isWindows() && onToggleSystemProxy != null) {
+          unawaited(onToggleSystemProxy!.call());
+        } else {
+          unawaited(onToggleProxy?.call() ?? Future.value());
+        }
       case tunKey:
         unawaited(onToggleTun?.call() ?? Future.value());
       case copyEnvKey:
@@ -339,7 +421,7 @@ class DesktopTrayController with WindowListener, TrayListener {
     await _windowOps.destroy();
     // macOS destroy 只关窗口不退进程（状态栏应用口径）：真退出
     // 显式 exit，核心与系统代理已在 onBeforeQuit 收尾。
-    if (_isMacOS()) exit(0);
+    if (_isMacOS()) _exitProcess(0);
   }
 
   Future<void> showWindow() => _showWindow();

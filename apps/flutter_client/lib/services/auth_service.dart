@@ -129,8 +129,14 @@ class AuthService {
   }
 
   /// 恢复会话：令牌与账号名都在才算登录态；缺一个就当未登录。
+  /// 0.1.88：钥匙串读失败降级为无已存会话，不抛错阻断。
   Future<AuthSession?> restoreSession() async {
-    final token = await readSessionToken();
+    String? token;
+    try {
+      token = await readSessionToken();
+    } catch (_) {
+      return null;
+    }
     if (token == null || token.isEmpty) return null;
     final username = await readUsername();
     if (username == null || username.isEmpty) return null;
@@ -165,14 +171,12 @@ class AuthService {
         message: tr('账号和密码都要填'),
       );
     }
-    final int? remembered;
+    // 0.1.88：记住的端口读失败降级为默认探测顺序，不阻断登录。
+    int? remembered;
     try {
       remembered = await readRememberedPort();
-    } on PlatformException {
-      throw AuthException(
-        kind: AuthErrorKind.storageError,
-        message: tr('本机钥匙串读取失败，请重启应用后再试'),
-      );
+    } catch (_) {
+      remembered = null;
     }
     for (final port in probeOrder(remembered)) {
       final result = await _tryLoginAt(

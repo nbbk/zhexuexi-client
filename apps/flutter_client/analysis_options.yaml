@@ -20,6 +20,7 @@ analyzer:
     # 插件本体 lib/ 与 App 的 lib/、test/ 仍正常分析。
     - packages/flutter_sing_box/example/**
     - packages/flutter_sing_box/tool/**
+    - macos/**
 
 linter:
   # The lint rules applied to this project can be customized in the

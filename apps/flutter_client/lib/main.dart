@@ -28,6 +28,7 @@ import 'services/settings_notifier.dart';
 import 'services/subscription_auto_refresh.dart';
 import 'services/theme_notifier.dart';
 import 'services/windows_single_instance.dart';
+import 'services/windows_system_proxy.dart';
 import 'services/windows_tray_controller.dart';
 import 'widgets/app_shell.dart';
 import 'widgets/dismiss_keyboard.dart';
@@ -159,6 +160,17 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         _syncTrayState();
       };
       tray.onToggleProxy = _toggleProxyFromTray;
+      // Windows 托盘「系统代理」（0.1.88）：切换偏好，核心在跑
+      // 立即应用/恢复注册表，没跑只记偏好下次启动生效；失败
+      // 显示窗口看提示入口（设置页开关已回滚，不假勾）。
+      // macOS 不走此回调，仍是大开关启停。
+      tray.onToggleSystemProxy = () async {
+        if (!Platform.isWindows) return;
+        final next = !ref.read(settingsProvider).systemProxy;
+        final ok = await setWindowsSystemProxy(ref, next);
+        if (!ok) await tray.showWindow();
+        _syncTrayState();
+      };
       tray.onToggleTun = () async {
         if (!Platform.isWindows) return;
         final prev = ref.read(settingsProvider).tun;
@@ -188,6 +200,12 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
           .read(coreServiceProvider)
           .statusStream
           .listen((_) => _syncTrayState());
+      // 0.1.88：回调接好后再 init 一次（幂等）——main 里 runApp
+      // 前的 init 若失败可在此重试；随后 _syncTrayState 重建
+      // 菜单，保证菜单点击监听是在引擎运行后注册的新绑定。
+      unawaited(
+        DesktopTrayController.instance.init().catchError((_) {}),
+      );
       _syncTrayState();
     }
     // macOS 退出收尾（0.1.77；0.1.87 起关窗挂后台、状态栏/Dock 退出）：
@@ -241,19 +259,46 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     unawaited(maybeAutoRefreshSubscription(ref));
   }
 
-  /// 托盘/状态栏菜单状态同步（0.1.87）：模式、代理运行、TUN
-  /// 与客户端内操作同源，菜单打勾反映真实状态。
+  /// Windows 系统代理真实状态缓存（托盘勾选）：先用上次回读
+  /// 值同步菜单，再异步回读注册表刷新，避免菜单闪烁假勾。
+  bool _lastSystemProxyApplied = false;
+
+  /// 托盘状态同步序号：异步回读回来时只认最新一轮，防旧回读
+  /// 覆盖新状态（连点开关/核心启停竞态）。
+  int _traySyncSeq = 0;
+
+  /// 托盘/状态栏菜单状态同步（0.1.87，0.1.88 Windows 系统
+  /// 代理勾选改回读注册表真实状态）：模式、代理运行、TUN
+  /// 与客户端内操作同源，菜单打勾反映真实状态。macOS 系统
+  /// 代理勾选仍与大开关同源（传 null 回落 proxyRunning）。
   void _syncTrayState() {
     if (!Platform.isWindows && !Platform.isMacOS) return;
-    DesktopTrayController.instance.updateState(
-      TrayMenuState(
-        mode: ref.read(routingModeProvider).mode,
-        proxyRunning:
-            ref.read(coreServiceProvider).status == CoreStatus.started,
-        tunEnabled: ref.read(settingsProvider).tun,
-        busy: ref.read(routingModeProvider).switching,
-      ),
-    );
+    final seq = ++_traySyncSeq;
+    void push() {
+      DesktopTrayController.instance.updateState(
+        TrayMenuState(
+          mode: ref.read(routingModeProvider).mode,
+          proxyRunning:
+              ref.read(coreServiceProvider).status == CoreStatus.started,
+          systemProxyApplied:
+              Platform.isWindows ? _lastSystemProxyApplied : null,
+          tunEnabled: ref.read(settingsProvider).tun,
+          busy: ref.read(routingModeProvider).switching,
+        ),
+      );
+    }
+
+    push();
+    if (Platform.isWindows) {
+      unawaited(
+        windowsSystemProxyApplied(ref).then((applied) {
+          if (seq != _traySyncSeq || !mounted) return;
+          if (applied == _lastSystemProxyApplied) return;
+          _lastSystemProxyApplied = applied;
+          push();
+        }),
+      );
+    }
   }
 
   /// 托盘「系统代理」开关（0.1.87）：与首页大开关同一逻辑——
@@ -272,9 +317,17 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         await DesktopTrayController.instance.showWindow();
         return;
       }
-      if (!Platform.isMacOS && !ref.read(settingsProvider).tun) {
+      // TUN 强制只剩安卓（VPN 必须 TUN）；Windows TUN 改可选
+      // （0.1.88，系统代理可独立接管），托盘本就不在安卓出现，
+      // 这里按同一口径判定不另写一份。启动前把系统代理偏好与
+      // mixed 端口同步进插件，started 时据此写注册表。
+      if (forceTunOnStart(
+        isAndroid: Platform.isAndroid,
+        tun: ref.read(settingsProvider).tun,
+      )) {
         await ref.read(settingsProvider.notifier).setTun(true);
       }
+      syncWindowsSystemProxyPreference(ref);
       final lan = ref.read(lanProxyProvider);
       final creds = lan.authCredentials;
       final result = await core.applyNodes(
@@ -435,6 +488,17 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     if (Platform.isWindows || Platform.isMacOS) {
       ref.listen(routingModeProvider, (_, _) => _syncTrayState());
       ref.listen(settingsProvider, (_, _) => _syncTrayState());
+    }
+    if (Platform.isWindows) {
+      // 系统代理偏好/mixed 端口变化即同步进插件存储（0.1.88
+      // 单点，见 windows_system_proxy.dart）：设置异步读回、
+      // 改端口都覆盖，核心下次 started 时按最新值写注册表。
+      ref.listen(settingsProvider, (_, _) {
+        syncWindowsSystemProxyPreference(ref);
+      });
+      ref.listen(lanProxyProvider, (_, _) {
+        syncWindowsSystemProxyPreference(ref);
+      });
     }
     final brand = ref.watch(remoteConfigProvider).config.brand;
     // 外观主题（暗色十套＋亮色十套，默认墨蓝）：设置页切换，

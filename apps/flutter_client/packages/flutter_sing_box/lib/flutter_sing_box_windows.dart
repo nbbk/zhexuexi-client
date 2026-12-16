@@ -71,12 +71,12 @@ class FlutterSingBoxWindows extends FlutterSingBoxPlatform {
       queryStatus: queryServiceStatus,
       restoreViaHttp: () => HelperHttpClient().status(),
     );
-    // 崩溃自愈: 若上次异常退出遗留了系统代理,且 sing-box 当前未运行,则清除
-    if (CsSettingsStorage().systemProxyActive) {
-      final status = await queryServiceStatus();
-      if (status != WindowsServiceStatus.running) {
-        await SystemProxyService().disable();
-      }
+    // 崩溃自愈（0.1.88）：sing-box 未运行时，标志/备份还在或
+    // 注册表仍指向 ours（标志丢了的残留）就恢复原系统代理，
+    // 不留指向死端口的设置。
+    final status = await queryServiceStatus();
+    if (status != WindowsServiceStatus.running) {
+      await SystemProxyService().healResidual(CsSettingsStorage().mixedPort);
     }
     debugPrint('flutter_sing_box 插件初始化 Windows 平台 endTime = ${DateTime.now()}');
   }
@@ -352,9 +352,13 @@ class FlutterSingBoxWindows extends FlutterSingBoxPlatform {
       _startGroupRefresh();
       _startLogSubscribe();
       _startHelperWatch();
-      // 系统代理模式：sing-box 已起，设系统代理
-      if (CsSettingsStorage().proxyMode == ProxyMode.systemProxy) {
-        unawaited(SystemProxyService().enable());
+      // 系统代理（0.1.88）：偏好开着就把系统代理指向 mixed
+      // 入站（端口由应用层同步进 CsSettingsStorage，与配置里
+      // mixed 入站实际端口一致）；与 TUN 独立，可双开。
+      if (CsSettingsStorage().systemProxyEnabled) {
+        unawaited(
+          SystemProxyService().enable(CsSettingsStorage().mixedPort),
+        );
       }
     } else {
       // 任何离开 started 的状态（启动中/停止中/已停止）都终止存活轮询
