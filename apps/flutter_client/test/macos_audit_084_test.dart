@@ -28,7 +28,9 @@ class FakeNetworkSetup {
     final cmd = args.first;
     ProcessResult ok(String out) => ProcessResult(0, 0, out, '');
     if (cmd == '-listallnetworkservices') {
-      return ok('An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n');
+      return ok(
+        'An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n',
+      );
     }
     if (cmd == '-getautoproxyurl') {
       return ok('URL: $pacUrl\nEnabled: ${pacEnabled ? 'Yes' : 'No'}\n');
@@ -43,23 +45,34 @@ class FakeNetworkSetup {
       pacEnabled = args[2] == 'on';
       return ok('');
     }
+    // 0.1.86：SOCKS 命令中缀是 socksfirewall；未知命令落到末尾非零。
     for (final kind in ['web', 'secureweb', 'socks']) {
-      if (cmd == '-get${kind}proxy') {
+      final infix = kind == 'socks' ? 'socksfirewall' : kind;
+      if (cmd == '-get${infix}proxy') {
         final e = state[kind]!;
-        return ok('Enabled: ${e.enabled ? 'Yes' : 'No'}\n'
-            'Server: ${e.server}\nPort: ${e.port}\n'
-            'Authenticated Proxy Enabled: 0\n');
+        return ok(
+          'Enabled: ${e.enabled ? 'Yes' : 'No'}\n'
+          'Server: ${e.server}\nPort: ${e.port}\n'
+          'Authenticated Proxy Enabled: 0\n',
+        );
       }
-      if (cmd == '-set${kind}proxy') {
+      if (cmd == '-set${infix}proxy') {
         if (failSet) return ProcessResult(0, 14, '', 'no permission');
-        state[kind] =
-            (enabled: state[kind]!.enabled, server: args[2], port: int.parse(args[3]));
+        state[kind] = (
+          enabled: state[kind]!.enabled,
+          server: args[2],
+          port: int.parse(args[3]),
+        );
         return ok('');
       }
-      if (cmd == '-set${kind}proxystate') {
+      if (cmd == '-set${infix}proxystate') {
         if (failSet) return ProcessResult(0, 14, '', 'no permission');
         final e = state[kind]!;
-        state[kind] = (enabled: args[2] == 'on', server: e.server, port: e.port);
+        state[kind] = (
+          enabled: args[2] == 'on',
+          server: e.server,
+          port: e.port,
+        );
         return ok('');
       }
     }
@@ -78,8 +91,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('enable 成功：三项指向本机、PAC 关、标志置位；disable 恢复原设置与 PAC',
-      () async {
+  test('enable 成功：三项指向本机、PAC 关、标志置位；disable 恢复原设置与 PAC', () async {
     final fake = FakeNetworkSetup();
     final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
     expect(await svc.enable(port: 2080), MacosProxyResult.ok);
@@ -119,11 +131,13 @@ void main() {
 
   test('PAC 解析', () {
     final p = MacosSystemProxyService.parseAutoProxy(
-        'URL: https://example.com/a.pac\nEnabled: Yes\n');
+      'URL: https://example.com/a.pac\nEnabled: Yes\n',
+    );
     expect(p.url, 'https://example.com/a.pac');
     expect(p.enabled, isTrue);
-    final p2 =
-        MacosSystemProxyService.parseAutoProxy('URL: (null)\nEnabled: No\n');
+    final p2 = MacosSystemProxyService.parseAutoProxy(
+      'URL: (null)\nEnabled: No\n',
+    );
     expect(p2.url, '');
     expect(p2.enabled, isFalse);
   });

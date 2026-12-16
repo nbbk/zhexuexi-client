@@ -740,7 +740,7 @@ const Map<String, String> enStrings = {
   '（经代理）': '(via proxy)',
   'GitHub Release 信息不完整。': 'The GitHub Release information is incomplete.',
   '系统代理模式': 'System proxy mode',
-  'macOS 版走系统代理：开开关自动设置（首次需要输入管理员密码授权，之后自动设置），关开关自动恢复；不认系统代理的应用不走代理': 'The macOS version uses the system proxy: turning the switch on sets it automatically (an administrator password is asked the first time, then it is automatic), and turning it off restores your previous settings. Apps that ignore the system proxy will not use the proxy.',
+  'macOS 版走系统代理：开开关自动设置（首次需要输入管理员密码授权并安装特权助手，之后自动设置），关开关自动恢复；不认系统代理的应用不走代理；设置失败时可在日志页查看原始错误': 'The macOS version uses the system proxy: turning the switch on sets it automatically (an administrator password is asked the first time to install a privileged helper, then it is automatic), and turning it off restores your previous settings. Apps that ignore the system proxy will not use the proxy. If setting it fails, the original error is in the log page.',
   '按更新通道检查新版本，有新版打开下载页手动下载 DMG': 'Checks for a new version through the update channel; if one is available, opens the download page to get the DMG manually',
   // 枚举 label 动态查表（tr(_label)），0.1.79 补齐：
   '自动': 'Auto',

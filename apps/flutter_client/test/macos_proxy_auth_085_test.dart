@@ -36,19 +36,41 @@ class FakeRunner {
       return ok('');
     }
     final cmd = args.first;
+    // 0.1.86：未知命令非零退出（模拟真机），错命令名不再被放过。
+    const known = {
+      '-listallnetworkservices',
+      '-getwebproxy',
+      '-getsecurewebproxy',
+      '-getsocksfirewallproxy',
+      '-getautoproxyurl',
+      '-setwebproxy',
+      '-setsecurewebproxy',
+      '-setsocksfirewallproxy',
+      '-setwebproxystate',
+      '-setsecurewebproxystate',
+      '-setsocksfirewallproxystate',
+      '-setautoproxyurl',
+      '-setautoproxystate',
+    };
+    if (!known.contains(cmd)) {
+      return ProcessResult(0, 1, '', 'unknown command $cmd');
+    }
     if (cmd == '-listallnetworkservices') {
       return ok(
-          'An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n');
+        'An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n',
+      );
     }
     if (cmd == '-getautoproxyurl') {
       return ok('URL: (null)\nEnabled: No\n');
     }
     if (cmd.startsWith('-get')) {
-      return ok(applied
-          ? 'Enabled: Yes\nServer: 127.0.0.1\nPort: 2080\n'
-              'Authenticated Proxy Enabled: 0\n'
-          : 'Enabled: No\nServer: \nPort: 0\n'
-              'Authenticated Proxy Enabled: 0\n');
+      return ok(
+        applied
+            ? 'Enabled: Yes\nServer: 127.0.0.1\nPort: 2080\n'
+                  'Authenticated Proxy Enabled: 0\n'
+            : 'Enabled: No\nServer: \nPort: 0\n'
+                  'Authenticated Proxy Enabled: 0\n',
+      );
     }
     // 写命令
     if (!directWriteOk) {
@@ -88,21 +110,35 @@ void main() {
       expect(script, contains('fail=0'));
       expect(
         script,
-        contains("/usr/sbin/networksetup '-setwebproxy' 'Wi-Fi 5G' "
-            "'127.0.0.1' '2080' 'off' || fail=1"),
+        contains(
+          "/usr/sbin/networksetup '-setwebproxy' 'Wi-Fi 5G' "
+          "'127.0.0.1' '2080' 'off' || fail=1",
+        ),
       );
       expect(script.trimRight(), endsWith('exit \$fail'));
     });
 
     test('buildOsascript：base64 可解回原脚本，带授权与提示', () {
       final commands = [
-        ['-setwebproxy', "O'Brien Wi-Fi", '127.0.0.1', '2080', 'on', 'u', 'p"\\\n'],
+        [
+          '-setwebproxy',
+          "O'Brien Wi-Fi",
+          '127.0.0.1',
+          '2080',
+          'on',
+          'u',
+          'p"\\\n',
+        ],
       ];
-      final script =
-          MacosSystemProxyService.buildOsascript(commands, '设置系统代理需要管理员授权');
+      final script = MacosSystemProxyService.buildOsascript(
+        commands,
+        '设置系统代理需要管理员授权',
+      );
       expect(script, contains('with administrator privileges'));
       expect(script, contains('with prompt "设置系统代理需要管理员授权"'));
-      final encoded = RegExp(r"'([A-Za-z0-9+/=]+)'").firstMatch(script)!.group(1)!;
+      final encoded = RegExp(r"'([A-Za-z0-9+/=]+)'")
+          .firstMatch(script)!
+          .group(1)!;
       final decoded = utf8.decode(base64Decode(encoded));
       expect(decoded, MacosSystemProxyService.buildShellScript(commands));
       expect(decoded, contains(r"'O'\''Brien Wi-Fi'"));
@@ -111,20 +147,29 @@ void main() {
 
   group('osascript 结果分型', () {
     test('成功/取消/授权失败/其他失败', () {
-      expect(MacosSystemProxyService.classifyOsascriptResult(0, ''),
-          MacosProxyResult.ok);
+      expect(
+        MacosSystemProxyService.classifyOsascriptResult(0, ''),
+        MacosProxyResult.ok,
+      );
       expect(
         MacosSystemProxyService.classifyOsascriptResult(
-            1, 'execution error: User canceled. (-128)'),
+          1,
+          'execution error: User canceled. (-128)',
+        ),
         MacosProxyResult.cancelled,
       );
       expect(
         MacosSystemProxyService.classifyOsascriptResult(
-            1, 'execution error: (-60007)'),
+          1,
+          'execution error: (-60007)',
+        ),
         MacosProxyResult.authFailed,
       );
       expect(
-        MacosSystemProxyService.classifyOsascriptResult(1, 'execution error: (1)'),
+        MacosSystemProxyService.classifyOsascriptResult(
+          1,
+          'execution error: (1)',
+        ),
         MacosProxyResult.failed,
       );
     });
@@ -133,7 +178,10 @@ void main() {
   group('授权流程', () {
     test('直调成功不弹授权', () async {
       final fake = FakeRunner(directWriteOk: true);
-      final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
+      final svc = MacosSystemProxyService(
+        storageDir: dir.path,
+        runner: fake.run,
+      );
       expect(await svc.enable(port: 2080), MacosProxyResult.ok);
       expect(fake.osascriptCalls, 0);
       expect(CsSettingsStorage().systemProxyActive, isTrue);
@@ -141,7 +189,10 @@ void main() {
 
     test('直调无权限：整批一次授权完成 enable，disable 同样一次', () async {
       final fake = FakeRunner();
-      final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
+      final svc = MacosSystemProxyService(
+        storageDir: dir.path,
+        runner: fake.run,
+      );
       expect(await svc.enable(port: 2080), MacosProxyResult.ok);
       expect(fake.osascriptCalls, 1);
       expect(fake.lastOsascript, contains('设置系统代理需要管理员授权'));
@@ -155,7 +206,10 @@ void main() {
 
     test('连续两次开关：每次都走授权，不缓存授权状态短路', () async {
       final fake = FakeRunner();
-      final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
+      final svc = MacosSystemProxyService(
+        storageDir: dir.path,
+        runner: fake.run,
+      );
       // 第一轮开/关
       expect(await svc.enable(port: 2080), MacosProxyResult.ok);
       expect(await svc.disable(), MacosProxyResult.ok);
@@ -168,10 +222,17 @@ void main() {
 
     test('取消授权：返回 cancelled，不置标志、备份清掉', () async {
       final fake = FakeRunner(
-        osascriptResult:
-            ProcessResult(0, 1, '', 'execution error: User canceled. (-128)'),
+        osascriptResult: ProcessResult(
+          0,
+          1,
+          '',
+          'execution error: User canceled. (-128)',
+        ),
       );
-      final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
+      final svc = MacosSystemProxyService(
+        storageDir: dir.path,
+        runner: fake.run,
+      );
       expect(await svc.enable(port: 2080), MacosProxyResult.cancelled);
       expect(fake.osascriptCalls, 1);
       expect(CsSettingsStorage().systemProxyActive, isFalse);
@@ -183,7 +244,10 @@ void main() {
       final fake = FakeRunner(
         osascriptResult: ProcessResult(0, 1, '', 'execution error: (-60007)'),
       );
-      final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
+      final svc = MacosSystemProxyService(
+        storageDir: dir.path,
+        runner: fake.run,
+      );
       expect(await svc.enable(port: 2080), MacosProxyResult.authFailed);
       expect(CsSettingsStorage().systemProxyActive, isFalse);
     });
@@ -192,19 +256,30 @@ void main() {
   group('特权助手', () {
     test('命令白名单：固定命令集放行，任意命令与坏参数拒绝', () {
       expect(
-        MacosSystemProxyService.isHelperCommandAllowed(
-            ['-setwebproxy', 'Wi-Fi', '127.0.0.1', '2080', 'off']),
+        MacosSystemProxyService.isHelperCommandAllowed([
+          '-setwebproxy',
+          'Wi-Fi',
+          '127.0.0.1',
+          '2080',
+          'off',
+        ]),
         isTrue,
       );
       expect(
-        MacosSystemProxyService.isHelperCommandAllowed(
-            ['-setautoproxyurl', 'Wi-Fi', 'https://example.com/a.pac']),
+        MacosSystemProxyService.isHelperCommandAllowed([
+          '-setautoproxyurl',
+          'Wi-Fi',
+          'https://example.com/a.pac',
+        ]),
         isTrue,
       );
       // 白名单外命令
       expect(
-        MacosSystemProxyService.isHelperCommandAllowed(
-            ['-setdnsservers', 'Wi-Fi', '8.8.8.8']),
+        MacosSystemProxyService.isHelperCommandAllowed([
+          '-setdnsservers',
+          'Wi-Fi',
+          '8.8.8.8',
+        ]),
         isFalse,
       );
       expect(
@@ -213,18 +288,31 @@ void main() {
       );
       // 坏 host / 坏端口 / 坏状态
       expect(
-        MacosSystemProxyService.isHelperCommandAllowed(
-            ['-setwebproxy', 'Wi-Fi', 'evil.com;rm', '2080', 'off']),
+        MacosSystemProxyService.isHelperCommandAllowed([
+          '-setwebproxy',
+          'Wi-Fi',
+          'evil.com;rm',
+          '2080',
+          'off',
+        ]),
         isFalse,
       );
       expect(
-        MacosSystemProxyService.isHelperCommandAllowed(
-            ['-setwebproxy', 'Wi-Fi', '127.0.0.1', '99999', 'off']),
+        MacosSystemProxyService.isHelperCommandAllowed([
+          '-setwebproxy',
+          'Wi-Fi',
+          '127.0.0.1',
+          '99999',
+          'off',
+        ]),
         isFalse,
       );
       expect(
-        MacosSystemProxyService.isHelperCommandAllowed(
-            ['-setwebproxystate', 'Wi-Fi', 'maybe']),
+        MacosSystemProxyService.isHelperCommandAllowed([
+          '-setwebproxystate',
+          'Wi-Fi',
+          'maybe',
+        ]),
         isFalse,
       );
     });
@@ -241,9 +329,14 @@ void main() {
       expect(script, contains("'-setwebproxy' 'Wi-Fi' '127.0.0.1'"));
       final helper = MacosSystemProxyService.buildHelperScript(501);
       expect(helper, contains('OWNER_UID=501'));
-      expect(helper, contains('-setwebproxy|-setsecurewebproxy|-setsocksproxy'));
-      expect(MacosSystemProxyService.buildHelperPlist(),
-          contains('WatchPaths'));
+      expect(
+        helper,
+        contains('-setwebproxy|-setsecurewebproxy|-setsocksfirewallproxy'),
+      );
+      expect(
+        MacosSystemProxyService.buildHelperPlist(),
+        contains('WatchPaths'),
+      );
     });
 
     test('助手在位：直调无权限经助手执行，不弹授权', () async {
@@ -290,10 +383,13 @@ void main() {
       expect(await svc.enable(port: 2080), MacosProxyResult.ok);
       expect(fake.osascriptCalls, 1);
       // 授权脚本是安装版（解码后含 launchctl），不是一次性执行版
-      final encoded =
-          RegExp(r"'([A-Za-z0-9+/=]+)'").firstMatch(fake.lastOsascript!)!.group(1)!;
-      expect(utf8.decode(base64Decode(encoded)),
-          contains('launchctl bootstrap'));
+      final encoded = RegExp(r"'([A-Za-z0-9+/=]+)'")
+          .firstMatch(fake.lastOsascript!)!
+          .group(1)!;
+      expect(
+        utf8.decode(base64Decode(encoded)),
+        contains('launchctl bootstrap'),
+      );
     });
   });
 }

@@ -10,16 +10,20 @@ import 'package:zhexuexi_client/services/app_update/version_json_update_source.d
 void main() {
   group('networksetup 解析', () {
     test('服务列表：跳说明行与停用服务', () {
-      const out = 'An asterisk (*) denotes that a network service is disabled.\n'
+      const out =
+          'An asterisk (*) denotes that a network service is disabled.\n'
           'Wi-Fi\n'
           '*Thunderbolt Bridge\n'
           'USB 10/100/1000 LAN\n';
-      expect(MacosSystemProxyService.parseNetworkServices(out),
-          ['Wi-Fi', 'USB 10/100/1000 LAN']);
+      expect(MacosSystemProxyService.parseNetworkServices(out), [
+        'Wi-Fi',
+        'USB 10/100/1000 LAN',
+      ]);
     });
 
     test('代理条目：开/关/鉴权', () {
-      const on = 'Enabled: Yes\nServer: 127.0.0.1\nPort: 2080\n'
+      const on =
+          'Enabled: Yes\nServer: 127.0.0.1\nPort: 2080\n'
           'Authenticated Proxy Enabled: 0\n';
       final e = MacosSystemProxyService.parseProxyEntry(on);
       expect(e.enabled, isTrue);
@@ -27,7 +31,8 @@ void main() {
       expect(e.port, 2080);
       expect(e.authenticated, isFalse);
 
-      const off = 'Enabled: No\nServer: proxy.example.com\nPort: 8080\n'
+      const off =
+          'Enabled: No\nServer: proxy.example.com\nPort: 8080\n'
           'Authenticated Proxy Enabled: 1\nUsername: alice\n';
       final e2 = MacosSystemProxyService.parseProxyEntry(off);
       expect(e2.enabled, isFalse);
@@ -41,24 +46,32 @@ void main() {
         ['-setwebproxy', 'Wi-Fi', '127.0.0.1', '2080', 'off'],
       );
       expect(
-        MacosSystemProxyService.setProxyArgs('socks', 'Wi-Fi', '127.0.0.1',
-            2080,
-            username: 'zhexuexi', password: 'secret'),
+        MacosSystemProxyService.setProxyArgs(
+          'socks',
+          'Wi-Fi',
+          '127.0.0.1',
+          2080,
+          username: 'zhexuexi',
+          password: 'secret',
+        ),
         [
-          '-setsocksproxy',
+          '-setsocksfirewallproxy',
           'Wi-Fi',
           '127.0.0.1',
           '2080',
           'on',
           'zhexuexi',
-          'secret'
+          'secret',
         ],
       );
     });
 
     test('恢复命令：有原地址先写地址再定开关，没地址只关', () {
       const entry = MacosProxyEntry(
-          enabled: true, server: 'proxy.example.com', port: 8080);
+        enabled: true,
+        server: 'proxy.example.com',
+        port: 8080,
+      );
       expect(
         MacosSystemProxyService.restoreProxyArgs('secureweb', 'Wi-Fi', entry),
         [
@@ -67,18 +80,16 @@ void main() {
         ],
       );
       const empty = MacosProxyEntry(enabled: false);
-      expect(
-        MacosSystemProxyService.restoreProxyArgs('web', 'Wi-Fi', empty),
-        [
-          ['-setwebproxystate', 'Wi-Fi', 'off']
-        ],
-      );
+      expect(MacosSystemProxyService.restoreProxyArgs('web', 'Wi-Fi', empty), [
+        ['-setwebproxystate', 'Wi-Fi', 'off'],
+      ]);
     });
   });
 
   group('核心接线纯逻辑', () {
     test('mixed 入站端口与鉴权抠取', () {
-      const cfg = '{"inbounds":[{"type":"tun","tag":"tun-in"},'
+      const cfg =
+          '{"inbounds":[{"type":"tun","tag":"tun-in"},'
           '{"type":"mixed","tag":"mixed-in","listen_port":18080,'
           '"users":[{"username":"u","password":"p"}]}]}';
       final m = FlutterSingBoxMacOS.parseMixedInbound(cfg);
@@ -104,7 +115,8 @@ void main() {
     test('GitHub：只给 Release 页、openExternally', () {
       final info = GitHubUpdateSource.parseReleaseJsonMacos({
         'tag_name': 'v0.1.78',
-        'html_url': 'https://github.com/nbbk/zhexuexi-client/releases/tag/v0.1.78',
+        'html_url':
+            'https://github.com/nbbk/zhexuexi-client/releases/tag/v0.1.78',
         'body': 'notes',
         'assets': [],
       });

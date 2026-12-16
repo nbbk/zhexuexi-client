@@ -30,6 +30,8 @@
 	<string>MainMenu</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>需要访问局域网以连接局域网节点与设备</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>需要通过系统授权设置系统代理（首次开开关时输入管理员密码）</string>
 	<key>NSCameraUsageDescription</key>
 	<string>需要使用相机扫描订阅链接或节点链接的二维码</string>
 	<key>NSPrincipalClass</key>
