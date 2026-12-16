@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:tray_manager/legacy.dart';
+import 'package:tray_manager/tray_manager.dart' show ContextMenuTrigger;
 import 'package:window_manager/legacy.dart';
 
 import '../core/routing_mode.dart';
@@ -219,7 +220,17 @@ class _RealTrayOps implements TrayIconOps {
   @override
   Future<void> setTitle(String title) => trayManager.setTitle(title);
   @override
-  Future<void> setContextMenu(Menu menu) => trayManager.setContextMenu(menu);
+  Future<void> setContextMenu(Menu menu) async {
+    await trayManager.setContextMenu(menu);
+    // 0.1.90 根因修复：nativeapi 托盘默认自带自动弹菜单
+    // （Windows 右键、macOS 单击），与本控制器手动
+    // _popUpMenu（先重建再 openContextMenu）双路竞态——
+    // 原生层先弹出旧菜单、手动路随即 setContextMenu 换掉
+    // 绑定并销毁旧项，点击落到已销毁的原生项上无反应
+    // （0.1.89 真机系统代理点不动）。关掉原生自动触发，
+    // 菜单只由手动路弹出，点击绑定与显示的菜单同一份。
+    trayManager.trayIcon?.setContextMenuTrigger(ContextMenuTrigger.none);
+  }
   @override
   Future<void> popUpContextMenu() => trayManager.popUpContextMenu();
   @override

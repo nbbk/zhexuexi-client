@@ -483,17 +483,30 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
 
     push();
     if (Platform.isWindows || Platform.isMacOS) {
-      unawaited(
-        (Platform.isWindows
-                ? windowsSystemProxyApplied(ref)
-                : macosSystemProxyApplied(ref))
-            .then((applied) {
-              if (seq != _traySyncSeq || !mounted) return;
-              if (applied == _lastSystemProxyApplied) return;
-              _lastSystemProxyApplied = applied;
-              push();
-            }),
-      );
+      // 0.1.90：核心启停后系统代理是异步落地的（插件在
+      // started/stopped 事件后 unawaited 写/恢复注册表与
+      // networksetup），立即回读必然读到旧值、且之后没有
+      // 新的同步触发，托盘勾选就停在旧状态（首页点开关
+      // 托盘不跟随的根因）。回读与期望（核心在跑＋偏好开）
+      // 不一致时短间隔重试到一致或超时，每次都刷新菜单。
+      unawaited(() async {
+        for (var attempt = 0; attempt < 12; attempt++) {
+          final applied = await (Platform.isWindows
+              ? windowsSystemProxyApplied(ref)
+              : macosSystemProxyApplied(ref));
+          if (seq != _traySyncSeq || !mounted) return;
+          if (applied != _lastSystemProxyApplied) {
+            _lastSystemProxyApplied = applied;
+            push();
+          }
+          final expected =
+              ref.read(coreServiceProvider).status == CoreStatus.started &&
+              ref.read(settingsProvider).systemProxy;
+          if (applied == expected) return;
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          if (seq != _traySyncSeq || !mounted) return;
+        }
+      }());
     }
   }
 
