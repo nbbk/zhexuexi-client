@@ -139,8 +139,16 @@ class _PowerButtonLogo extends StatelessWidget {
 
   final Animation<double>? animation;
 
-  Widget _layerImage(String asset) =>
-      Image.asset(asset, width: size, height: size, fit: BoxFit.cover);
+  // 0.1.94 性能：Logo 资产 1600×1600 五层全尺寸解码占
+  // 内存与 GPU 纹理；显示直径有限，cacheWidth 限到
+  // 512 解码（Retina 下仍清晰），内存明显下降。
+  Widget _layerImage(String asset) => Image.asset(
+    asset,
+    width: size,
+    height: size,
+    fit: BoxFit.cover,
+    cacheWidth: 512,
+  );
 
   /// 三道弧层：开且有呼吸控制器时各跟呼吸走；开且无控制器时全亮；
   /// 关时统一压到 [offArcAlpha]（再由外层去色＋变暗）。
@@ -429,7 +437,28 @@ class BreathingPowerButton extends StatefulWidget {
 }
 
 class _BreathingPowerButtonState extends State<BreathingPowerButton>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  /// 窗口可见性（0.1.94 性能）：关窗挂后台/最小化/切后台
+  /// 时停呼吸动画，不再每帧重绘玻璃折射；恢复可见再续。
+  bool _visible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final visible = state == AppLifecycleState.resumed;
+    if (visible == _visible) return;
+    _visible = visible;
+    if (!visible) {
+      _controller.stop();
+    } else {
+      _syncAnimation();
+    }
+  }
   /// 呼吸周期按状态走：已连接 2.4s、连接中 1s；关闭静止不循环。
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -463,6 +492,10 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
   /// 关闭后顺滑收尾停到中间态（value 0，scale 1、opacity .65），
   /// 控制器停转。减弱动态时停住并归零。
   void _syncAnimation() {
+    if (!_visible) {
+      _controller.stop();
+      return;
+    }
     if (AppMotion.animationsDisabled(context)) {
       _settling = false;
       _controller.stop();
@@ -507,6 +540,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -645,14 +679,18 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
               ],
             );
           },
-          child: Material(
-            color: Colors.transparent,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: widget.enabled ? widget.onPressed : null,
-              customBorder: const CircleBorder(),
-              child: disc,
+          // 0.1.94 性能：盘面（含折射玻璃）独立重绘边界，
+          // 呼吸圈每帧变化不连带整盘重绘。
+          child: RepaintBoundary(
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: widget.enabled ? widget.onPressed : null,
+                customBorder: const CircleBorder(),
+                child: disc,
+              ),
             ),
           ),
         ),

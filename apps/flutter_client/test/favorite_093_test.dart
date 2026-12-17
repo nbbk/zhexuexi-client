@@ -176,13 +176,18 @@ void main() {
           latencyMs: 42,
         );
 
-    test('空收藏不显示收藏子菜单，节点菜单原样', () {
+    test('空收藏显示收藏子菜单含置灰提示，节点菜单原样（0.1.94）', () {
       final menu = controller(
         TrayMenuState(nodes: [item(0, '甲'), item(1, '乙')]),
       ).buildMenu();
       final keys = menu.items!.map((e) => e.key).toList();
-      expect(keys.contains(DesktopTrayController.favoritesKey), isFalse);
+      expect(keys.contains(DesktopTrayController.favoritesKey), isTrue);
       expect(keys.contains(DesktopTrayController.nodesKey), isTrue);
+      final fav = menu.items!.firstWhere(
+        (e) => e.key == DesktopTrayController.favoritesKey,
+      );
+      expect(fav.submenu!.items!.single.label, '暂无收藏节点');
+      expect(fav.submenu!.items!.single.disabled, isTrue);
     });
 
     test('有收藏显示独立子菜单，打勾与延迟同口径，原节点菜单不变', () {

@@ -199,7 +199,7 @@ class LiquidGlass extends StatelessWidget {
   /// 通用玻璃滤镜：blur 22（饱和见 [_barColorFilter]，[ImageFilter.matrix]
   /// 是几何变换、接不了颜色矩阵，不要再往这里拼矩阵）。
   static ImageFilter _barFilter(Brightness brightness) =>
-      ImageFilter.blur(sigmaX: 22, sigmaY: 22);
+      ImageFilter.blur(sigmaX: 14, sigmaY: 14);
 
   /// 通用玻璃饱和：saturate 1.85。
   static ColorFilter _barColorFilter(Brightness brightness) =>
@@ -207,7 +207,7 @@ class LiquidGlass extends StatelessWidget {
 
   /// 弹窗玻璃滤镜：blur 48（饱和＋提亮见 [_solidColorFilter]）。
   static ImageFilter _solidFilter(Brightness brightness) =>
-      ImageFilter.blur(sigmaX: 48, sigmaY: 48);
+      ImageFilter.blur(sigmaX: 24, sigmaY: 24);
 
   /// 弹窗玻璃饱和＋提亮：saturate 1.90＋brightness 1.05。
   static ColorFilter _solidColorFilter(Brightness brightness) =>
@@ -216,7 +216,7 @@ class LiquidGlass extends StatelessWidget {
   /// 加实顶栏滤镜：blur 32（通用面 22、弹窗面 48 之间；强模糊，
   /// 滑过去的字糊到读不出来）。
   static ImageFilter _denseFilter(Brightness brightness) =>
-      ImageFilter.blur(sigmaX: 32, sigmaY: 32);
+      ImageFilter.blur(sigmaX: 18, sigmaY: 18);
 
   /// 样图加实顶栏面共享值：深 navy／白面 .92/.88（比弹窗面 .94/.90
   /// 略透一点，顶栏不至于看着像一块实色板）。

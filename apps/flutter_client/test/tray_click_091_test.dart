@@ -99,7 +99,7 @@ void main() {
     ]);
   });
 
-  test('Windows 右键与 macOS 单击均不手动弹出/重建菜单（原生自动弹）', () async {
+  test('Windows 右键不手动弹出（原生自动弹）；macOS 单击手动弹出（0.1.94）', () async {
     final win = _FakeWindowOps();
     final tray = _FakeTrayOps();
     final c = _controller(win, tray);
@@ -116,9 +116,9 @@ void main() {
     await mac.init();
     macTray.calls.clear();
     mac.onTrayIconMouseDown();
-    mac.onTrayIconRightMouseDown();
     await Future<void>.value();
-    expect(macTray.calls, isEmpty);
+    // 0.1.94：macOS 单击先刷新绑定再手动弹出。
+    expect(macTray.calls, ['setMenu', 'pop']);
     expect(macWin.calls, isEmpty);
   });
 

@@ -352,10 +352,15 @@ void main() {
     testWidgets('PowerButtonIcon：默认显示 PNG Logo（底图＋三道弧），不画电源符号', (tester) async {
       // 按 asset 名找 Logo 图层。
       Finder logoImage(String asset) => find.byWidgetPredicate(
-        (w) =>
-            w is Image &&
-            w.image is AssetImage &&
-            (w.image as AssetImage).assetName == asset,
+        (w) {
+          if (w is! Image) return false;
+          // 0.1.94 cacheWidth 后 image 是 ResizeImage 包 AssetImage。
+          final provider = w.image;
+          final inner = provider is ResizeImage
+              ? provider.imageProvider
+              : provider;
+          return inner is AssetImage && inner.assetName == asset;
+        },
       );
       const arcs = [
         'assets/logo/logo_arc_0.png',

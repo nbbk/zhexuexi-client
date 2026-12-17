@@ -153,6 +153,7 @@ void main() {
         'mode_global',
         'mode_direct',
         'nodes',
+        'favorites',
         'system_proxy',
         'tun',
         'restart_core',

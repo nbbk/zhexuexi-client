@@ -17,6 +17,16 @@ import 'package:zhexuexi_client/widgets/glass_card.dart';
 import 'package:zhexuexi_client/widgets/liquid_glass.dart';
 import 'package:zhexuexi_client/widgets/power_button.dart';
 
+/// 0.1.94 cacheWidth 后 Image.image 是 ResizeImage 包 AssetImage，
+/// 取 asset 名先解包。
+String? _assetNameOf(Image image) {
+  final provider = image.image;
+  final inner = provider is ResizeImage ? provider.imageProvider : provider;
+  return inner is AssetImage ? inner.assetName : null;
+}
+
+bool _isAssetImage(Widget w) => w is Image && _assetNameOf(w) != null;
+
 /// WCAG 相对亮度（0–1）。
 double _relativeLuminance(Color c) {
   double channel(double v) =>
@@ -402,13 +412,13 @@ void main() {
       final imageFinder = find.descendant(
         of: iconFinder,
         matching: find.byWidgetPredicate(
-          (w) => w is Image && w.image is AssetImage,
+          _isAssetImage,
         ),
       );
       expect(imageFinder, findsNWidgets(8));
       final assetNames = tester
           .widgetList<Image>(imageFinder)
-          .map((w) => (w.image as AssetImage).assetName)
+          .map((w) => _assetNameOf(w)!)
           .toSet();
       expect(assetNames, {
         'assets/logo/logo_no_arcs.png',
@@ -427,9 +437,8 @@ void main() {
         of: iconFinder,
         matching: find.byWidgetPredicate(
           (w) =>
-              w is Image &&
-              w.image is AssetImage &&
-              (w.image as AssetImage).assetName.contains('logo_arc'),
+              w is Image && _assetNameOf(w) != null &&
+              _assetNameOf(w)!.contains('logo_arc'),
         ),
       );
       expect(arcFinder, findsWidgets);
@@ -499,7 +508,7 @@ void main() {
       final onImages = find.descendant(
         of: onIcon,
         matching: find.byWidgetPredicate(
-          (w) => w is Image && w.image is AssetImage,
+          _isAssetImage,
         ),
       );
       expect(onImages, findsNWidgets(4));
@@ -595,14 +604,14 @@ void main() {
       final logoImages = find.descendant(
         of: logoIcon,
         matching: find.byWidgetPredicate(
-          (w) => w is Image && w.image is AssetImage,
+          _isAssetImage,
         ),
       );
       expect(logoImages, findsNWidgets(4));
       expect(
         tester
             .widgetList<Image>(logoImages)
-            .map((w) => (w.image as AssetImage).assetName)
+            .map((w) => _assetNameOf(w)!)
             .toSet(),
         {
           'assets/logo/logo_no_arcs.png',

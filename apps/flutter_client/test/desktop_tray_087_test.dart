@@ -81,7 +81,7 @@ void main() {
     expect(items['tun']!.checked, isFalse);
   });
 
-  test('macOS 菜单含 TUN 项（0.1.89），单击原生下拉、控制器不手动弹出（0.1.91）', () async {
+  test('macOS 菜单含 TUN 项（0.1.89），单击手动下拉（0.1.94）', () async {
     final tray = _FakeTrayOps();
     final c = _controller(tray, windows: false, mac: true);
     await c.init();
@@ -90,7 +90,7 @@ void main() {
     expect(keys, containsAll(['show', 'system_proxy', 'quit']));
     c.onTrayIconMouseDown();
     await Future<void>.value();
-    expect(tray.calls, isNot(contains('pop')));
+    expect(tray.calls, contains('pop'));
   });
 
   test('忙碌时模式项禁用、系统代理不被拦（0.1.89 拆开）', () async {

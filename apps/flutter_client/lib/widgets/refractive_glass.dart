@@ -34,6 +34,10 @@ import 'liquid_glass.dart';
 ///   开关）与少量卡片上，内容密集区不铺玻璃。
 /// - `solid: true` 是弹窗／菜单实面（白面 .94/.90，与
 ///   [LiquidGlass.solid] 同款面；折射层仍在面下）。
+/// 0.1.94：折射 shader 已撤（三端统一 blur 玻璃），
+/// 保留实现代码但恒走 blur 回退路径。
+const bool _refractionDisabled = true;
+
 class RefractiveGlass extends StatefulWidget {
   const RefractiveGlass({
     super.key,
@@ -220,7 +224,13 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     // solid 面必须退回 LiquidGlass.solid（白面 .94/.90），不能退回
     // bar（白面 .42）——0.1.65 全量初版这里漏了分支，弹窗／菜单在
     // 不支持折射的设备上会透成 .42，liquid_glass_test 当场红。
-    if (!AppThemes.all.any((t) => identical(t.tokens, tokens)) ||
+    // 0.1.94 性能：三端统一撤折射 shader，改静态 blur
+    // 玻璃（保留半透明、高光、胶囊、主题色观感）。Intel
+    // 核显真机实测折射＋呼吸动画持续重绘 GPU 90%、风扇
+    // 拉满、操作卡顿；blur 玻璃静止画面不持续采样，
+    // 挂后台近零占用优先于折射效果。
+    if (_refractionDisabled ||
+        !AppThemes.all.any((t) => identical(t.tokens, tokens)) ||
         program == null ||
         !ui.ImageFilter.isShaderFilterSupported) {
       _shader?.dispose();

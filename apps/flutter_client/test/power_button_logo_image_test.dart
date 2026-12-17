@@ -17,6 +17,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhexuexi_client/widgets/power_button.dart';
 
+/// 0.1.94 cacheWidth 后 Image.image 是 ResizeImage 包 AssetImage，
+/// 取 asset 名先解包。
+String? _assetNameOf(Image image) {
+  final provider = image.image;
+  final inner = provider is ResizeImage ? provider.imageProvider : provider;
+  return inner is AssetImage ? inner.assetName : null;
+}
+
+bool _isAssetImage(Widget w) => w is Image && _assetNameOf(w) != null;
+
 const _dayBg = Color(0xFFFAF7F0);
 const _nightBg = Color(0xFF070F1C);
 
@@ -49,10 +59,10 @@ Future<void> _pumpIcon(
 /// 按 asset 路径取 4 张 Image 图层。
 Map<String, Image> _imagesByAsset(WidgetTester tester) {
   final images = tester.widgetList<Image>(
-    find.byWidgetPredicate((w) => w is Image && w.image is AssetImage),
+    find.byWidgetPredicate(_isAssetImage),
   );
   return {
-    for (final image in images) (image.image as AssetImage).assetName: image,
+    for (final image in images) _assetNameOf(image)!: image,
   };
 }
 
@@ -79,9 +89,8 @@ void main() {
       // Opacity(0.45)＋ColorFiltered 去色（0.1.64 恢复 0.1.61 置灰）。
       final arcFinder = find.byWidgetPredicate(
         (w) =>
-            w is Image &&
-            w.image is AssetImage &&
-            _arcAssets.contains((w.image as AssetImage).assetName),
+            w is Image && _assetNameOf(w) != null &&
+            _arcAssets.contains(_assetNameOf(w)!),
       );
       expect(
         find.ancestor(of: arcFinder, matching: _opacity025Finder()),
@@ -89,9 +98,8 @@ void main() {
       );
       final baseFinder = find.byWidgetPredicate(
         (w) =>
-            w is Image &&
-            w.image is AssetImage &&
-            (w.image as AssetImage).assetName == _baseAsset,
+            w is Image && _assetNameOf(w) != null &&
+            _assetNameOf(w)! == _baseAsset,
       );
       expect(
         find.ancestor(of: baseFinder, matching: _opacity025Finder()),
@@ -164,9 +172,8 @@ void main() {
       }
       final arcFinder = find.byWidgetPredicate(
         (w) =>
-            w is Image &&
-            w.image is AssetImage &&
-            _arcAssets.contains((w.image as AssetImage).assetName),
+            w is Image && _assetNameOf(w) != null &&
+            _arcAssets.contains(_assetNameOf(w)!),
       );
       expect(
         find.ancestor(of: arcFinder, matching: _opacity025Finder()),
@@ -176,9 +183,8 @@ void main() {
       // （0.1.64 恢复 0.1.61 置灰）。
       final baseFinder = find.byWidgetPredicate(
         (w) =>
-            w is Image &&
-            w.image is AssetImage &&
-            (w.image as AssetImage).assetName == _baseAsset,
+            w is Image && _assetNameOf(w) != null &&
+            _assetNameOf(w)! == _baseAsset,
       );
       expect(
         find.ancestor(of: baseFinder, matching: _opacity045Finder()),

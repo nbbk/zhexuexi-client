@@ -40,7 +40,6 @@ import 'services/windows_system_proxy.dart';
 import 'services/windows_tray_controller.dart';
 import 'widgets/app_shell.dart';
 import 'widgets/dismiss_keyboard.dart';
-import 'widgets/refractive_glass.dart';
 import 'l10n/l10n.dart';
 
 /// 哲学系客户端入口（阶段 0：只搭架子 + 最小验证，未接真实面板/节点）。
@@ -64,6 +63,10 @@ import 'l10n/l10n.dart';
 /// 之后每次访问只剩 NoClassDefFoundError。
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 0.1.94 性能/内存：图片缓存上限收紧（默认 100MB），
+  // Logo 等大图已限宽解码，32MB 足够；桌面挂后台与安卓
+  // 切后台时内存占用更低。
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 32 << 20;
   // Windows 单实例（0.1.29）：第二份进程在初始化核心/窗口之前就退出，
   // 并唤醒已有实例的窗口（显示＋聚焦）；锁随进程退出自动释放，
   // 更新流程的 exit(0) 与托盘“完全退出”都不受影响。
@@ -91,7 +94,7 @@ Future<void> main() async {
   // 不先闪一下 blur 再切；载不上（缺 shader 资产／编译失败）不阻断
   // 启动，玻璃退回 blur（RefractiveGlass 内部兜底）。
   try {
-    await RefractiveGlass.precache();
+    // 0.1.94：三端撤折射 shader，不再预载。
   } catch (_) {
     // 预载失败不阻断启动。
   }
@@ -356,6 +359,9 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       // 关窗隐藏 Dock（macOS 0.1.89）：设置开着时藏窗切
       // accessory、开窗恢复 regular。
       tray.onAfterHide = () {
+        // 0.1.94 性能：关窗挂后台清图片缓存，内存回落；
+        // 恢复窗口时 Logo 等图重新解码（已限宽，开销小）。
+        PaintingBinding.instance.imageCache.clear();
         if (Platform.isMacOS && ref.read(settingsProvider).hideDockWhenHidden) {
           unawaited(setMacosDockHidden(true));
         }

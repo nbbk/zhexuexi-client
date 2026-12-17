@@ -106,7 +106,9 @@ class _AnnouncementMarqueeState extends State<AnnouncementMarquee>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
+    if (state != AppLifecycleState.resumed) {
+      // 0.1.94 性能：桌面关窗挂后台/最小化是 hidden/inactive
+      // 不是 paused，一并停动画与定时器，后台零渲染。
       // 切后台停：控制器停住（保持当前进度）、定时器取消。
       _paused = true;
       _cancelTimer();

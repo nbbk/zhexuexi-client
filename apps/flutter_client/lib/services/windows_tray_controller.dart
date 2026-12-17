@@ -134,7 +134,8 @@ class TrayMenuState {
   final List<TrayNodeItem> nodes;
 
   /// 收藏节点（0.1.93）：独立「收藏」子菜单的数据，
-  /// 按收藏先后排；为空时该子菜单不显示。原「节点」
+  /// 按收藏先后排；0.1.94 起为空也显示子菜单（内含
+  /// 置灰「暂无收藏节点」），功能可发现。原「节点」
   /// 分页菜单保持不变，收藏不混排进去。
   final List<TrayNodeItem> favoriteNodes;
 
@@ -259,10 +260,21 @@ class _RealTrayOps implements TrayIconOps {
     // 绑定随即销毁，菜单开着期间状态同步又可重建，点击
     // 落到已销毁的原生项上无反应。原生自动菜单显示的
     // 就是当前绑定，点击与显示同一份。
+    // 0.1.94：macOS 不走原生自动触发（clicked），改由
+    // 控制器在图标点击回调里手动弹出。原生自动触发时
+    // 菜单由 AppKit 跟踪循环显示，菜单项点击事件经
+    // NativeCallable 排队投递 Dart；菜单开着期间只要
+    // 状态同步重建菜单，旧绑定 dispose 会把排队未投递
+    // 的点击一并跳过（nativeapi 明示 queued events
+    // skipped on removal），真机表现为菜单能开、点什么
+    // 都无反应。手动弹出时控制器先刷新绑定再弹出，
+    // 且菜单开着期间 updateState 只记状态不重建，
+    // 显示与点击始终同一份绑定。Windows 原生右键触发
+    // 真机已正常，保持不变。
     trayManager.trayIcon?.setContextMenuTrigger(
       Platform.isWindows
           ? ContextMenuTrigger.rightClicked
-          : ContextMenuTrigger.clicked,
+          : ContextMenuTrigger.none,
     );
   }
 
@@ -431,6 +443,13 @@ class DesktopTrayController with WindowListener, TrayListener {
   void updateState(TrayMenuState state) {
     _state = state.copyWith(showTun: _isWindows() || _isMacOS());
     if (!_initialized) return;
+    // 0.1.94：macOS 菜单开着期间不重建原生菜单（重建会
+    // dispose 正在显示的绑定，排队中的点击被跳过）；
+    // 状态先记下，菜单关掉后统一刷新。
+    if (_menuOpen) {
+      _pendingMenuRefresh = true;
+      return;
+    }
     final signature = _signatureOf(_state);
     if (signature == _menuSignature) return;
     _menuSignature = signature;
@@ -519,18 +538,20 @@ class DesktopTrayController with WindowListener, TrayListener {
             ],
           ),
         ),
-        // 收藏子菜单（0.1.93）：独立一段，点开直接看收藏
-        // 节点（选中打勾、延迟显示与节点菜单同口径，点击
-        // 走同一选择链）；空收藏时不显示这一项。原「节点」
+        // 收藏子菜单（0.1.93，0.1.94 常显）：独立一段，
+        // 点开直接看收藏节点（选中打勾、延迟显示与节点
+        // 菜单同口径，点击走同一选择链）；空收藏时显示
+        // 置灰「暂无收藏节点」，让功能可发现。原「节点」
         // 分页菜单保持不变。
-        if (s.favoriteNodes.isNotEmpty)
-          MenuItem.submenu(
-            key: favoritesKey,
-            label: tr('收藏'),
-            submenu: Menu(
-              items: [for (final node in s.favoriteNodes) nodeItem(node)],
-            ),
+        MenuItem.submenu(
+          key: favoritesKey,
+          label: tr('收藏'),
+          submenu: Menu(
+            items: s.favoriteNodes.isEmpty
+                ? [MenuItem(label: tr('暂无收藏节点'), disabled: true)]
+                : [for (final node in s.favoriteNodes) nodeItem(node)],
           ),
+        ),
         // 系统代理/TUN 不随模式切换 busy 禁用（0.1.89 拆开，
         // 见 TrayMenuState.busy 注释）。
         MenuItem.checkbox(
@@ -594,13 +615,18 @@ class DesktopTrayController with WindowListener, TrayListener {
     }
   }
 
+  bool _menuOpen = false;
+  bool _pendingMenuRefresh = false;
+
   @override
   void onTrayIconMouseDown() {
-    // Windows 左键显示窗口；macOS 单击由原生层自动下拉
-    // 菜单（ContextMenuTrigger.clicked），这里不动作，
-    // 也不打开主窗口（0.1.91）。
+    // Windows 左键显示窗口；macOS 单击手动下拉菜单
+    // （0.1.94，见 _RealTrayOps.setContextMenu 注释），
+    // 不打开主窗口。
     if (_isWindows()) {
       unawaited(_showWindow());
+    } else if (_isMacOS()) {
+      unawaited(_popUpMacMenu());
     }
   }
 
@@ -608,7 +634,43 @@ class DesktopTrayController with WindowListener, TrayListener {
   void onTrayIconRightMouseDown() {
     // Windows 右键由原生层自动弹菜单
     // （ContextMenuTrigger.rightClicked），控制器不再
-    // 手动重建＋弹出（0.1.91）。
+    // 手动重建＋弹出（0.1.91）。macOS 右键与单击同口径
+    // 手动下拉（0.1.94）。
+    if (_isMacOS()) {
+      unawaited(_popUpMacMenu());
+    }
+  }
+
+  /// macOS 状态栏菜单手动弹出（0.1.94）：弹出前刷新一遍
+  /// 绑定（显示与点击同一份），菜单开着期间 updateState
+  /// 只记状态不重建；关掉后延迟一拍再刷待刷状态，让
+  /// 排队投递的菜单点击先分发完，避免 dispose 旧绑定
+  /// 把点击跳过。诊断日志记弹出/关闭，真机可定位点击
+  /// 链断在哪一段。
+  Future<void> _popUpMacMenu() async {
+    if (!_initialized || _menuOpen) return;
+    _menuOpen = true;
+    onDiagnosticLog?.call(tr('状态栏菜单弹出'));
+    try {
+      await _refreshMenu();
+      await _trayOps.popUpContextMenu();
+    } catch (e) {
+      onDiagnosticLog?.call(trf('状态栏菜单弹出失败: {0}', ['$e']));
+    } finally {
+      // popUp 返回即菜单已关（AppKit 跟踪循环同步返回）；
+      // 若平台改为异步返回，_menuOpen 期间的防重建同样
+      // 覆盖显示期。延迟释放防重建，等点击投递分发完。
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 400), () {
+          _menuOpen = false;
+          onDiagnosticLog?.call(tr('状态栏菜单关闭'));
+          if (_pendingMenuRefresh) {
+            _pendingMenuRefresh = false;
+            unawaited(_refreshMenu());
+          }
+        }),
+      );
+    }
   }
 
   String? _lastDispatchKey;

@@ -281,7 +281,14 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (status == CoreStatus.started) {
       _connectedSince ??= DateTime.now();
       _durationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted && _status == CoreStatus.started) setState(() {});
+        // 0.1.94 性能：窗口不可见时不刷整页（关窗挂后台
+        // 接近零占用），恢复可见后下一秒自然刷新。
+        if (mounted &&
+            _status == CoreStatus.started &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed) {
+          setState(() {});
+        }
       });
     } else {
       _durationTimer?.cancel();
@@ -297,7 +304,14 @@ class _HomePageState extends ConsumerState<HomePage> {
       final client = ref.read(clashApiClientProvider);
       _trafficSub = client.trafficStream().listen(
         (sample) {
-          if (mounted) setState(() => _sample = sample);
+          // 0.1.94 性能：不可见时只存样本不重建整页玻璃。
+          if (!mounted) return;
+          if (WidgetsBinding.instance.lifecycleState ==
+              AppLifecycleState.resumed) {
+            setState(() => _sample = sample);
+          } else {
+            _sample = sample;
+          }
         },
         onError: (_) {
           if (mounted) setState(() => _sample = null);
