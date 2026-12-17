@@ -49,6 +49,7 @@ class RefractiveGlass extends StatefulWidget {
     this.tint = 1.0,
     this.solid = false,
     this.dense = false,
+    this.flat = false,
     this.margin,
     this.padding,
   });
@@ -82,6 +83,12 @@ class RefractiveGlass extends StatefulWidget {
   /// 下滑过）；标准 AppBar（内容不从栏下过）不用。
   final bool dense;
 
+  /// true = 平面玻璃面（0.1.95 前台峰值）：同款半透明面/边框/
+  /// 高光/阴影，不挂 BackdropFilter、不走折射。数量多且底下
+  /// 只有平滑渐变的面用（节点行、首页六卡，见
+  /// [LiquidGlass.flat]）；悬浮 chrome 不传、仍是真玻璃。
+  final bool flat;
+
   final EdgeInsetsGeometry? margin;
 
   final EdgeInsetsGeometry? padding;
@@ -91,11 +98,11 @@ class RefractiveGlass extends StatefulWidget {
 
   /// 首帧前预载 shader 程序（main 里调一次；测试里 await 它）。
   static Future<void> precache() {
-    _loading ??= ui.FragmentProgram.fromAsset(
-      'assets/shaders/liquid_glass.frag',
-    ).then((program) {
-      _program = program;
-    });
+    _loading ??=
+        ui.FragmentProgram.fromAsset('assets/shaders/liquid_glass.frag')
+            .then((program) {
+              _program = program;
+            });
     return _loading!;
   }
 
@@ -176,10 +183,9 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
     if (!mounted) return;
     if (!_needsMeasure) return;
     final renderObject = context.findRenderObject();
-    final outer =
-        renderObject is RenderBox && renderObject.hasSize
-            ? renderObject.size
-            : null;
+    final outer = renderObject is RenderBox && renderObject.hasSize
+        ? renderObject.size
+        : null;
     Size? size = outer;
     if (size != null) {
       final margin = widget.margin?.resolve(TextDirection.ltr);
@@ -210,6 +216,15 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
 
   @override
   Widget build(BuildContext context) {
+    // 平面面直接走 LiquidGlass.flat，不进折射/blur 分支。
+    if (widget.flat) {
+      return LiquidGlass.flat(
+        borderRadius: widget.borderRadius,
+        margin: widget.margin,
+        padding: widget.padding,
+        child: widget.child,
+      );
+    }
     final program = RefractiveGlass._program;
     final tokens = appThemeTokensOf(context);
     // 0.1.65 范围：折射只在夜晚主题上启用；0.1.71 十套配色主题
@@ -285,8 +300,8 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
                   ],
                 ))
         : widget.dense
-            ? LiquidGlass.denseFaceGradient(tokens, dark)
-            : LinearGradient(
+        ? LiquidGlass.denseFaceGradient(tokens, dark)
+        : LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             stops: const [0.0, 0.42, 1.0],
@@ -480,8 +495,9 @@ class _RefractiveGlassState extends State<RefractiveGlass> {
         // 距，内容顶距面顶是内边距＋1；不补这 1px 六格数值顶
         // 距卡顶会从 17 变成 16）。
         Padding(
-          padding: (widget.padding ?? EdgeInsets.zero)
-              .add(const EdgeInsets.all(1)),
+          padding: (widget.padding ?? EdgeInsets.zero).add(
+            const EdgeInsets.all(1),
+          ),
           child: Material(
             type: MaterialType.transparency,
             borderRadius: BorderRadius.circular(radius),

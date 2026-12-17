@@ -1433,7 +1433,9 @@ class CoreService {
   /// 不占端口，下次启动不用再弹 UAC。
   Future<void> shutdownForExit() async {
     try {
-      await stop().timeout(const Duration(seconds: 10));
+      // 20 秒：macOS 恢复系统代理/DNS 可能走特权助手超时
+      // （8 秒）＋授权弹窗，10 秒会把异步收尾截断留残留。
+      await stop().timeout(const Duration(seconds: 20));
     } catch (_) {}
     await MeasurementCoreTracker.killAll();
   }

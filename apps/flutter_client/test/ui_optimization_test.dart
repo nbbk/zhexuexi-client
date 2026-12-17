@@ -78,7 +78,8 @@ void main() {
       expect(AppTokens.spacingMd, 16);
       expect(AppTokens.navBreakpoint, 700);
       expect(AppTokens.nodeRowHeight, 64);
-      expect(AppTokens.listCacheExtent, 500);
+      // 0.1.95 内存/渲染：500→250（每行玻璃卡，缓存区多建的行少一半）。
+      expect(AppTokens.listCacheExtent, 250);
     });
 
     test('AppIconSize：四档像素与线宽', () {
@@ -351,17 +352,15 @@ void main() {
 
     testWidgets('PowerButtonIcon：默认显示 PNG Logo（底图＋三道弧），不画电源符号', (tester) async {
       // 按 asset 名找 Logo 图层。
-      Finder logoImage(String asset) => find.byWidgetPredicate(
-        (w) {
-          if (w is! Image) return false;
-          // 0.1.94 cacheWidth 后 image 是 ResizeImage 包 AssetImage。
-          final provider = w.image;
-          final inner = provider is ResizeImage
-              ? provider.imageProvider
-              : provider;
-          return inner is AssetImage && inner.assetName == asset;
-        },
-      );
+      Finder logoImage(String asset) => find.byWidgetPredicate((w) {
+        if (w is! Image) return false;
+        // 0.1.94 cacheWidth 后 image 是 ResizeImage 包 AssetImage。
+        final provider = w.image;
+        final inner = provider is ResizeImage
+            ? provider.imageProvider
+            : provider;
+        return inner is AssetImage && inner.assetName == asset;
+      });
       const arcs = [
         'assets/logo/logo_arc_0.png',
         'assets/logo/logo_arc_1.png',

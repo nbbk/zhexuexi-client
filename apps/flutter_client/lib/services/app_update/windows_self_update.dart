@@ -91,7 +91,7 @@ class WindowsSelfUpdater {
     //（停代理＋杀残留测速核心）；不接时行为与以前一致。
     // 收尾失败 / 超时不拦更新（[beforeExitTimeout] 兜底，默认 15 秒）。
     this.beforeExit,
-    this.beforeExitTimeout = const Duration(seconds: 15),
+    this.beforeExitTimeout = const Duration(seconds: 30),
   })  : _downloadDir = downloadDir ?? _defaultDownloadDir,
         _extractor = extractor ?? const PowerShellZipExtractor(),
         _runner = runner ?? PowerShellWindowsUpdateRunner(),

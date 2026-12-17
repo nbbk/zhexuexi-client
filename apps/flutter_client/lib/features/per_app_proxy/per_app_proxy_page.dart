@@ -182,7 +182,9 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
                               ),
                               SwitchListTile(
                                 title: Text(
-                                  proxy.mode == 2 ? tr('选中应用不走代理') : tr('仅选中应用走代理'),
+                                  proxy.mode == 2
+                                      ? tr('选中应用不走代理')
+                                      : tr('仅选中应用走代理'),
                                 ),
                                 subtitle: Text(
                                   proxy.mode == 2
@@ -304,7 +306,9 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(coreRunning ? tr('改动在重启核心后生效') : tr('下次启动核心时生效')),
+                    child: Text(
+                      coreRunning ? tr('改动在重启核心后生效') : tr('下次启动核心时生效'),
+                    ),
                   ),
                   if (coreRunning)
                     FilledButton(
@@ -330,7 +334,16 @@ class _PerAppProxyPageState extends ConsumerState<PerAppProxyPage> {
     if (app.iconBytes != null) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: Image.memory(app.iconBytes!, width: 40, height: 40),
+        // 0.1.95 内存：显示 40 逻辑像素，限宽 80 解码
+        // （DPR 2 够清晰；原生字节本身 96×96，解码后
+        // 每张约 25KiB，列表滚过几百个应用也不堆内存，
+        // 图片缓存上限见 main.dart 的 imageCacheMaximumSize）。
+        child: Image.memory(
+          app.iconBytes!,
+          width: 40,
+          height: 40,
+          cacheWidth: 80,
+        ),
       );
     }
     return CircleAvatar(

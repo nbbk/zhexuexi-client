@@ -35,6 +35,7 @@ class GlassCard extends StatelessWidget {
     this.margin,
     this.borderRadius,
     this.height,
+    this.flat = false,
   });
 
   final Widget child;
@@ -53,6 +54,11 @@ class GlassCard extends StatelessWidget {
   /// 统一高度：内容超长时内部省略，不把卡片撑高。
   final double? height;
 
+  /// true = 平面玻璃面（0.1.95 前台峰值）：同款半透明面/边框/
+  /// 高光/阴影，不挂 BackdropFilter。数量多、底下只有平滑
+  /// 渐变的卡用（节点行、首页六卡）；其余卡不传、仍是真玻璃。
+  final bool flat;
+
   @override
   Widget build(BuildContext context) {
     final tokens = appThemeTokensOf(context);
@@ -64,6 +70,7 @@ class GlassCard extends StatelessWidget {
     final card = RefractiveGlass(
       borderRadius: borderRadius ?? tokens.cardRadius,
       padding: padding,
+      flat: flat,
       child: child,
     );
     Widget result = card;

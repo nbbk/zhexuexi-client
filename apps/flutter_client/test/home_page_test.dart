@@ -629,9 +629,7 @@ void main() {
     expect(find.textContaining('已连接 '), findsOneWidget);
   });
 
-  testWidgets('点开关（TUN 关着）：0.1.88 不再强制 TUN，照常启动且配置无 tun 入站', (
-    tester,
-  ) async {
+  testWidgets('点开关（TUN 关着）：0.1.88 不再强制 TUN，照常启动且配置无 tun 入站', (tester) async {
     // Windows TUN 改可选（系统代理独立接管）；强制只剩安卓
     // （forceTunOnStart 纯判定在 windows_system_proxy_088_test
     // 覆盖，测试机非安卓走不强制口径）。
@@ -944,9 +942,7 @@ void main() {
     expect(cardBoxSize(tester, '当前版本过低').height, isNot(72));
     // 离线卡：标题完整显示、不省略，卡片高度由内容定、不再固定 72，
     // 带“重试”。
-    final offlineTitle = tester.widget<Text>(
-      find.text('配置中心暂时连不上，正在用上次的配置'),
-    );
+    final offlineTitle = tester.widget<Text>(find.text('配置中心暂时连不上，正在用上次的配置'));
     expect(offlineTitle.maxLines, isNull);
     expect(offlineTitle.overflow, isNot(TextOverflow.ellipsis));
     expect(cardBoxSize(tester, '配置中心暂时连不上').height, isNot(72));
@@ -975,9 +971,7 @@ void main() {
       viewSize: const Size(390, 2000),
     );
     expect(find.text('配置中心暂时连不上，正在用上次的配置'), findsOneWidget);
-    final title = tester.widget<Text>(
-      find.text('配置中心暂时连不上，正在用上次的配置'),
-    );
+    final title = tester.widget<Text>(find.text('配置中心暂时连不上，正在用上次的配置'));
     expect(title.maxLines, isNull);
     expect(title.overflow, isNot(TextOverflow.ellipsis));
     // 卡片高度由内容定、不再固定 72（测试环境字体下实测 66）。
@@ -1084,10 +1078,14 @@ void main() {
     expect(stub.lastGroupKey, 'sub-a');
     expect(find.text('甲1-直连'), findsNothing);
     // 展开甲组：两行都出了 77ms；展开乙组：乙还是未测速。
-    await tester.tap(find.text('订阅甲'));
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('订阅甲')),
+    );
     await pumpFrames(tester);
     expect(find.text('77ms'), findsNWidgets(2));
-    await tester.tap(find.text('订阅乙'));
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('订阅乙')),
+    );
     await pumpFrames(tester);
     expect(find.text('未测速'), findsOneWidget);
   });
@@ -1192,6 +1190,8 @@ void main() {
 
   // 节点弹窗按订阅分组（2026-11-26）：不同订阅的节点不混在一起，
   // 分组默认折叠，点组头展开/收起；测速全部与单行测速入口。
+  // 0.1.95：首页流量口径格显示当前订阅名，与弹窗组头同名，
+  // 下面组头 finder 限定在 AlertDialog 内，避免歧义。
   testWidgets('节点弹窗分组：默认全部折叠，点组头展开只看到该组节点', (tester) async {
     final stub = _PickerStubNodesNotifier(
       nodes: [
@@ -1206,22 +1206,35 @@ void main() {
     await tester.tap(find.text('当前节点：甲-A'));
     await pumpFrames(tester);
     // 默认全部折叠：三个组头都在，节点一个都不显示。
-    expect(find.text('主订阅'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('主订阅')),
+      findsOneWidget,
+    );
     expect(find.text('机场B'), findsOneWidget);
-    expect(find.text('手动添加'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('手动添加'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('甲-A'), findsNothing);
     expect(find.text('乙-A'), findsNothing);
     expect(find.text('丙-B'), findsNothing);
     expect(find.text('丁-手'), findsNothing);
     // 点“主订阅”展开：只看到该组的甲、乙，丙、丁还藏着。
-    await tester.tap(find.text('主订阅'));
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('主订阅')),
+    );
     await pumpFrames(tester);
     expect(find.text('甲-A'), findsOneWidget);
     expect(find.text('乙-A'), findsOneWidget);
     expect(find.text('丙-B'), findsNothing);
     expect(find.text('丁-手'), findsNothing);
     // 再点收起：甲、乙又藏起来。
-    await tester.tap(find.text('主订阅'));
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('主订阅')),
+    );
     await pumpFrames(tester);
     expect(find.text('甲-A'), findsNothing);
     expect(find.text('乙-A'), findsNothing);
@@ -1243,7 +1256,13 @@ void main() {
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲'));
     await pumpFrames(tester);
-    expect(find.text('sub-x'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('sub-x'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('未命名订阅'), findsOneWidget);
   });
 
@@ -1255,7 +1274,13 @@ void main() {
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：丁-手'));
     await pumpFrames(tester);
-    expect(find.text('手动添加'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('手动添加'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('节点弹窗测速全部：点一次测全部节点，延迟就地更新', (tester) async {
@@ -1274,7 +1299,9 @@ void main() {
     await pumpFrames(tester);
     expect(stub.testAllCalls, 1);
     expect(stub.testSingleCalls, 0);
-    await tester.tap(find.text('主订阅'));
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('主订阅')),
+    );
     await tester.tap(find.text('机场B'));
     await pumpFrames(tester);
     expect(find.text('55ms'), findsNWidgets(2));
@@ -1343,7 +1370,9 @@ void main() {
     await pumpHome(tester, nodesOverride: stub);
     await tester.tap(find.text('当前节点：甲-A'));
     await pumpFrames(tester);
-    await tester.tap(find.text('主订阅'));
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('主订阅')),
+    );
     await pumpFrames(tester);
     await tester.tap(find.text('乙-A'));
     await pumpFrames(tester);
@@ -1351,7 +1380,9 @@ void main() {
     // 重进弹窗再展开：甲仍在乙上面，没被挪到下面、也没重排。
     await tester.tap(find.text('当前节点：乙-A'));
     await pumpFrames(tester);
-    await tester.tap(find.text('主订阅'));
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('主订阅')),
+    );
     await pumpFrames(tester);
     final topA = tester.getTopLeft(find.text('甲-A')).dy;
     final topB = tester.getTopLeft(find.text('乙-A')).dy;

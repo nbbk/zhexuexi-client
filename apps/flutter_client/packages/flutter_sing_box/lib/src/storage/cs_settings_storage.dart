@@ -124,6 +124,18 @@ class CsSettingsStorage {
     storage.setBool(_Keys.systemProxyActive, value);
   }
 
+  /// 上次真正写进系统代理的 mixed 端口（0.1.95 残留判定）：
+  /// 改端口后旧残留指向旧端口，只认当前 mixedPort 会漏清；
+  /// 恢复/自愈认「当前端口＋这个端口」为自家写的，其余回环
+  /// 端口（Clash 等）不动。0 表示没有已应用记录。
+  int get systemProxyAppliedPort {
+    return storage.getInt(_Keys.systemProxyAppliedPort, defaultValue: 0);
+  }
+
+  set systemProxyAppliedPort(int value) {
+    storage.setInt(_Keys.systemProxyAppliedPort, value);
+  }
+
   /// Windows 系统代理偏好（0.1.88）：核心启动时是否把系统代理
   /// 指向本机 mixed 入站，默认开。与 TUN 独立开关；应用层设置
   /// （shared_preferences）是源头，启动前同步到这里供插件
@@ -168,6 +180,7 @@ class _Keys {
   static const String proxyMode = "proxy_mode";
   static const String mixedPort = "mixed_port";
   static const String systemProxyActive = "system_proxy_active";
+  static const String systemProxyAppliedPort = "system_proxy_applied_port";
   static const String systemProxyEnabled = "system_proxy_enabled";
   static const String systemProxyBackup = "system_proxy_backup";
 }

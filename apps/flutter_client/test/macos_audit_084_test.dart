@@ -146,7 +146,9 @@ void main() {
     final fake = FakeNetworkSetup();
     fake.state['socks'] = (enabled: true, server: '127.0.0.1', port: 2080);
     final svc = MacosSystemProxyService(storageDir: dir.path, runner: fake.run);
-    expect(await svc.disable(), MacosProxyResult.ok);
+    // 0.1.95 共存口径：只清自家端口的回环残留（2080 为本次
+    // mixed 端口），其余回环端口视为 Clash 等其它应用、不动。
+    expect(await svc.disable(port: 2080), MacosProxyResult.ok);
     // 用户原 web 代理原样保留
     expect(fake.state['web']!.enabled, isTrue);
     expect(fake.state['web']!.server, 'proxy.example.com');

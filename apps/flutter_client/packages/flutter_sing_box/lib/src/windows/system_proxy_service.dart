@@ -107,9 +107,44 @@ class SystemProxyService {
   /// ours 的 ProxyServer 值（指向本机 mixed 入站）。
   static String proxyServerFor(int port) => '127.0.0.1:$port';
 
+  // 串行锁静态（0.1.95）：服务实例各调用点现建，started 的
+  // 异步 enable 与 stopped 的异步 disable（核心重载/崩溃
+  // 重启）此前能交错，disable 后落地会把刚启用的代理恢复
+  // 掉、或 enable 把恢复中的值备份污染。全部操作排队。
+  static Future<void> _chain = Future.value();
+  Future<bool> _serialized(Future<bool> Function() op) {
+    final run = _chain.then((_) => op());
+    _chain = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  /// 自家写过的 ProxyServer 值集：本次/当前端口＋上次已
+  /// 应用端口（改端口后旧残留也认）。其余回环端口是 Clash
+  /// 等其它应用的，不动。
+  static Set<String> _oursServers(int? port) => {
+    if (port != null && port > 0) proxyServerFor(port),
+    if (CsSettingsStorage().mixedPort > 0)
+      proxyServerFor(CsSettingsStorage().mixedPort),
+    if (CsSettingsStorage().systemProxyAppliedPort > 0)
+      proxyServerFor(CsSettingsStorage().systemProxyAppliedPort),
+  };
+
+  /// 读备份 JSON；无备份或损坏返回 null（损坏按无备份走
+  /// 残留清理口径，不再抛错卡死自愈，0.1.95）。
+  Map<String, dynamic>? _readBackup() {
+    final raw = CsSettingsStorage().systemProxyBackup;
+    if (raw == null) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 当前注册表是否真实指向 ours（回读判定，不看标志）：
-  /// ProxyEnable=1 且 ProxyServer == 127.0.0.1:[port]。
-  /// 读失败按未生效返回 false。
+  /// ProxyEnable=1 且 ProxyServer 是自家端口之一。读失败
+  /// 按未生效返回 false。
   Future<bool> isApplied(int port) async {
     try {
       final enable = await _applier.read('ProxyEnable');
@@ -124,17 +159,32 @@ class SystemProxyService {
 
   /// 启用系统代理指向 127.0.0.1:[port]。
   ///
-  /// 已有备份时不重复备份（防把 ours 的值当原设置存进去污染
-  /// 恢复）；写后回读校验，成功才置标志。任一步失败返回
-  /// false、不置标志（备份若已写入则保留，disable/自愈可
-  /// 据此恢复原设置）。
-  Future<bool> enable(int port) async {
+  /// 已有可解析备份时不重复备份（防把 ours 的值当原设置存
+  /// 进去污染恢复）；无备份/备份损坏重新备份时净化自家残留
+  /// （当前已指向自家端口说明是上次残留，原设置按无代理记，
+  /// 绝不把死端口备份成原设置，0.1.95；Clash 的回环其它
+  /// 端口照常备份、恢复时还它）。写后回读校验，成功才置
+  /// 标志与已应用端口。任一步失败返回 false、不置标志。
+  Future<bool> enable(int port) => _serialized(() async {
     try {
-      if (CsSettingsStorage().systemProxyBackup == null) {
+      if (_readBackup() == null) {
+        final ours = _oursServers(port);
         final backup = <String, dynamic>{};
         for (final name in valueNames) {
           final current = await _applier.read(name);
           backup[name] = current?.toJson();
+        }
+        final server = await _applier.read('ProxyServer');
+        if (ours.contains(server?.value)) {
+          backup['ProxyEnable'] = const WinRegistryValue(
+            WinRegistryValue.typeDword,
+            0,
+          ).toJson();
+          backup['ProxyServer'] = null;
+          final override = await _applier.read('ProxyOverride');
+          if (override?.value == localBypass) {
+            backup['ProxyOverride'] = null;
+          }
         }
         CsSettingsStorage().systemProxyBackup = jsonEncode(backup);
       }
@@ -159,26 +209,46 @@ class SystemProxyService {
         return false;
       }
       CsSettingsStorage().systemProxyActive = true;
+      CsSettingsStorage().systemProxyAppliedPort = port;
       return true;
     } catch (e) {
       debugPrint('启用系统代理失败: $e');
       return false;
     }
-  }
+  });
 
-  /// 关闭系统代理并恢复原设置。
+  /// 关闭系统代理并恢复原设置（0.1.95 共存口径）。
   ///
-  /// 有备份：逐项恢复（备份里为 null 的删掉），成功清备份与
-  /// 标志；失败保留两者返回 false 待重试。无备份：仅当当前
-  /// ProxyServer 指向本机 ours 端口（[port]，缺省取
-  /// [CsSettingsStorage.mixedPort]）才清 ProxyEnable（本应用
-  /// 残留），否则不动用户设置、只清标志返回 true。
-  Future<bool> disable({int? port}) async {
+  /// 恢复前核当前 ProxyServer：已是别人新写的（Clash 接管，
+  /// 非自家端口、非备份原值）就不动注册表，只清备份与标志
+  /// 返回 true，不覆盖对方设置。有备份且当前是自家/原值/
+  /// 空：逐项恢复（备份里为 null 的删掉），成功清备份与
+  /// 标志；失败保留两者返回 false 待重试。无备份/备份损坏：
+  /// 仅当当前指向自家端口才清 ProxyEnable（自家残留），
+  /// 否则不动用户设置。
+  Future<bool> disable({int? port}) => _serialized(() async {
     final storage = CsSettingsStorage();
     try {
-      final rawBackup = storage.systemProxyBackup;
-      if (rawBackup != null) {
-        final backup = jsonDecode(rawBackup) as Map<String, dynamic>;
+      final backup = _readBackup();
+      final ours = _oursServers(port);
+      final server = await _applier.read('ProxyServer');
+      final serverValue = server?.value;
+      if (backup != null) {
+        final rawOriginal = backup['ProxyServer'];
+        final originalServer = rawOriginal is Map<String, dynamic>
+            ? rawOriginal['v']
+            : null;
+        final foreign =
+            serverValue is String &&
+            serverValue.isNotEmpty &&
+            !ours.contains(serverValue) &&
+            serverValue != originalServer;
+        if (foreign) {
+          storage.systemProxyBackup = null;
+          storage.systemProxyActive = false;
+          storage.systemProxyAppliedPort = 0;
+          return true;
+        }
         for (final name in valueNames) {
           final raw = backup[name];
           if (raw == null) {
@@ -193,33 +263,37 @@ class SystemProxyService {
         await _applier.notify();
         storage.systemProxyBackup = null;
         storage.systemProxyActive = false;
+        storage.systemProxyAppliedPort = 0;
         return true;
       }
-      final oursPort = port ?? storage.mixedPort;
-      final server = await _applier.read('ProxyServer');
-      if (server?.value == proxyServerFor(oursPort)) {
+      if (ours.contains(serverValue)) {
         await _applier.write(
           'ProxyEnable',
           const WinRegistryValue(WinRegistryValue.typeDword, 0),
         );
         await _applier.notify();
       }
+      // 损坏备份一并清掉，自愈不循环卡在同一份坏备份上。
+      storage.systemProxyBackup = null;
       storage.systemProxyActive = false;
+      storage.systemProxyAppliedPort = 0;
       return true;
     } catch (e) {
       debugPrint('清除系统代理失败: $e');
       return false;
     }
-  }
+  });
 
   /// 残留自愈（核心未跑时调用）：标志还在、备份还在、或注册表
   /// 仍指向 ours 时执行 [disable] 恢复原设置；三者皆无不动
   /// 任何东西返回 true。覆盖「标志丢了但注册表指向死端口」
   /// 的崩溃残留（旧版只看标志）。
   Future<bool> healResidual(int port) async {
+    final appliedPort = CsSettingsStorage().systemProxyAppliedPort;
     if (!CsSettingsStorage().systemProxyActive &&
         CsSettingsStorage().systemProxyBackup == null &&
-        !await isApplied(port)) {
+        !await isApplied(port) &&
+        !(appliedPort > 0 && await isApplied(appliedPort))) {
       return true;
     }
     return disable(port: port);

@@ -276,6 +276,15 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
   }
 
+  /// 首页当前是不是选中 tab（0.1.95 内存/性能）：AppShell 给
+  /// 非选中 tab 包了 TickerMode(enabled: false)，这里借它判断
+  /// 可见性——不在选中 tab 时时长/流量只更新数据、不重建整页
+  /// （整页重建每秒造一批 widget/paragraph 垃圾，堆高水位
+  /// 降不回去）；切回首页时 TickerMode 变化会触发一次重建，
+  /// 显示的仍是最新值。单独泵 HomePage 的测试没有 TickerMode
+  /// 祖先，[TickerMode.valuesOf] 默认 enabled，行为不变。
+  bool get _tabVisible => mounted && TickerMode.valuesOf(context).enabled;
+
   /// 连接时长计时：运行中开始每秒刷一次，离开运行中就停并清掉起点。
   void _syncDurationTimer(CoreStatus status) {
     if (status == CoreStatus.started) {
@@ -283,8 +292,10 @@ class _HomePageState extends ConsumerState<HomePage> {
       _durationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
         // 0.1.94 性能：窗口不可见时不刷整页（关窗挂后台
         // 接近零占用），恢复可见后下一秒自然刷新。
+        // 0.1.95：不在选中 tab 时同样不刷（见 [_tabVisible]）。
         if (mounted &&
             _status == CoreStatus.started &&
+            _tabVisible &&
             WidgetsBinding.instance.lifecycleState ==
                 AppLifecycleState.resumed) {
           setState(() {});
@@ -305,9 +316,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       _trafficSub = client.trafficStream().listen(
         (sample) {
           // 0.1.94 性能：不可见时只存样本不重建整页玻璃。
+          // 0.1.95：不在选中 tab 时同样只存样本（见 [_tabVisible]）。
           if (!mounted) return;
-          if (WidgetsBinding.instance.lifecycleState ==
-              AppLifecycleState.resumed) {
+          if (_tabVisible &&
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed) {
             setState(() => _sample = sample);
           } else {
             _sample = sample;
@@ -589,12 +602,16 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 当前节点：节点页选中的节点（[NodesState.selectedNode]），没选过
   /// 时按默认规则（第一个直连节点，没有时第一个）；测速在切片 4，
   /// 测过的节点在这里显示延迟。
-  String _currentNodeSubtitle(Node? currentNode) {
-    if (currentNode == null) return tr('绑定订阅后自动选择最快的节点');
-    if (currentNode.latencyMs != null) {
-      return trf('延迟 {0}ms', [currentNode.latencyMs]);
+  String _currentNodeSubtitle({
+    required bool hasNode,
+    required int? latencyMs,
+    required bool latencyFailed,
+  }) {
+    if (!hasNode) return tr('绑定订阅后自动选择最快的节点');
+    if (latencyMs != null) {
+      return trf('延迟 {0}ms', [latencyMs]);
     }
-    if (currentNode.latencyFailed) return tr('测速失败');
+    if (latencyFailed) return tr('测速失败');
     return tr('未测速');
   }
 
@@ -668,18 +685,82 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   String _expireText(SubscriptionUserinfo? info) => expireText(info);
 
+  /// 流量口径格的值（0.1.95）：跟随当前节点所属订阅时，
+  /// 第三方/手动节点/多订阅下的主订阅都写订阅名，用户
+  /// 一眼看出已用/剩余/到期是哪条订阅的；单条主订阅
+  /// （含未绑定/旧口径）保持原来的“全部节点”一字不动。
+  String _caliberCellValue(HomeTrafficInfo traffic) =>
+      traffic.labelWithName ? traffic.subscriptionName! : tr('全部节点');
+
+  /// 六卡下方口径小字（0.1.95）：与口径格同口径——标注
+  /// 订阅名时写清“该订阅全部节点”；当前订阅没给流量
+  /// 数据时写明是哪条订阅没给、格子显示“—”的原因；
+  /// 手动单节点写明没有流量数据。单条主订阅保持原文案。
+  String _caliberNoteText(HomeTrafficInfo traffic) {
+    final info = traffic.userinfo;
+    if (traffic.isManual) {
+      return tr('手动添加的节点没有流量数据；切到订阅节点后显示该订阅流量');
+    }
+    if (traffic.labelWithName) {
+      final name = traffic.subscriptionName!;
+      return info == null
+          ? trf('当前订阅「{0}」未提供流量数据，刷新订阅后显示；流量按该订阅全部节点算', [name])
+          : trf('流量口径：{0}（该订阅全部节点，以该订阅用量为准）', [name]);
+    }
+    return info == null
+        ? tr('未拉到流量数据，刷新订阅后显示；流量按全部节点算')
+        : tr('流量口径：全部节点（限流按全部节点流量算，以面板用量为准）');
+  }
+
+  /// 限流状态行文案（0.1.95）：口径跟随当前订阅后，第三方
+  /// 订阅超量不能再写“面板可能已停用”（不是自家面板），
+  /// 改中性说法；主订阅保持原文案（与我的页同口径）。
+  String? _trafficLimitNoteText(HomeTrafficInfo traffic) {
+    final text = trafficLimitText(traffic.userinfo);
+    if (text == null || traffic.isPrimary) return text;
+    if (trafficLimitStatus(traffic.userinfo) == TrafficLimitStatus.exceeded) {
+      return tr('已超量：该订阅可能已停用，节点连不上时请联系管理员');
+    }
+    return text;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final nodesState = ref.watch(nodesProvider);
-    // TUN/系统代理开关变化要刷新双关状态文案（0.1.88）。
-    ref.watch(settingsProvider);
+    // 0.1.95 前台峰值：只 select 首页真正显示的字段——原来
+    // watch 整个 nodesProvider，节点页测速时每个延迟更新都
+    // 把（哪怕不在前台的）首页整页重建一遍。选中节点只取
+    // 名字/延迟/失败/key，六卡取 homeTraffic（值相等，
+    // 见 HomeTrafficInfo.==）。
+    final nodesView = ref.watch(
+      nodesProvider.select((s) {
+        final node = s.selectedNode;
+        return (
+          nodeName: node?.name,
+          latencyMs: node?.latencyMs,
+          latencyFailed: node?.latencyFailed ?? false,
+          nodeKey: node?.dedupKey,
+          traffic: s.homeTraffic,
+        );
+      }),
+    );
+    // TUN/系统代理开关变化要刷新双关状态文案（0.1.88）；
+    // 只 select 这三个开关，其余设置变化不重建首页。
+    ref.watch(
+      settingsProvider.select(
+        (s) => (tun: s.tun, macosTun: s.macosTun, systemProxy: s.systemProxy),
+      ),
+    );
     final modeState = ref.watch(routingModeProvider);
     final remoteState = ref.watch(remoteConfigProvider);
     final announcements = ref.watch(announcementsProvider);
     final announcementList = announcements.valueOrNull;
-    final info = nodesState.userinfo;
-    final currentNode = nodesState.selectedNode;
+    // 六卡口径（0.1.95）：跟随当前选中节点所属订阅，不再
+    // 只认主订阅；关主订阅用第三方时显示第三方的
+    // 已用/总量/剩余/到期，口径格与小字标注订阅名。
+    final traffic = nodesView.traffic;
+    final info = traffic.userinfo;
+    final currentNodeName = nodesView.nodeName;
     final egress = ref.watch(egressCheckProvider);
     final switching =
         _status == CoreStatus.starting ||
@@ -891,18 +972,22 @@ class _HomePageState extends ConsumerState<HomePage> {
                     child: ListTile(
                       leading: AppIcon(icon: AppIcons.globe),
                       title: Text(
-                        currentNode == null
+                        currentNodeName == null
                             ? tr('当前节点：未选择')
-                            : trf('当前节点：{0}', [currentNode.name]),
+                            : trf('当前节点：{0}', [currentNodeName]),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        _currentNodeSubtitle(currentNode),
+                        _currentNodeSubtitle(
+                          hasNode: currentNodeName != null,
+                          latencyMs: nodesView.latencyMs,
+                          latencyFailed: nodesView.latencyFailed,
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: currentNode == null
+                      trailing: currentNodeName == null
                           ? TextButton(
                               onPressed: widget.onGoToMe,
                               child: Text(tr('去订阅')),
@@ -931,7 +1016,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       leading: AppIcon(icon: AppIcons.globe),
                       title: Text(tr('当前出口')),
                       subtitle: Text(
-                        _egressSubtitle(egress, currentNode?.dedupKey),
+                        _egressSubtitle(egress, nodesView.nodeKey),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -944,7 +1029,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ),
               ),
               SizedBox(height: AppTokens.spacingMd),
-              // 实时速率 + 流量三格（userinfo 头，中转口径）。
+              // 实时速率 + 流量三格（当前节点所属订阅的
+              // userinfo 头，0.1.95 起跟随当前订阅）。
               // 格子之间留 8px 缝隙（问题 8），不改卡片高度与内容。
               Row(
                 children: [
@@ -978,7 +1064,10 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ),
                   SizedBox(width: AppTokens.spacingXs),
                   Expanded(
-                    child: _StatCell(label: tr('流量口径'), value: tr('全部节点')),
+                    child: _StatCell(
+                      label: tr('流量口径'),
+                      value: _caliberCellValue(traffic),
+                    ),
                   ),
                   SizedBox(width: AppTokens.spacingXs),
                   Expanded(
@@ -992,18 +1081,16 @@ class _HomePageState extends ConsumerState<HomePage> {
               ),
               SizedBox(height: 4),
               Text(
-                info == null
-                    ? tr('未拉到流量数据，刷新订阅后显示；流量按全部节点算')
-                    : tr('流量口径：全部节点（限流按全部节点流量算，以面板用量为准）'),
+                _caliberNoteText(traffic),
                 style: theme.textTheme.bodySmall,
                 textAlign: TextAlign.center,
               ),
               // 限流状态行（切片 8）：只在接近限额 / 已超量时出现，
-              // 文案与我的页订阅卡片同一套口径。
-              if (trafficLimitText(info) != null) ...[
+              // 按当前口径订阅的 userinfo 判断（0.1.95）。
+              if (_trafficLimitNoteText(traffic) != null) ...[
                 SizedBox(height: 4),
                 Text(
-                  trafficLimitText(info)!,
+                  _trafficLimitNoteText(traffic)!,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color:
                         trafficLimitStatus(info) == TrafficLimitStatus.exceeded
@@ -1614,7 +1701,13 @@ class _StatCell extends StatelessWidget {
     );
     // 点按墨水要包在 GlassCard 里面：GlassCard 的底色 DecoratedBox
     // 会盖住外面的 InkWell（见当前节点行的注释）。
+    // 0.1.95 前台峰值：六卡走平面玻璃面（同款半透明面/边框/
+    // 高光/阴影，不挂 BackdropFilter）。卡下只有平滑渐变，
+    // 观感接近；原来六卡＋当前节点/出口卡＋分段＋顶/底栏
+    // 共十余层背景模糊，速率/时长每秒刷新与页面切换时
+    // 逐层重采样。当前节点/出口卡与悬浮 chrome 仍是真玻璃。
     return GlassCard(
+      flat: true,
       height: _HomePageState._statCellHeight,
       child: onTap == null
           ? content

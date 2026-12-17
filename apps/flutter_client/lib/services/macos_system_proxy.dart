@@ -68,7 +68,7 @@ Future<bool> setMacosSystemProxy(
           username: creds?.username,
           password: creds?.password,
         )
-      : await svc.disable();
+      : await svc.disable(port: lan.port);
   if (result != MacosProxyResult.ok) {
     await settings.setSystemProxy(prev);
     syncMacosSystemProxyPreference(ref);
@@ -90,7 +90,7 @@ Future<bool> clearMacosSystemProxyResidual(
 }) async {
   if (!Platform.isMacOS) return true;
   final svc = service ?? await _service();
-  final result = await svc.disable();
+  final result = await svc.disable(port: ref.read(lanProxyProvider).port);
   if (result != MacosProxyResult.ok) return false;
   await ref.read(settingsProvider.notifier).setSystemProxy(false);
   syncMacosSystemProxyPreference(ref);
@@ -120,7 +120,7 @@ Future<MacosProxyResult> uninstallMacosHelper(
     await core.stop();
   }
   final svc = service ?? await _service();
-  await svc.disable();
+  await svc.disable(port: ref.read(lanProxyProvider).port);
   await svc.restoreDns();
   return svc.uninstallHelper();
 }

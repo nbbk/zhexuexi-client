@@ -42,6 +42,15 @@ import 'widgets/app_shell.dart';
 import 'widgets/dismiss_keyboard.dart';
 import 'l10n/l10n.dart';
 
+/// 图片缓存上限（0.1.95 内存）：字节数与条数双限。
+/// 界面里真正常驻的图只有大开关四层 Logo（各 512 解码、
+/// 合计约 4MiB）＋导航栏 Logo（128 解码）＋分应用代理图标
+/// （80 解码、每张约 25KiB）；16MiB / 100 条足够，
+/// 超出按 LRU 淘汰、需要时重新解码（已限宽，开销小）。
+/// 默认值是 100MiB / 1000 条，桌面挂后台时白占内存。
+const int imageCacheMaximumSizeBytes = 16 << 20;
+const int imageCacheMaximumSize = 100;
+
 /// 哲学系客户端入口（阶段 0：只搭架子 + 最小验证，未接真实面板/节点）。
 ///
 /// 四个 tab：首页（大开关）/ 节点 / 我的 / 设置。
@@ -63,10 +72,11 @@ import 'l10n/l10n.dart';
 /// 之后每次访问只剩 NoClassDefFoundError。
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 0.1.94 性能/内存：图片缓存上限收紧（默认 100MB），
-  // Logo 等大图已限宽解码，32MB 足够；桌面挂后台与安卓
-  // 切后台时内存占用更低。
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 32 << 20;
+  // 0.1.94 性能/内存：图片缓存上限收紧（默认 100MB）；
+  // 0.1.95 再收到 16MB＋100 条（口径见上面两个常量）。
+  PaintingBinding.instance.imageCache
+    ..maximumSizeBytes = imageCacheMaximumSizeBytes
+    ..maximumSize = imageCacheMaximumSize;
   // Windows 单实例（0.1.29）：第二份进程在初始化核心/窗口之前就退出，
   // 并唤醒已有实例的窗口（显示＋聚焦）；锁随进程退出自动释放，
   // 更新流程的 exit(0) 与托盘“完全退出”都不受影响。
@@ -255,7 +265,16 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
               ? await clearWindowsSystemProxyResidual(ref)
               : await clearMacosSystemProxyResidual(ref);
         }
-        core.appendDiagnosticLog(trf('托盘系统代理切换: 点击前 核心={0} 偏好={1} 已应用={2} 目标={3} 执行后核心={4} 结果={5}', [statusBefore.name, preference ? tr('开') : tr('关'), applied == null ? tr('未知') : (applied ? tr('开') : tr('关')), next ? tr('开') : tr('关'), core.status.name, success ? tr('成功') : tr('失败')]));
+        core.appendDiagnosticLog(
+          trf('托盘系统代理切换: 点击前 核心={0} 偏好={1} 已应用={2} 目标={3} 执行后核心={4} 结果={5}', [
+            statusBefore.name,
+            preference ? tr('开') : tr('关'),
+            applied == null ? tr('未知') : (applied ? tr('开') : tr('关')),
+            next ? tr('开') : tr('关'),
+            core.status.name,
+            success ? tr('成功') : tr('失败'),
+          ]),
+        );
         if (!success) await tray.showWindow();
         _syncTrayState();
       });
@@ -290,7 +309,15 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
           ok = core.status == CoreStatus.started;
           if (!ok) await tray.showWindow();
         }
-        core.appendDiagnosticLog(trf('托盘 TUN 切换: 点击前 核心={0} 偏好={1} 目标={2} 执行后核心={3} 结果={4}', [statusBefore.name, prev ? tr('开') : tr('关'), next ? tr('开') : tr('关'), core.status.name, ok ? tr('成功') : tr('失败')]));
+        core.appendDiagnosticLog(
+          trf('托盘 TUN 切换: 点击前 核心={0} 偏好={1} 目标={2} 执行后核心={3} 结果={4}', [
+            statusBefore.name,
+            prev ? tr('开') : tr('关'),
+            next ? tr('开') : tr('关'),
+            core.status.name,
+            ok ? tr('成功') : tr('失败'),
+          ]),
+        );
         _syncTrayState();
       });
       tray.onCopyEnv = () async {
@@ -392,7 +419,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
             await ref
                 .read(coreServiceProvider)
                 .shutdownForExit()
-                .timeout(const Duration(seconds: 12));
+                .timeout(const Duration(seconds: 30));
           } catch (_) {
             // 收尾失败不拦退出；系统代理遗留靠下次启动自愈。
           }
@@ -625,8 +652,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     );
     return [
       for (final node in favorites)
-        if (SingboxConfigBuilder.selectorTagForNode(state.nodes, node) !=
-            null)
+        if (SingboxConfigBuilder.selectorTagForNode(state.nodes, node) != null)
           TrayNodeItem(
             index: state.nodes.indexOf(node),
             name: node.name,

@@ -316,6 +316,11 @@ void main() {
       expect(find.text('com.tencent.mm'), findsOneWidget);
       expect(appRow('YouTube'), findsOneWidget);
       expect(appRow('示例应用'), findsOneWidget);
+      // 0.1.95 内存：应用图标 cacheWidth 限 80 解码
+      // （显示 40 逻辑像素），不按原图全尺寸占内存。
+      final icon = tester.widget<Image>(find.byType(Image));
+      expect(icon.image, isA<ResizeImage>());
+      expect((icon.image as ResizeImage).width, 80);
 
       await tester.enterText(find.byType(TextField), '微信');
       await tester.pump();

@@ -23,44 +23,43 @@ enum NodeProtocol {
 
 extension NodeProtocolLabel on NodeProtocol {
   String get label => switch (this) {
-        NodeProtocol.vless => 'VLESS',
-        NodeProtocol.vmess => 'VMess',
-        NodeProtocol.trojan => 'Trojan',
-        NodeProtocol.shadowsocks => 'SS',
-        NodeProtocol.hysteria2 => 'Hysteria2',
-        NodeProtocol.tuic => 'TUIC',
-        NodeProtocol.anytls => 'AnyTLS',
-        NodeProtocol.socks5 => 'SOCKS5',
-        NodeProtocol.unknown => tr('未知'),
-      };
+    NodeProtocol.vless => 'VLESS',
+    NodeProtocol.vmess => 'VMess',
+    NodeProtocol.trojan => 'Trojan',
+    NodeProtocol.shadowsocks => 'SS',
+    NodeProtocol.hysteria2 => 'Hysteria2',
+    NodeProtocol.tuic => 'TUIC',
+    NodeProtocol.anytls => 'AnyTLS',
+    NodeProtocol.socks5 => 'SOCKS5',
+    NodeProtocol.unknown => tr('未知'),
+  };
 
   /// 圆圈里的协议简称：最多 3 个字符，放得进 44px 圆圈、不折行、
   /// 不溢出（全名太长，Hysteria2/SOCKS5 会溢出圆圈）。全名在
   /// 详情页里显示（见 node_detail_page.dart）。
   String get shortLabel => switch (this) {
-        NodeProtocol.vless => 'VL',
-        NodeProtocol.vmess => 'VM',
-        NodeProtocol.trojan => 'TR',
-        NodeProtocol.shadowsocks => 'SS',
-        NodeProtocol.hysteria2 => 'HY2',
-        NodeProtocol.tuic => 'TU',
-        NodeProtocol.anytls => 'AT',
-        NodeProtocol.socks5 => 'SK',
-        NodeProtocol.unknown => '?',
-      };
+    NodeProtocol.vless => 'VL',
+    NodeProtocol.vmess => 'VM',
+    NodeProtocol.trojan => 'TR',
+    NodeProtocol.shadowsocks => 'SS',
+    NodeProtocol.hysteria2 => 'HY2',
+    NodeProtocol.tuic => 'TU',
+    NodeProtocol.anytls => 'AT',
+    NodeProtocol.socks5 => 'SK',
+    NodeProtocol.unknown => '?',
+  };
 
-  static NodeProtocol fromString(String value) => switch (value
-      .toLowerCase()) {
-        'vless' => NodeProtocol.vless,
-        'vmess' => NodeProtocol.vmess,
-        'trojan' => NodeProtocol.trojan,
-        'ss' || 'shadowsocks' => NodeProtocol.shadowsocks,
-        'hysteria2' || 'hy2' => NodeProtocol.hysteria2,
-        'tuic' => NodeProtocol.tuic,
-        'anytls' => NodeProtocol.anytls,
-        'socks' || 'socks5' => NodeProtocol.socks5,
-        _ => NodeProtocol.unknown,
-      };
+  static NodeProtocol fromString(String value) => switch (value.toLowerCase()) {
+    'vless' => NodeProtocol.vless,
+    'vmess' => NodeProtocol.vmess,
+    'trojan' => NodeProtocol.trojan,
+    'ss' || 'shadowsocks' => NodeProtocol.shadowsocks,
+    'hysteria2' || 'hy2' => NodeProtocol.hysteria2,
+    'tuic' => NodeProtocol.tuic,
+    'anytls' => NodeProtocol.anytls,
+    'socks' || 'socks5' => NodeProtocol.socks5,
+    _ => NodeProtocol.unknown,
+  };
 }
 
 /// 节点来源：中转节点走中转机，直连节点直连落地。
@@ -215,21 +214,25 @@ class Node {
 
   /// 去重键：节点内容相同即同一条（名字不同也算同一条，去重只看内容，
   /// 不看名字与订阅来源）。多订阅合并时内容相同的只留第一条。
-  String get dedupKey => [
-        protocol.name,
-        address,
-        port.toString(),
-        uuidOrPassword ?? '',
-        sni ?? '',
-        transport,
-        wsPath ?? '',
-        method ?? '',
-        realityPublicKey ?? '',
-        flow ?? '',
-        username ?? '',
-        alpn ?? '',
-        congestionControl ?? '',
-      ].join('|');
+  /// 0.1.95 性能：参与拼键的字段全是 final，键算一次缓存住
+  /// （late final）——原来是 getter，每次读都拼一遍 13 个字段；
+  /// 节点页每行 select 要扫全部节点的键、结构签名要拼全部
+  /// 节点的键、收藏哈希也要读键，94 个节点时一帧拼上千遍。
+  late final String dedupKey = [
+    protocol.name,
+    address,
+    port.toString(),
+    uuidOrPassword ?? '',
+    sni ?? '',
+    transport,
+    wsPath ?? '',
+    method ?? '',
+    realityPublicKey ?? '',
+    flow ?? '',
+    username ?? '',
+    alpn ?? '',
+    congestionControl ?? '',
+  ].join('|');
 
   /// 测速延迟（毫秒）；null 表示未测速。
   ///

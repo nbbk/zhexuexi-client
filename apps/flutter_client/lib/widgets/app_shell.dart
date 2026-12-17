@@ -23,6 +23,13 @@ import '../l10n/l10n.dart';
 /// 包住 [IndexedStack]），四个页各自不再包背景——背景不可能再不一致；
 /// 渐变本身的颜色不动，以现在的节点/设置页为准。
 ///
+/// 内存（0.1.95）：tab 懒构建——没访问过的 tab 只占一个
+/// [SizedBox.shrink] 占位，不建页面（节点/我的/设置三页的
+/// element/render 树与玻璃层冷启动时都不存在）；访问后留在
+/// [IndexedStack] 里保留状态（滚动位置、展开分组等不丢）。
+/// 非选中 tab 包 [TickerMode]（enabled: false）停动画
+/// （大开关呼吸、公告跑马灯），切回来自动续。
+///
 /// 0.1.63 液态玻璃（修 0.1.62 的布局）：
 /// - 窄屏顶栏不再由壳提供：各 tab 页自己画 pinned
 ///   [LiquidGlassSliverAppBar]（玻璃背景放 flexibleSpace，内容在视口里
@@ -52,6 +59,11 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _tabIndex = 0;
 
+  /// 已访问过的 tab（0.1.95 懒构建）：只有这些 tab 才真正建页面，
+  /// 没访问的在 [IndexedStack] 里只占占位；访问后不移除，
+  /// 状态（滚动位置、展开分组、搜索词等）切走再回来保留。
+  final Set<int> _visitedTabs = {0};
+
   /// 四个 tab 的导航项（底部栏与左侧栏共用同一份定义，
   /// 图标与文案不各写一份）。
   static List<({IconData icon, String label})> get _tabs => [
@@ -61,16 +73,51 @@ class _AppShellState extends State<AppShell> {
     (icon: AppIcons.settings, label: tr('设置')),
   ];
 
-  void _setTab(int index) => setState(() => _tabIndex = index);
+  void _setTab(int index) => setState(() {
+    _tabIndex = index;
+    _visitedTabs.add(index);
+  });
+
+  /// 已建 tab 页面的 widget 实例缓存（0.1.95 前台峰值）：
+  /// 壳每次 setState（切 tab）若都新建四个页面 widget，
+  /// IndexedStack 里每个已访问页都会跟着整页 build 一遍
+  /// （首页/节点页 build 都不轻，切一次页全页重建＋玻璃
+  /// 重栅格）。缓存同一实例后，TickerMode 开关变化只重建
+  /// 壳与包装层，页面 element 因 widget 同一性短路、不再
+  /// build；页面内部状态与 provider 监听照常更新。
+  final Map<int, Widget> _pageCache = {};
+  String? _pageCacheAppName;
+
+  /// 第 [index] 个 tab 的页面（只在已访问时才调用，见 [_visitedTabs]）。
+  Widget _page(int index) {
+    // 品牌名变了（远程配置下发）缓存作废，页面标题跟着换。
+    if (_pageCacheAppName != widget.appName) {
+      _pageCache.clear();
+      _pageCacheAppName = widget.appName;
+    }
+    return _pageCache.putIfAbsent(
+      index,
+      () => switch (index) {
+        0 => HomePage(onGoToMe: () => _setTab(2), appName: widget.appName),
+        1 => NodesPage(appName: widget.appName),
+        2 => MePage(appName: widget.appName),
+        _ => SettingsPage(appName: widget.appName),
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= AppTokens.navBreakpoint;
+    // 0.1.95 懒构建：未访问 tab 用占位（不建页面、零树开销），
+    // 已访问的保留在 IndexedStack 里保状态；非选中 tab 的
+    // TickerMode 关掉，呼吸/跑马灯等动画停转不空耗。
     final pages = <Widget>[
-      HomePage(onGoToMe: () => _setTab(2), appName: widget.appName),
-      NodesPage(appName: widget.appName),
-      MePage(appName: widget.appName),
-      SettingsPage(appName: widget.appName),
+      for (var i = 0; i < _tabs.length; i++)
+        if (_visitedTabs.contains(i))
+          TickerMode(enabled: i == _tabIndex, child: _page(i))
+        else
+          const SizedBox.shrink(),
     ];
     // 0.1.27：背景只在壳里画一次——宽屏与窄屏两套 Scaffold 共用
     // 同一个 body，包在这里两套都覆盖；四个页各自的 GlassBackground
@@ -96,13 +143,16 @@ class _AppShellState extends State<AppShell> {
                     vertical: AppTokens.spacingSm,
                   ),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      AppTokens.radiusMedium,
-                    ),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMedium),
                     child: Image.asset(
                       'assets/logo/logo.png',
                       width: 40,
                       height: 40,
+                      // 0.1.95 内存：资产 1600×1600 全尺寸解码占
+                      // 约 9.8MiB（RGBA）＋同量级 GPU 纹理，显示
+                      // 只有 40 逻辑像素；限宽 128 解码（DPR 3
+                      // 下 120 物理像素仍够清晰），降到约 64KiB。
+                      cacheWidth: 128,
                     ),
                   ),
                 ),

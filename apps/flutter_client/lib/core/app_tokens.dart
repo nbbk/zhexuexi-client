@@ -40,8 +40,12 @@ class AppTokens {
   /// 滚动时按行复用、不量高。
   static const double nodeRowHeight = 64;
 
-  /// 节点列表缓存区：可视区外多留 500px，减少滚动白屏。
-  static const double listCacheExtent = 500;
+  /// 节点列表缓存区：可视区外多留 250px（Flutter 默认值）。
+  /// 0.1.95 由 500 收紧：每行是一张玻璃卡（BackdropFilter），
+  /// 500px 等于可视区外再多建约 16 行（上下各 8 行），展开
+  /// 分组那一帧要多建/布局这些行；250px 上下各约 4 行，
+  /// 行高固定、构建便宜，滚动不白屏，展开更快、内存更低。
+  static const double listCacheExtent = 250;
 
   /// 延迟数字的绿色（成功态）：主题 token 里没有绿色，这里按亮度各取
   /// 一个两端都可读的绿——白天 #157347（白底约 5.9:1），夜晚
@@ -49,8 +53,8 @@ class AppTokens {
   /// 别各写一对（会漂移）。
   static Color latencyOkColor(Brightness brightness) =>
       brightness == Brightness.dark
-          ? const Color(0xFF4ADE80)
-          : const Color(0xFF157347);
+      ? const Color(0xFF4ADE80)
+      : const Color(0xFF157347);
 }
 
 /// 图标尺寸档（Lucide 24px 网格、2px 线、圆角端点）。

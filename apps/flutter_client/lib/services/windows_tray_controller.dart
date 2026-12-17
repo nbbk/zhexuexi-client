@@ -307,7 +307,7 @@ class DesktopTrayController with WindowListener, TrayListener {
     TrayIconOps? trayOps,
     bool Function()? isWindows,
     bool Function()? isMacOS,
-    this.quitTimeout = const Duration(seconds: 15),
+    this.quitTimeout = const Duration(seconds: 30),
     void Function(int code)? exitProcess,
   }) : _policy = policy ?? TrayClosePolicy(),
        _windowOps = windowOps ?? _RealWindowOps(),

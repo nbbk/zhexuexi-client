@@ -21,14 +21,11 @@ class FavoriteRecord {
     required this.favoritedAt,
   });
 
-  factory FavoriteRecord.fromJson(Map<String, dynamic> json) =>
-      FavoriteRecord(
-        subscriptionId: json['sub'] as String?,
-        keyHash: json['key'] as String? ?? '',
-        favoritedAt: DateTime.fromMillisecondsSinceEpoch(
-          json['at'] as int? ?? 0,
-        ),
-      );
+  factory FavoriteRecord.fromJson(Map<String, dynamic> json) => FavoriteRecord(
+    subscriptionId: json['sub'] as String?,
+    keyHash: json['key'] as String? ?? '',
+    favoritedAt: DateTime.fromMillisecondsSinceEpoch(json['at'] as int? ?? 0),
+  );
 
   /// 节点来自哪个订阅（收藏当时那条的订阅 id；单节点为
   /// `single_nodes`，老数据/无来源为 null）。
@@ -52,8 +49,16 @@ class FavoriteRecord {
 /// 节点的收藏身份哈希：认原始键（本地编辑改了地址/端口后
 /// [Node.originDedupKey] 还指着订阅原文那条，收藏不丢；
 /// 改名不进去重键，天然不受影响）。
-String favoriteKeyHash(Node node) =>
-    sha256.convert(utf8.encode(node.originDedupKey ?? node.dedupKey)).toString();
+/// 0.1.95 性能：按节点实例缓存（[Expando] 弱引用，节点被
+/// 刷新换掉后缓存自动释放）——原来每读一次算一次 SHA-256，
+/// 节点页每行星标 select、整页收藏组匹配都要逐节点算，
+/// 94 个节点一帧算上百遍；节点的键字段全是 final，
+/// 同一实例哈希恒定，缓存不改变结果。
+final Expando<String> _favoriteKeyHashCache = Expando<String>();
+
+String favoriteKeyHash(Node node) => _favoriteKeyHashCache[node] ??= sha256
+    .convert(utf8.encode(node.originDedupKey ?? node.dedupKey))
+    .toString();
 
 /// 节点当前是不是收藏（任一记录订阅＋哈希对上，或纯哈希
 /// 对上——兜底口径与 [matchFavoriteNodes] 一致，星标显示
@@ -69,10 +74,7 @@ bool isFavoriteNode(List<FavoriteRecord> records, Node node) {
 /// 节点换了来源订阅顶上来时仍认）。同一节点只出现一次；
 /// 记录对应的节点当前不在列表里（订阅删节点/停用/拉取
 /// 失败）时跳过显示、记录保留，节点回来自动恢复。
-List<Node> matchFavoriteNodes(
-  List<FavoriteRecord> records,
-  List<Node> nodes,
-) {
+List<Node> matchFavoriteNodes(List<FavoriteRecord> records, List<Node> nodes) {
   final hashes = {for (final node in nodes) node: favoriteKeyHash(node)};
   final used = <Node>{};
   final out = <Node>[];
@@ -155,9 +157,7 @@ class FavoriteStore {
 }
 
 /// 全项目共用一个实例（可注入 fake prefs 做测试）。
-final favoriteStoreProvider = Provider<FavoriteStore>(
-  (ref) => FavoriteStore(),
-);
+final favoriteStoreProvider = Provider<FavoriteStore>((ref) => FavoriteStore());
 
 /// 收藏状态：记录列表（顺序即收藏组内顺序，新收藏在后）。
 /// 启动时异步读落盘，读到之前为空（收藏组晚一帧出现，

@@ -271,6 +271,23 @@ class MacosSystemProxyService {
     return services;
   }
 
+  /// 解析 `-listallnetworkservices` 输出（含停用服务，去 `*`
+  /// 前缀，0.1.95）：恢复/自愈要扫全部服务——接管时启用的
+  /// 服务后来被停用，只扫启用服务会漏恢复，重新启用后残留
+  /// 指向死端口。enable 仍只设启用服务。
+  @visibleForTesting
+  static List<String> parseAllNetworkServices(String output) {
+    final lines = output.split('\n');
+    final services = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty) continue;
+      if (i == 0 && line.contains('denotes')) continue;
+      services.add(line.startsWith('*') ? line.substring(1).trim() : line);
+    }
+    return services;
+  }
+
   /// 解析 `-getwebproxy` 等输出（Enabled/Server/Port/Authenticated Proxy Enabled）。
   @visibleForTesting
   static MacosProxyEntry parseProxyEntry(String output) {
@@ -470,18 +487,56 @@ class MacosSystemProxyService {
     return MacosProxyResult.failed;
   }
 
-  Future<List<String>> _services() async {
+  Future<List<String>> _services({bool includeDisabled = false}) async {
     final r = await _ns(['-listallnetworkservices']);
     if (r.exitCode != 0) {
       _logCommandFailure('networksetup -listallnetworkservices', r);
       return const [];
     }
-    return parseNetworkServices(r.stdout as String);
+    return includeDisabled
+        ? parseAllNetworkServices(r.stdout as String)
+        : parseNetworkServices(r.stdout as String);
   }
+
+  /// 自家写过的端口集（0.1.95）：本次端口＋当前 mixedPort＋
+  /// 上次已应用端口。恢复/自愈只认这些端口的回环条目为自家
+  /// 残留，其余回环端口是 Clash 等其它应用的，不动。
+  static Set<int> _oursPorts(int? port) => {
+    if (port != null && port > 0) port,
+    if (CsSettingsStorage().mixedPort > 0) CsSettingsStorage().mixedPort,
+    if (CsSettingsStorage().systemProxyAppliedPort > 0)
+      CsSettingsStorage().systemProxyAppliedPort,
+  };
+
+  static bool _isLoopback(String server) =>
+      server == '127.0.0.1' || server == 'localhost' || server == '::1';
+
+  /// 条目是不是自家写的（回环＋自家端口，不看开关：关着的
+  /// 残留地址也要恢复原样）。
+  static bool _isOurs(MacosProxyEntry entry, Set<int> oursPorts) =>
+      _isLoopback(entry.server) && oursPorts.contains(entry.port);
+
+  /// 条目是不是别人新写的（与 Clash 共存判定，0.1.95）：
+  /// 有地址、不是自家的、也不是备份里的原值——恢复时别
+  /// 覆盖对方的新设置。
+  static bool _isForeign(
+    MacosProxyEntry entry,
+    MacosProxyEntry? backupEntry,
+    Set<int> oursPorts,
+  ) =>
+      entry.server.isNotEmpty &&
+      !_isOurs(entry, oursPorts) &&
+      !(backupEntry != null &&
+          entry.server == backupEntry.server &&
+          entry.port == backupEntry.port);
 
   // enable/disable 串行锁：崩溃恢复与新一轮 enable 不交错，
   // 防把本应用自己的设置备份成“原设置”。
-  Future<void> _chain = Future.value();
+  // 串行锁必须是静态的（0.1.95）：服务实例在各调用点现建
+  // （插件/应用层/守卫各一份），实例锁互不相干，核心崩溃的
+  // 异步恢复与看门狗重启的 enable 能交错、把自家设置备份成
+  // 原设置或恢复覆盖新设置。
+  static Future<void> _chain = Future.value();
   Future<MacosProxyResult> _serialized(Future<MacosProxyResult> Function() op) {
     final run = _chain.then((_) => op());
     _chain = run.then((_) {}, onError: (_) {});
@@ -1075,35 +1130,27 @@ exit 0
   }) => _serialized(() async {
     final services = await _services();
     if (services.isEmpty) return MacosProxyResult.failed;
-    final reuseBackup =
-        CsSettingsStorage().systemProxyActive && await _backupFile.exists();
+    // 已有可解析备份就复用，不看标志（0.1.95）：崩溃落在写
+    // 备份与置标志之间、或启动自愈恢复失败（授权取消）时，
+    // 标志为 false 但备份在、系统代理还指向自家端口；此时
+    // 重新备份会把自家残留存成「原设置」，之后每次恢复都
+    // 还原到死端口、Chrome 永远无反应。备份损坏才重新备份。
+    Map<String, dynamic>? existingBackup;
+    if (await _backupFile.exists()) {
+      try {
+        existingBackup =
+            jsonDecode(await _backupFile.readAsString())
+                as Map<String, dynamic>;
+      } catch (_) {
+        existingBackup = null;
+      }
+    }
+    final reuseBackup = existingBackup != null;
     if (!reuseBackup) {
       final backup = <String, Map<String, dynamic>>{};
       for (final service in services) {
-        final perKind = <String, dynamic>{};
-        for (final kind in _kinds) {
-          final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
-          if (r.exitCode != 0) {
-            _logCommandFailure(
-              'networksetup -get${commandInfix(kind)}proxy（备份读取）',
-              r,
-            );
-            return MacosProxyResult.failed;
-          }
-          perKind[kind] = parseProxyEntry(r.stdout as String).toJson();
-        }
-        final pac = await _ns(['-getautoproxyurl', service]);
-        if (pac.exitCode == 0) {
-          final parsed = parseAutoProxy(pac.stdout as String);
-          perKind['autoproxy'] = {'url': parsed.url, 'enabled': parsed.enabled};
-        }
-        // bypass 原清单一并备份（0.1.89）：enable 写默认私网
-        // 绕过清单，disable 按备份恢复；旧备份没有这一键时
-        // disable 不动 bypass（兼容 0.1.88 及以前的备份）。
-        final bypass = await _ns(['-getproxybypassdomains', service]);
-        if (bypass.exitCode == 0) {
-          perKind['bypass'] = parseBypassDomains(bypass.stdout as String);
-        }
+        final perKind = await _readServiceBackup(service, oursPort: port);
+        if (perKind == null) return MacosProxyResult.failed;
         backup[service] = perKind;
       }
       await io.Directory(storageDir).create(recursive: true);
@@ -1117,19 +1164,24 @@ exit 0
     );
     final batch = await _runBatch(commands, '设置系统代理需要管理员授权');
     var result = batch.result;
-    // 回读核对第一个服务真生效（防命令成功但设置没落地的假运行）。
+    // 回读核对全部启用服务真生效（0.1.95：此前只看第一个
+    // 服务，其余服务没落地也报成功，Chrome 走的服务可能
+    // 没被接管或留着旧值）。
     if (result == MacosProxyResult.ok) {
-      final r = await _ns(['-getwebproxy', services.first]);
-      final entry = parseProxyEntry(r.stdout as String);
-      if (!(r.exitCode == 0 &&
-          entry.enabled &&
-          entry.server == '127.0.0.1' &&
-          entry.port == port)) {
-        _log(
-          '系统代理回读核对不过：enabled=${entry.enabled} '
-          'server=${entry.server} port=${entry.port}，期望 127.0.0.1:$port',
-        );
-        result = MacosProxyResult.failed;
+      for (final service in services) {
+        final r = await _ns(['-getwebproxy', service]);
+        final entry = parseProxyEntry(r.stdout as String);
+        if (!(r.exitCode == 0 &&
+            entry.enabled &&
+            entry.server == '127.0.0.1' &&
+            entry.port == port)) {
+          _log(
+            '系统代理回读核对不过（$service）：enabled=${entry.enabled} '
+            'server=${entry.server} port=${entry.port}，期望 127.0.0.1:$port',
+          );
+          result = MacosProxyResult.failed;
+          break;
+        }
       }
     }
     if (result != MacosProxyResult.ok) {
@@ -1145,26 +1197,59 @@ exit 0
             if (await _backupFile.exists()) await _backupFile.delete();
           } catch (_) {}
           CsSettingsStorage().systemProxyActive = false;
+          CsSettingsStorage().systemProxyAppliedPort = 0;
         }
         return result;
       }
-      final rollback = await _disableLocked();
+      final rollback = await _disableLocked(port: port);
       if (rollback != MacosProxyResult.ok) {
         // 回滚没成：保留备份并置标志，下次启动/停止再自愈。
         CsSettingsStorage().systemProxyActive = true;
+        CsSettingsStorage().systemProxyAppliedPort = port;
       }
       return result;
     }
     CsSettingsStorage().systemProxyActive = true;
+    CsSettingsStorage().systemProxyAppliedPort = port;
     return MacosProxyResult.ok;
   });
 
-  /// 关闭系统代理：有备份按备份恢复；无备份只关指向本机回环的条目
-  /// （本应用残留），不动用户原有代理。失败保留备份与标志供下次自愈。
-  Future<MacosProxyResult> disable() => _serialized(_disableLocked);
+  /// 关闭系统代理（0.1.95 共存口径）：扫全部网络服务（含
+  /// 停用的）∪备份里的服务；有备份按备份恢复，但恢复前核
+  /// 当前值——当前已是别人新写的（Clash 接管：回环其它端口
+  /// 或其它地址）就不动那一项，不覆盖对方设置；无备份/备份
+  /// 损坏只清指向自家端口的残留，不清 Clash 的回环代理。
+  /// 失败保留备份与标志供下次自愈；成功后回读确认无自家
+  /// 残留才删备份清标志。
+  Future<MacosProxyResult> disable({int? port}) =>
+      _serialized(() => _disableLocked(port: port));
 
-  Future<MacosProxyResult> _disableLocked() async {
+  /// 残留自愈（0.1.95，与 Windows healResidual 同口径）：
+  /// 标志/备份在、或任一服务仍指向自家端口（标志与备份都
+  /// 丢了的残留）才恢复；三者皆无不动系统设置、不弹窗。
+  Future<MacosProxyResult> healResidual({int? port}) async {
+    if (CsSettingsStorage().systemProxyActive || await hasBackup()) {
+      return disable(port: port);
+    }
+    final oursPorts = _oursPorts(port);
+    final services = await _services(includeDisabled: true);
+    for (final service in services) {
+      for (final kind in _kinds) {
+        final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
+        if (r.exitCode != 0) continue;
+        final entry = parseProxyEntry(r.stdout as String);
+        if (entry.enabled && _isOurs(entry, oursPorts)) {
+          return disable(port: port);
+        }
+      }
+    }
+    return MacosProxyResult.ok;
+  }
+
+  Future<MacosProxyResult> _disableLocked({int? port}) async {
+    final oursPorts = _oursPorts(port);
     Map<String, dynamic>? backup;
+    var backupCorrupt = false;
     if (await _backupFile.exists()) {
       try {
         backup =
@@ -1172,79 +1257,138 @@ exit 0
                 as Map<String, dynamic>;
       } catch (_) {
         backup = null;
+        backupCorrupt = true;
       }
     }
-    final services = await _services();
-    if (services.isEmpty) return MacosProxyResult.failed;
+    final listed = await _services(includeDisabled: true);
+    if (listed.isEmpty) return MacosProxyResult.failed;
+    // 备份里有、列表里已没有的服务（被删除）残留随服务一起
+    // 没了，不阻塞恢复；列表里停用的服务要恢复（见
+    // parseAllNetworkServices）。
+    final services = listed;
     final commands = <List<String>>[];
     var readFailed = false;
     for (final service in services) {
       final perKind = backup?[service] as Map<String, dynamic>?;
       for (final kind in _kinds) {
+        final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
+        if (r.exitCode != 0) {
+          _logCommandFailure(
+            'networksetup -get${commandInfix(kind)}proxy（恢复读取）',
+            r,
+          );
+          readFailed = true;
+          continue;
+        }
+        final current = parseProxyEntry(r.stdout as String);
         final raw = perKind?[kind] as Map<String, dynamic>?;
         if (raw != null) {
-          commands.addAll(
-            restoreProxyArgs(kind, service, MacosProxyEntry.fromJson(raw)),
-          );
-        } else {
-          // 无备份记录：只清本应用残留（指向回环），其余不动。
-          final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
-          if (r.exitCode != 0) {
-            _logCommandFailure(
-              'networksetup -get${commandInfix(kind)}proxy（恢复读取）',
-              r,
-            );
-            readFailed = true;
+          final original = MacosProxyEntry.fromJson(raw);
+          if (_isForeign(current, original, oursPorts)) {
+            // Clash 等已接管这一项：不覆盖对方新设置。
             continue;
           }
-          final entry = parseProxyEntry(r.stdout as String);
-          if (entry.enabled &&
-              (entry.server == '127.0.0.1' || entry.server == 'localhost')) {
-            commands.add([
-              '-set${commandInfix(kind)}proxystate',
-              service,
-              'off',
-            ]);
+          final alreadyOriginal =
+              current.enabled == original.enabled &&
+              current.server == original.server &&
+              current.port == original.port &&
+              current.authenticated == original.authenticated &&
+              current.username == original.username;
+          if (!alreadyOriginal) {
+            commands.addAll(restoreProxyArgs(kind, service, original));
+          }
+        } else if (current.enabled && _isOurs(current, oursPorts)) {
+          // 无备份记录：只清自家端口残留，Clash 的回环代理不动。
+          commands.add([
+            '-set${commandInfix(kind)}proxystate',
+            service,
+            'off',
+          ]);
+        }
+      }
+      // bypass 恢复：备份里有这一键、且当前清单是自家写的
+      // 默认清单（或已等于原清单）才恢复；别人改过的清单不动。
+      // 旧备份没有这一键就不动（兼容 0.1.88 及以前）。
+      final bypassRaw = perKind?['bypass'];
+      if (bypassRaw is List) {
+        final original = [
+          for (final d in bypassRaw)
+            if (d is String) d,
+        ];
+        final r = await _ns(['-getproxybypassdomains', service]);
+        if (r.exitCode != 0) {
+          readFailed = true;
+        } else {
+          final current = parseBypassDomains(r.stdout as String);
+          bool sameSet(List<String> a, List<String> b) =>
+              a.length == b.length && a.toSet().containsAll(b);
+          if (sameSet(current, defaultBypassDomains) &&
+              !sameSet(current, original)) {
+            commands.add(bypassArgs(service, original));
           }
         }
       }
-      // bypass 恢复（0.1.89）：备份里有这一键才恢复（含空
-      // 清单写空字符串清掉）；旧备份没有这一键就不动，
-      // 不把用户原有绕过清单误清。
-      final bypassRaw = perKind?['bypass'];
-      if (bypassRaw is List) {
-        commands.add(
-          bypassArgs(service, [
-            for (final d in bypassRaw)
-              if (d is String) d,
-          ]),
-        );
-      }
+      // PAC 恢复：enable 只关 PAC 不改 URL。当前 PAC 已被
+      // 别人打开（Clash/用户新设）就不动；当前关着才按备份
+      // 还原 URL 与开关。
       final pacRaw = perKind?['autoproxy'] as Map<String, dynamic>?;
       if (pacRaw != null) {
-        final url = pacRaw['url'] as String? ?? '';
-        if (url.isNotEmpty) {
-          commands.add(['-setautoproxyurl', service, url]);
+        final r = await _ns(['-getautoproxyurl', service]);
+        if (r.exitCode != 0) {
+          readFailed = true;
+        } else {
+          final current = parseAutoProxy(r.stdout as String);
+          final originalUrl = pacRaw['url'] as String? ?? '';
+          final originalEnabled = pacRaw['enabled'] == true;
+          final foreignPac =
+              current.enabled &&
+              !(originalEnabled && current.url == originalUrl);
+          if (!foreignPac) {
+            if (originalUrl.isNotEmpty && current.url != originalUrl) {
+              commands.add(['-setautoproxyurl', service, originalUrl]);
+            }
+            if (current.enabled != originalEnabled) {
+              commands.add([
+                '-setautoproxystate',
+                service,
+                originalEnabled ? 'on' : 'off',
+              ]);
+            }
+          }
         }
-        commands.add([
-          '-setautoproxystate',
-          service,
-          pacRaw['enabled'] == true ? 'on' : 'off',
-        ]);
       }
     }
     final batch = await _runBatch(commands, '恢复系统代理需要管理员授权');
-    if (readFailed && batch.result == MacosProxyResult.ok) {
+    if (batch.result != MacosProxyResult.ok) return batch.result;
+    if (readFailed) {
       // 有条目读不出来没核对到：保留备份与标志，下次再自愈。
       return MacosProxyResult.failed;
     }
-    if (batch.result == MacosProxyResult.ok) {
-      try {
-        if (await _backupFile.exists()) await _backupFile.delete();
-      } catch (_) {}
-      CsSettingsStorage().systemProxyActive = false;
+    // 回读确认：任一服务仍有启用的自家端口条目就是没恢复
+    // 干净（命令报成功但没落地），保留备份与标志重试。
+    for (final service in services) {
+      for (final kind in _kinds) {
+        final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
+        if (r.exitCode != 0) continue;
+        final entry = parseProxyEntry(r.stdout as String);
+        if (entry.enabled && _isOurs(entry, oursPorts)) {
+          _log(
+            '系统代理恢复后仍有残留（$service $kind '
+            '${entry.server}:${entry.port}），保留备份待重试',
+          );
+          return MacosProxyResult.failed;
+        }
+      }
     }
-    return batch.result;
+    try {
+      if (await _backupFile.exists()) await _backupFile.delete();
+    } catch (_) {}
+    if (backupCorrupt) {
+      _log('系统代理备份损坏，已按自家端口残留清理口径恢复');
+    }
+    CsSettingsStorage().systemProxyActive = false;
+    CsSettingsStorage().systemProxyAppliedPort = 0;
+    return MacosProxyResult.ok;
   }
 
   /// enable 的整批写命令（enable 与守卫修复共用）：关 PAC、
@@ -1281,8 +1425,12 @@ exit 0
 
   /// 读一个服务的全部原设置（三种代理＋PAC＋bypass）成
   /// 备份 JSON 片段；任一代理条目读失败返回 null。
-  Future<Map<String, dynamic>?> _readServiceBackup(String service) async {
+  Future<Map<String, dynamic>?> _readServiceBackup(
+    String service, {
+    int? oursPort,
+  }) async {
     final perKind = <String, dynamic>{};
+    final oursPorts = _oursPorts(oursPort);
     for (final kind in _kinds) {
       final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
       if (r.exitCode != 0) {
@@ -1292,7 +1440,13 @@ exit 0
         );
         return null;
       }
-      perKind[kind] = parseProxyEntry(r.stdout as String).toJson();
+      final entry = parseProxyEntry(r.stdout as String);
+      // 当前值就是自家残留（备份丢了/损坏后重新接管）时，
+      // 原设置按「无代理」记，绝不把死端口备份成原设置
+      // （0.1.95）；Clash 的回环其它端口照常备份、恢复时还它。
+      perKind[kind] = _isOurs(entry, oursPorts)
+          ? const MacosProxyEntry(enabled: false).toJson()
+          : entry.toJson();
     }
     final pac = await _ns(['-getautoproxyurl', service]);
     if (pac.exitCode == 0) {
@@ -1301,7 +1455,14 @@ exit 0
     }
     final bypass = await _ns(['-getproxybypassdomains', service]);
     if (bypass.exitCode == 0) {
-      perKind['bypass'] = parseBypassDomains(bypass.stdout as String);
+      final domains = parseBypassDomains(bypass.stdout as String);
+      // 当前清单恰是自家默认清单：多半是残留，原清单按空记，
+      // 恢复时清掉自家清单而不是把它当原设置留着。
+      perKind['bypass'] =
+          domains.length == defaultBypassDomains.length &&
+              domains.toSet().containsAll(defaultBypassDomains)
+          ? <String>[]
+          : domains;
     }
     return perKind;
   }
@@ -1335,29 +1496,41 @@ exit 0
         out = (result: MacosProxyResult.failed, repaired: false);
         return MacosProxyResult.failed;
       }
-      var needs = false;
+      // 逐服务判定（0.1.95 共存）：偏离接管状态才修；当前
+      // 已是别人新写的启用代理（Clash 接管）跳过该服务，
+      // 守卫不跟对方抢系统代理（60 秒周期校验此前会把
+      // Clash 的设置反复抢回自家端口）。
+      final oursPorts = _oursPorts(port);
+      final toRepair = <String>[];
       for (final service in services) {
         final web = await _ns(['-getwebproxy', service]);
         final bypass = await _ns(['-getproxybypassdomains', service]);
         if (web.exitCode != 0 || bypass.exitCode != 0) {
-          needs = true;
-          break;
+          toRepair.add(service);
+          continue;
+        }
+        final entry = parseProxyEntry(web.stdout as String);
+        if (entry.enabled &&
+            entry.server.isNotEmpty &&
+            !_isOurs(entry, oursPorts)) {
+          continue;
         }
         if (serviceNeedsRepair(
-          parseProxyEntry(web.stdout as String),
+          entry,
           parseBypassDomains(bypass.stdout as String),
           port,
         )) {
-          needs = true;
-          break;
+          toRepair.add(service);
         }
       }
-      if (!needs) {
+      if (toRepair.isEmpty) {
         out = (result: MacosProxyResult.ok, repaired: false);
         return MacosProxyResult.ok;
       }
       // 备份合并：已有备份的服务保留原备份（不把接管状态
-      // 备份成原设置）；新服务先备份它当前设置再覆盖。
+      // 备份成原设置）；新服务先备份它当前设置再覆盖，备份
+      // 读取带自家残留净化（备份损坏时同理，不把自家端口
+      // 存成原设置）。
       Map<String, dynamic> backup = {};
       if (await _backupFile.exists()) {
         try {
@@ -1368,9 +1541,9 @@ exit 0
           backup = {};
         }
       }
-      for (final service in services) {
+      for (final service in toRepair) {
         if (backup.containsKey(service)) continue;
-        final perKind = await _readServiceBackup(service);
+        final perKind = await _readServiceBackup(service, oursPort: port);
         if (perKind == null) {
           out = (result: MacosProxyResult.failed, repaired: false);
           return MacosProxyResult.failed;
@@ -1381,7 +1554,7 @@ exit 0
       await _backupFile.writeAsString(jsonEncode(backup));
       final batch = await _runBatch(
         _enableCommands(
-          services,
+          toRepair,
           port: port,
           username: username,
           password: password,
@@ -1390,6 +1563,7 @@ exit 0
       );
       if (batch.result == MacosProxyResult.ok) {
         CsSettingsStorage().systemProxyActive = true;
+        CsSettingsStorage().systemProxyAppliedPort = port;
       }
       out = (
         result: batch.result,
@@ -1414,81 +1588,160 @@ exit 0
       _serialized(() async {
         final services = await _services();
         if (services.isEmpty) return MacosProxyResult.failed;
-        if (!await _dnsBackupFile.exists()) {
-          final backup = <String, dynamic>{};
+        Map<String, dynamic>? backup;
+        if (await _dnsBackupFile.exists()) {
+          try {
+            backup =
+                jsonDecode(await _dnsBackupFile.readAsString())
+                    as Map<String, dynamic>;
+          } catch (_) {
+            backup = null;
+          }
+        }
+        if (backup == null) {
+          backup = <String, dynamic>{};
           for (final service in services) {
             final r = await _ns(['-getdnsservers', service]);
             if (r.exitCode != 0) {
               _logCommandFailure('networksetup -getdnsservers（备份读取）', r);
               return MacosProxyResult.failed;
             }
-            backup[service] = parseDnsServers(r.stdout as String);
+            final current = parseDnsServers(r.stdout as String);
+            // 当前已是隧道 DNS 残留（备份丢了/损坏）：原值按
+            // DHCP 空清单记，绝不把隧道地址备份成原值，
+            // 否则恢复永远还原到死隧道、解析全断（0.1.95）。
+            backup[service] =
+                current.length == 1 && current.first == tunDnsServer
+                ? <String>[]
+                : current;
           }
           await io.Directory(storageDir).create(recursive: true);
           await _dnsBackupFile.writeAsString(jsonEncode(backup));
         }
-        final batch = await _runBatch([
-          for (final service in services) dnsArgs(service, [server]),
-        ], '设置 DNS 需要管理员授权');
+        // 共存（0.1.95）：已有备份说明此前已接管；某服务当前
+        // DNS 已被别人改成非隧道、非原值的新值（Clash 等）
+        // 就跳过该服务，守卫不抢对方 DNS。
+        final commands = <List<String>>[];
+        for (final service in services) {
+          final r = await _ns(['-getdnsservers', service]);
+          if (r.exitCode == 0) {
+            final current = parseDnsServers(r.stdout as String);
+            final raw = backup[service];
+            final original = raw is List
+                ? [for (final d in raw) if (d is String) d]
+                : const <String>[];
+            bool sameList(List<String> a, List<String> b) =>
+                a.length == b.length &&
+                List.generate(a.length, (i) => a[i] == b[i]).every((e) => e);
+            if (current.isNotEmpty &&
+                !current.contains(server) &&
+                !sameList(current, original)) {
+              continue;
+            }
+            if (sameList(current, [server])) continue;
+          }
+          commands.add(dnsArgs(service, [server]));
+        }
+        if (commands.isEmpty) return MacosProxyResult.ok;
+        final batch = await _runBatch(commands, '设置 DNS 需要管理员授权');
         return batch.result;
       });
 
-  /// 恢复 DNS 原设置（0.1.89）：按备份逐服务写回（空清单
-  /// 写 empty 回 DHCP）；无备份直接 ok 不动系统设置。
-  /// 失败保留备份供下次自愈。
+  /// 恢复 DNS 原设置（0.1.95 共存口径）：扫全部服务（含
+  /// 停用的）；按备份恢复前核当前值——当前含隧道地址或
+  /// 等于原值才恢复，别人新写的 DNS 不动。无备份/备份损坏
+  /// 时扫残留：DNS 恰为隧道地址的服务清回 DHCP，不留死
+  /// 隧道解析。失败保留备份供下次自愈。
   Future<MacosProxyResult> restoreDns() => _serialized(() async {
-    if (!await _dnsBackupFile.exists()) return MacosProxyResult.ok;
-    Map<String, dynamic> backup;
-    try {
-      backup =
-          jsonDecode(await _dnsBackupFile.readAsString())
-              as Map<String, dynamic>;
-    } catch (_) {
-      return MacosProxyResult.failed;
+    Map<String, dynamic>? backup;
+    if (await _dnsBackupFile.exists()) {
+      try {
+        backup =
+            jsonDecode(await _dnsBackupFile.readAsString())
+                as Map<String, dynamic>;
+      } catch (_) {
+        backup = null;
+      }
     }
-    final services = await _services();
+    final services = await _services(includeDisabled: true);
     if (services.isEmpty) return MacosProxyResult.failed;
     final commands = <List<String>>[];
+    var readFailed = false;
     for (final service in services) {
-      final raw = backup[service];
+      final r = await _ns(['-getdnsservers', service]);
+      if (r.exitCode != 0) {
+        _logCommandFailure('networksetup -getdnsservers（恢复读取）', r);
+        readFailed = true;
+        continue;
+      }
+      final current = parseDnsServers(r.stdout as String);
+      final raw = backup?[service];
       if (raw is List) {
-        commands.add(
-          dnsArgs(service, [
-            for (final d in raw)
-              if (d is String) d,
-          ]),
-        );
+        final original = [
+          for (final d in raw)
+            if (d is String) d,
+        ];
+        bool sameList(List<String> a, List<String> b) =>
+            a.length == b.length &&
+            List.generate(a.length, (i) => a[i] == b[i]).every((e) => e);
+        if (sameList(current, original)) continue;
+        // 当前既不含隧道地址、也不是原值：别人新写的，不动。
+        if (!current.contains(tunDnsServer)) continue;
+        commands.add(dnsArgs(service, original));
+      } else if (current.length == 1 && current.first == tunDnsServer) {
+        commands.add(dnsArgs(service, const []));
       }
     }
     final batch = await _runBatch(commands, '恢复 DNS 需要管理员授权');
-    if (batch.result == MacosProxyResult.ok) {
-      try {
-        await _dnsBackupFile.delete();
-      } catch (_) {}
+    if (batch.result != MacosProxyResult.ok) return batch.result;
+    if (readFailed) return MacosProxyResult.failed;
+    // 回读确认无隧道 DNS 残留（恰为隧道地址形态）。
+    for (final service in services) {
+      final r = await _ns(['-getdnsservers', service]);
+      if (r.exitCode != 0) continue;
+      final current = parseDnsServers(r.stdout as String);
+      if (current.length == 1 && current.first == tunDnsServer) {
+        _log('DNS 恢复后仍指向隧道（$service），保留备份待重试');
+        return MacosProxyResult.failed;
+      }
     }
-    return batch.result;
+    try {
+      if (await _dnsBackupFile.exists()) await _dnsBackupFile.delete();
+    } catch (_) {}
+    return MacosProxyResult.ok;
   });
 
-  /// 系统代理是否正指向本机 mixed 端口（托盘勾选回读用，
-  /// 0.1.89）：看第一个网络服务的 web 代理真实状态，
-  /// 不看偏好/标志。
+  /// 系统代理是否正指向本机 mixed 端口（托盘勾选回读用）：
+  /// 任一启用服务的 web 代理指向自家端口即算已应用
+  /// （0.1.95：此前只看第一个服务，Chrome 走的服务残留
+  /// 时勾选与残留判定都漏）。
   Future<bool> isApplied(int port) async {
     final services = await _services();
-    if (services.isEmpty) return false;
-    final r = await _ns(['-getwebproxy', services.first]);
-    if (r.exitCode != 0) return false;
-    final entry = parseProxyEntry(r.stdout as String);
-    return entry.enabled && entry.server == '127.0.0.1' && entry.port == port;
+    for (final service in services) {
+      final r = await _ns(['-getwebproxy', service]);
+      if (r.exitCode != 0) continue;
+      final entry = parseProxyEntry(r.stdout as String);
+      if (entry.enabled && _isLoopback(entry.server) && entry.port == port) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  /// 第一个网络服务的 DNS 是否正指向 [server]（守卫校验
-  /// 用，0.1.89）：读不到按没指向处理，守卫会重写。
+  /// 全部启用服务的 DNS 是否都指向 [server]（守卫校验用）：
+  /// 任一没指向就返回 false，守卫重写（共存跳过在
+  /// backupAndSetDns 内判定）。
   Future<bool> dnsPointsTo(String server) async {
     final services = await _services();
     if (services.isEmpty) return false;
-    final r = await _ns(['-getdnsservers', services.first]);
-    if (r.exitCode != 0) return false;
-    return parseDnsServers(r.stdout as String).contains(server);
+    for (final service in services) {
+      final r = await _ns(['-getdnsservers', service]);
+      if (r.exitCode != 0) return false;
+      if (!parseDnsServers(r.stdout as String).contains(server)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// root 核心运行前配置字段白名单校验（0.1.89，纯函数

@@ -61,7 +61,11 @@ import '../../core/platform_support.dart';
 /// 失败数、测速进度、提示文案），单个节点的延迟变化不触发整页重建——
 /// 延迟由行自己 select（见 [_NodeRow]），只重建该行。
 /// 列表是 CustomScrollView + SliverFixedExtentList（行高固定 64，
-/// cacheExtent 500），行按内容 key 复用。
+/// cacheExtent 250，见 [AppTokens.listCacheExtent]），只建
+/// 可视区＋缓存区的行（94 个节点也只建约 20 行），行按内容
+/// key 复用。入场逐项淡入只做前 12 行（0.1.95）：原来延时
+/// 是序号×80ms 不封顶，第 30 行要等 2.4 秒、第 93 行 7.4 秒
+/// 才显形，滚动时满屏空白行慢慢冒出来，看着像在加载列表。
 class NodesPage extends ConsumerStatefulWidget {
   const NodesPage({super.key, required this.appName});
 
@@ -667,7 +671,6 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     required bool directFallback,
   }) {
     // ignore: lines_longer_than_80_chars
-    // ignore: lines_longer_than_80_chars
     final modes = tr('测速走核心的真实端到端拨测（代理延迟）；开关关着时 Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。');
     if (testedAt == null) return modes;
     final kind = speedKind ?? LatencyKind.proxy;
@@ -1194,7 +1197,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
           child: filtered.isEmpty
               ? Center(child: Text(tr('没有符合条件的节点')))
               : CustomScrollView(
-                  // 列表缓存区 500px，滚动少白屏；结构签名作 key，
+                  // 列表缓存区 250px（0.1.95 收紧，见 AppTokens
+                  // .listCacheExtent）；结构签名作 key，
                   // 节点集合变化时列表整体重建。
                   key: ValueKey(structureKeys),
                   scrollCacheExtent: ScrollCacheExtent.pixels(
@@ -1238,10 +1242,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     // 收藏记录匹配，顺序按收藏先后；没有收藏命中就不显示
     // 收藏组。原订阅分组顺序与折叠口径一字不动，收藏节点
     // 在原组保留原位带星标。
-    final favorites = matchFavoriteNodes(
-      ref.read(favoritesProvider),
-      nodes,
-    );
+    final favorites = matchFavoriteNodes(ref.read(favoritesProvider), nodes);
     return [
       if (favorites.isNotEmpty)
         ..._buildGroupSlivers(
@@ -1336,9 +1337,12 @@ class _NodesPageState extends ConsumerState<NodesPage> {
             final node = nodes[index];
             return _StaggeredFadeInRow(
               key: ValueKey(node.dedupKey),
-              // 首次入场逐项间隔 80ms（只首次：行按 key 复用，
-              // 刷新时没变过的行不重播）。
-              delay: AppMotion.stagger * index,
+              // 首次入场逐项间隔 80ms，只做前 12 行（约一屏）；
+              // 12 行之后延时为零、直接显示（0.1.95：原来序号
+              // ×80ms 不封顶，深处行滚动到时还要等几秒才显形，
+              // 就是“点开全部有加载过程”的主因）。行按 key
+              // 复用，刷新时没变过的行不重播。
+              delay: index < 12 ? AppMotion.stagger * index : Duration.zero,
               // 减弱动态时不做入场动画、也不建延迟定时器
               //（initState 里读不到 MediaQuery，定时器由父级开关）。
               animate: !AppMotion.animationsDisabled(context),
@@ -1612,7 +1616,14 @@ class _NodeRow extends ConsumerWidget {
     final testingAll = live?.testingAll ?? false;
     final theme = Theme.of(context);
     final primary = theme.colorScheme.primary;
+    // 0.1.95 前台峰值：节点行走平面玻璃面（同款半透明面/边框/
+    // 高光/阴影，不挂 BackdropFilter）。行下只有平滑渐变，
+    // 模糊后还是渐变、观感接近；原来可视区＋缓存区约 20 行
+    // 每行一次背景拷贝＋blur＋饱和，滚动/展开时逐帧重采样，
+    // Intel 核显上 CPU/GPU 瞬时拉满。顶栏/底栏/弹窗等悬浮
+    // chrome 仍是真玻璃。
     return GlassCard(
+      flat: true,
       margin: const EdgeInsets.symmetric(
         horizontal: AppTokens.spacingMd,
         vertical: 4,
@@ -2027,7 +2038,6 @@ class _LatencyChip extends ConsumerWidget {
               ? trf('{0}测的延迟（已过期），点一下重测', [_staleAgoText(latencyAt)])
               : latencyFromGroupHistory
               // ignore: lines_longer_than_80_chars
-              // ignore: lines_longer_than_80_chars
               ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点', [_staleAgoText(latencyAt)])
               : latencyKind == LatencyKind.direct
               ? tr('直连延迟：开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟')
@@ -2064,9 +2074,11 @@ class _LatencyChip extends ConsumerWidget {
   }
 }
 
-/// 首次入场逐项淡入上滑（250ms/项，间隔 80ms）：行按内容 key 复用，
-/// 没变过的行不重播，刷新时不整列表闪一下；新行出现时播一次。
-/// 减弱动态时不做入场动画，直接显示。
+/// 首次入场逐项淡入上滑（250ms/项，间隔 80ms，只前 12 行，
+/// 见调用处）：行按内容 key 复用，没变过的行不重播，刷新时
+/// 不整列表闪一下；新行出现时播一次。延时为零的行（12 行
+/// 之后）与减弱动态时不包动画组件、直接显示，少两个隐式
+/// 动画控制器/行。
 class _StaggeredFadeInRow extends StatefulWidget {
   const _StaggeredFadeInRow({
     super.key,
@@ -2091,6 +2103,12 @@ class _StaggeredFadeInRow extends StatefulWidget {
 class _StaggeredFadeInRowState extends State<_StaggeredFadeInRow> {
   bool _visible = false;
 
+  /// 入场动画已播完（0.1.95 前台峰值）：播完就撤掉
+  /// AnimatedOpacity/AnimatedSlide 直接显示行本身——
+  /// opacity<1 的层每帧都要离屏合成，动画结束还挂着
+  /// 等于滚动时每行多一层；撤掉后行是普通平面面。
+  bool _settled = false;
+
   @override
   void initState() {
     super.initState();
@@ -2105,13 +2123,21 @@ class _StaggeredFadeInRowState extends State<_StaggeredFadeInRow> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.animate || AppMotion.animationsDisabled(context)) {
+    if (!widget.animate ||
+        widget.delay == Duration.zero ||
+        _settled ||
+        AppMotion.animationsDisabled(context)) {
       return widget.child;
     }
     return AnimatedOpacity(
       opacity: _visible ? 1 : 0,
       duration: AppMotion.list,
       curve: Curves.easeOut,
+      onEnd: () {
+        if (mounted && _visible && !_settled) {
+          setState(() => _settled = true);
+        }
+      },
       child: AnimatedSlide(
         offset: _visible ? Offset.zero : const Offset(0, 0.12),
         duration: AppMotion.list,

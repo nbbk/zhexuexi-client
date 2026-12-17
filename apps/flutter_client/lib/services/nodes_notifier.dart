@@ -155,7 +155,8 @@ class NodesState {
 
   /// 多订阅：每条订阅的摘要（流量/到期/节点数/报错），管理页按这个
   /// 列表显示各订阅的情况；没有 userinfo 头的订阅对应项为 null，
-  /// 界面显示“—”。[userinfo] 仍是主订阅那一份（首页/我的页继续用）。
+  /// 界面显示“—”。[userinfo] 仍是主订阅那一份（我的页继续用）；
+  /// 首页六卡改走 [homeTraffic]，跟随当前选中节点所属订阅。
   final List<SubscriptionSummary> subscriptionSummaries;
 
   /// 正在单个测速的节点（按内容 key 认行；null 表示没有在测的单节点）。
@@ -189,6 +190,109 @@ class NodesState {
       if (node.name == defaultName) return node;
     }
     return null;
+  }
+
+  /// 首页六卡的流量口径（0.1.95）：跟随当前选中节点所属订阅，
+  /// 不再只认主订阅——关掉主订阅、只用第三方订阅时，第三方
+  /// 订阅的 userinfo（已用/总量/剩余/到期）照常显示。
+  ///
+  /// 判定顺序：
+  /// - 有选中节点：按节点 [Node.subscriptionId] 在
+  ///   [subscriptionSummaries] 里找所属订阅，显示那一条的
+  ///   userinfo；该订阅没给 userinfo 头就为 null（界面显示
+  ///   “—”），绝不拿主订阅的数字冒充当前订阅的；
+  /// - 选中手动添加的单节点：没有订阅流量，userinfo 为 null，
+  ///   [HomeTrafficInfo.isManual] 为 true，界面写明原因；
+  /// - 没有选中节点（无节点/还没拉到）：有主订阅显示主订阅，
+  ///   没有主订阅（或主订阅停用）显示第一条启用且有
+  ///   userinfo 的订阅，再没有就第一条启用的；全停用为 null；
+  /// - 摘要为空（旧状态/未绑定）：回落 [userinfo]（主订阅那
+  ///   一份），与改口径前一致。
+  HomeTrafficInfo get homeTraffic {
+    final enabled = subscriptionSummaries.where((s) => s.enabled).toList();
+    final multiple = enabled.length > 1;
+    HomeTrafficInfo fromSummary(SubscriptionSummary summary) => HomeTrafficInfo(
+      userinfo: summary.userinfo ?? (summary.isPrimary ? userinfo : null),
+      subscriptionName: subscriptionDisplayName(
+        summary.name,
+        isPrimary: summary.isPrimary,
+      ),
+      isPrimary: summary.isPrimary,
+      multipleEnabled: multiple,
+    );
+    final node = selectedNode;
+    if (node != null) {
+      final id = node.subscriptionId?.trim();
+      if (id == SingleNodeStore.singleNodesId) {
+        return HomeTrafficInfo(
+          subscriptionName: subscriptionDisplayName(
+            SingleNodeStore.singleNodesName,
+            isPrimary: false,
+          ),
+          isManual: true,
+          multipleEnabled: multiple,
+        );
+      }
+      if (id != null && id.isNotEmpty) {
+        for (final summary in subscriptionSummaries) {
+          if (summary.id != id) continue;
+          // 订阅已停用但节点还在（旧状态残留）：不显示它的
+          // 旧流量数字，只标注订阅名。
+          if (!summary.enabled) {
+            return HomeTrafficInfo(
+              subscriptionName: subscriptionDisplayName(
+                summary.name,
+                isPrimary: summary.isPrimary,
+              ),
+              isPrimary: summary.isPrimary,
+              multipleEnabled: multiple,
+            );
+          }
+          return fromSummary(summary);
+        }
+        // 摘要里没有这条（单节点之外的未知来源）：只认名字，
+        // 主订阅 id 才回落主订阅 userinfo，其余不编数据。
+        final isPrimary = id == SubscriptionEntry.primaryId;
+        final name = node.subscriptionName?.trim();
+        return HomeTrafficInfo(
+          userinfo: isPrimary ? userinfo : null,
+          subscriptionName: subscriptionDisplayName(
+            (name != null && name.isNotEmpty) ? name : id,
+            isPrimary: isPrimary,
+          ),
+          isPrimary: isPrimary,
+          multipleEnabled: multiple,
+        );
+      }
+      // 节点没打订阅来源：摘要为空时是旧口径（主订阅）；
+      // 有摘要时按订阅名唯一匹配，匹配不到按无流量数据处理，
+      // 不拿主订阅数字冒充。
+      if (subscriptionSummaries.isEmpty) {
+        return HomeTrafficInfo(userinfo: userinfo, isPrimary: true);
+      }
+      final name = node.subscriptionName?.trim();
+      if (name != null && name.isNotEmpty) {
+        final matches = enabled.where((s) => s.name == name).toList();
+        if (matches.length == 1) return fromSummary(matches.single);
+      }
+      return HomeTrafficInfo(
+        subscriptionName: (name != null && name.isNotEmpty)
+            ? subscriptionDisplayName(name, isPrimary: false)
+            : null,
+        multipleEnabled: multiple,
+      );
+    }
+    if (subscriptionSummaries.isEmpty) {
+      return HomeTrafficInfo(userinfo: userinfo, isPrimary: true);
+    }
+    for (final summary in enabled) {
+      if (summary.isPrimary) return fromSummary(summary);
+    }
+    for (final summary in enabled) {
+      if (summary.userinfo != null) return fromSummary(summary);
+    }
+    if (enabled.isNotEmpty) return fromSummary(enabled.first);
+    return const HomeTrafficInfo();
   }
 
   static const _unset = Object();
@@ -265,6 +369,69 @@ class NodesState {
           : testingGroupKey as String?,
     );
   }
+}
+
+/// 首页六卡当前显示的流量口径（0.1.95，见 [NodesState.homeTraffic]）：
+/// 当前选中节点所属订阅的 userinfo＋订阅名，界面据此标注口径，
+/// 多订阅时用户看得出数字是哪条订阅的。
+class HomeTrafficInfo {
+  const HomeTrafficInfo({
+    this.userinfo,
+    this.subscriptionName,
+    this.isPrimary = false,
+    this.isManual = false,
+    this.multipleEnabled = false,
+  });
+
+  /// 当前口径订阅的流量与到期；该订阅没给 userinfo 头（或手动
+  /// 单节点、全停用）时为 null，界面对应格显示“—”。
+  final SubscriptionUserinfo? userinfo;
+
+  /// 当前口径订阅的显示名（系统默认名已走翻译）；旧口径/未绑定
+  /// 时为 null，界面保持原来的“全部节点”说法。
+  final String? subscriptionName;
+
+  /// 当前口径是不是主订阅。
+  final bool isPrimary;
+
+  /// 当前选中是手动添加的单节点（没有订阅流量数据）。
+  final bool isManual;
+
+  /// 启用的订阅不止一条（口径标注要写订阅名，不能只写全部节点）。
+  final bool multipleEnabled;
+
+  /// 是否要在口径格/小字里写订阅名：第三方/手动节点永远写，
+  /// 主订阅只在多订阅时写（单订阅保持原界面一字不动）。
+  bool get labelWithName =>
+      subscriptionName != null && (!isPrimary || multipleEnabled);
+
+  // 值相等：首页用 select 监听本对象，节点延迟等无关变化
+  // 不重建首页（0.1.95 前台峰值，见 home_page）。
+  @override
+  bool operator ==(Object other) =>
+      other is HomeTrafficInfo &&
+      other.userinfo?.upload == userinfo?.upload &&
+      other.userinfo?.download == userinfo?.download &&
+      other.userinfo?.total == userinfo?.total &&
+      other.userinfo?.expire == userinfo?.expire &&
+      (other.userinfo == null) == (userinfo == null) &&
+      other.subscriptionName == subscriptionName &&
+      other.isPrimary == isPrimary &&
+      other.isManual == isManual &&
+      other.multipleEnabled == multipleEnabled;
+
+  @override
+  int get hashCode => Object.hash(
+    userinfo?.upload,
+    userinfo?.download,
+    userinfo?.total,
+    userinfo?.expire,
+    userinfo == null,
+    subscriptionName,
+    isPrimary,
+    isManual,
+    multipleEnabled,
+  );
 }
 
 /// 一条订阅的拉取摘要（多订阅管理页按这个列表显示各订阅的
@@ -447,9 +614,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 才现拨，用放宽预算（第 1 次 10 秒、后面 5 秒，审查备选 C 只
   /// 用于补拨分支）——补拨的节点少，放宽不拖整批；预算仍 ≤16 位
   /// 毫秒上限（/delay 的 timeout 是 int16 毫秒）。
-  static const Duration _retestPoolFirstAttemptTimeout = Duration(
-    seconds: 10,
-  );
+  static const Duration _retestPoolFirstAttemptTimeout = Duration(seconds: 10);
   static const Duration _retestPoolAttemptTimeout = Duration(seconds: 5);
 
   /// 后台重测的间隔（DEV-PLAN §4.3 1-6：每 5 分钟，仅已连接时）。
@@ -505,9 +670,7 @@ class NodesNotifier extends Notifier<NodesState> {
         ? await testAllSpeeds()
         : await testGroupSpeeds(scopeKey, scopeNodes);
     if (!ok || !state.autoSelectEnabled) return;
-    final candidates = scopeNodes
-        .where((n) => n.latencyMs != null)
-        .toList();
+    final candidates = scopeNodes.where((n) => n.latencyMs != null).toList();
     if (candidates.isEmpty) return;
     candidates.sort(_compareByLatency);
     final best = candidates.first;
@@ -529,7 +692,12 @@ class NodesNotifier extends Notifier<NodesState> {
         : trf('（{0}组）', [subscriptionGroupTitle(state.nodes, scopeKey)]);
     await selectNode(
       best,
-      reason: trf('后台重测{0}：{1} 更快（{2}ms，当前 {3}），已自动切换', [scopeText, best.name, best.latencyMs, currentText]),
+      reason: trf('后台重测{0}：{1} 更快（{2}ms，当前 {3}），已自动切换', [
+        scopeText,
+        best.name,
+        best.latencyMs,
+        currentText,
+      ]),
       auto: true,
     );
   }
@@ -671,9 +839,7 @@ class NodesNotifier extends Notifier<NodesState> {
         final retried = await _retryPrimaryWithRemoteConfig(entry.url);
         if (retried != null) {
           _cachedResults[entry.id] = retried;
-          state = state.copyWith(
-            addressNotice: tr('订阅地址已变，已自动切换到新地址'),
-          );
+          state = state.copyWith(addressNotice: tr('订阅地址已变，已自动切换到新地址'));
           return;
         }
       }
@@ -745,8 +911,9 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 合并：按订阅顺序拼接（主订阅在前，手动加的按列表顺序）；
   /// 去重按节点内容（[Node.dedupKey]），内容相同的只留第一条；
   /// 手动加的单节点拼在最后（内容与订阅节点相同时订阅优先）。
-  /// [NodesState.userinfo] 仍是主订阅那一份（首页/我的页继续用，
-  /// 不改那两处）；各订阅的 userinfo 在 [subscriptionSummaries] 里。
+  /// [NodesState.userinfo] 仍是主订阅那一份（我的页继续用）；
+  /// 各订阅的 userinfo 在 [subscriptionSummaries] 里，首页六卡
+  /// 经 [NodesState.homeTraffic] 跟随当前节点所属订阅。
   /// 单节点不进 [subscriptionSummaries]（它不是订阅）。
   Future<void> _rebuildFromCache(
     List<SubscriptionEntry> entries,
@@ -834,7 +1001,7 @@ class NodesNotifier extends Notifier<NodesState> {
     final selected = stillThere
         ? prevSelected
         : await _restoreSelectedNodeName(nodes) ??
-            SingboxConfigBuilder.defaultNodeName(nodes);
+              SingboxConfigBuilder.defaultNodeName(nodes);
     if (anySuccess || singles.isNotEmpty) {
       state = NodesState(
         nodes: nodes,
@@ -891,10 +1058,11 @@ class NodesNotifier extends Notifier<NodesState> {
     for (final node in nodes) {
       if (node.latencyMs != null) continue;
       if (failedKeys.contains(node.dedupKey)) continue;
-      final result = saved[SpeedResultStore.keyFor(
-        subscriptionId: node.subscriptionId,
-        dedupKey: node.dedupKey,
-      )];
+      final result =
+          saved[SpeedResultStore.keyFor(
+            subscriptionId: node.subscriptionId,
+            dedupKey: node.dedupKey,
+          )];
       if (result == null) continue;
       node.latencyMs = result.latencyMs;
       node.latencyAt = result.measuredAt;
@@ -956,8 +1124,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 接口口径：就绪门等的是延迟接口真正能用，不只是 /version 通）。
   /// 重建后延迟接口在预算内没回来——不是节点的问题，不许按
   /// “核心没有响应”逐个标节点；整批只记这一句。
-  static String get probeRebuildFailureReason =>
-      tr('核心重建后延迟接口无响应，请稍后重试');
+  static String get probeRebuildFailureReason => tr('核心重建后延迟接口无响应，请稍后重试');
 
   /// 测速批开始前算 v6 探测能不能跑（0.1.47，P0；0.1.50 返回
   /// record：重建失败要和“不允许探测”区分开——重建失败是整批
@@ -997,9 +1164,7 @@ class NodesNotifier extends Notifier<NodesState> {
       // 档不要 v6，不探测）。选中节点不在列表里时按不允许处理。
       final selected = state.selectedNodeName == null
           ? null
-          : nodes
-                .where((n) => n.name == state.selectedNodeName)
-                .firstOrNull;
+          : nodes.where((n) => n.name == state.selectedNodeName).firstOrNull;
       if (selected?.egressIpVersion != EgressIpVersion.auto) {
         return (allowed: false, rebuildFailed: false);
       }
@@ -1012,14 +1177,9 @@ class NodesNotifier extends Notifier<NodesState> {
       return (allowed: false, rebuildFailed: false);
     }
     final core = ref.read(coreServiceProvider);
-    return switch (await core.rebuildConfigForProbe(
-      state.selectedNodeName,
-    )) {
+    return switch (await core.rebuildConfigForProbe(state.selectedNodeName)) {
       ProbeRebuildResult.ready => (allowed: true, rebuildFailed: false),
-      ProbeRebuildResult.notNeeded => (
-        allowed: false,
-        rebuildFailed: false,
-      ),
+      ProbeRebuildResult.notNeeded => (allowed: false, rebuildFailed: false),
       ProbeRebuildResult.apiNotBack => (allowed: false, rebuildFailed: true),
     };
   }
@@ -1215,8 +1375,7 @@ class NodesNotifier extends Notifier<NodesState> {
     }
     final record = stored[selected.dedupKey];
     final expected =
-        record != null &&
-            NodeIPv6EgressStore.isFresh(record, DateTime.now())
+        record != null && NodeIPv6EgressStore.isFresh(record, DateTime.now())
         ? record.status
         : NodeIPv6Egress.unknown;
     return core.lastSelectedNodeEgress == expected;
@@ -1271,13 +1430,15 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 落盘失败不影响选中本身（内存里的选中照常显示，下次选节点再写）。
   Future<void> _persistSelection(Node node) async {
     try {
-      await ref.read(selectedNodeStoreProvider).save(
-        SelectedNode(
-          subscriptionId: node.subscriptionId,
-          dedupKey: node.dedupKey,
-          name: node.name,
-        ),
-      );
+      await ref
+          .read(selectedNodeStoreProvider)
+          .save(
+            SelectedNode(
+              subscriptionId: node.subscriptionId,
+              dedupKey: node.dedupKey,
+              name: node.name,
+            ),
+          );
     } catch (_) {
       // 落盘失败不影响选中本身（见上）。
     }
@@ -1292,8 +1453,9 @@ class NodesNotifier extends Notifier<NodesState> {
   ) async {
     // 走 notifier 的 refresh：缓存与界面上的品牌/订阅地址一起换，
     // 不只换 service 里的缓存。
-    final configResult =
-        await ref.read(remoteConfigProvider.notifier).refresh();
+    final configResult = await ref
+        .read(remoteConfigProvider.notifier)
+        .refresh();
     final config = configResult.config;
     final oldBase = SubscriptionService.baseOf(oldUrl);
     final service = ref.read(subscriptionServiceProvider);
@@ -1446,10 +1608,7 @@ class NodesNotifier extends Notifier<NodesState> {
     Node node,
     Map<String, dynamic> editedFields,
   ) async {
-    final merged = {
-      ...NodeOverrideStore.fieldsOf(node),
-      ...editedFields,
-    };
+    final merged = {...NodeOverrideStore.fieldsOf(node), ...editedFields};
     final error = NodeOverrideStore.validateFields(merged);
     if (error != null) return error;
     final store = ref.read(nodeOverrideStoreProvider);
@@ -1506,10 +1665,11 @@ class NodesNotifier extends Notifier<NodesState> {
     }
     if (all.isEmpty) return nodes;
     return nodes.map((node) {
-      final fields = all[NodeOverrideStore.overrideKey(
-        subscriptionId: node.subscriptionId,
-        dedupKey: node.dedupKey,
-      )];
+      final fields =
+          all[NodeOverrideStore.overrideKey(
+            subscriptionId: node.subscriptionId,
+            dedupKey: node.dedupKey,
+          )];
       if (fields == null) return node;
       return NodeOverrideStore.applyTo(node, fields);
     }).toList();
@@ -2107,10 +2267,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 超时（[_speedTestTimeout]）、同样的进度更新；不同的是每节点
   /// 只做一次 TCP 握手（不预热、不重试——握手要么通要么不通），
   /// 结果标 [LatencyKind.direct]、不落盘（直连数不能当代理延迟用）。
-  Future<void> _testDirectBatch(
-    List<Node> targets,
-    List<Node> allNodes,
-  ) async {
+  Future<void> _testDirectBatch(List<Node> targets, List<Node> allNodes) async {
     var tested = 0;
     for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
       // 取消（0.1.49）：同 [_testNodeBatch]，批间停、在途的等回来。
@@ -2140,8 +2297,9 @@ class NodesNotifier extends Notifier<NodesState> {
     stopwatch.stop();
     if (ms == null) {
       node.latencyFailed = true;
-      node.latencyFailureReason =
-          stopwatch.elapsed >= _speedTestTimeout ? tr('超时不可达') : tr('连接失败');
+      node.latencyFailureReason = stopwatch.elapsed >= _speedTestTimeout
+          ? tr('超时不可达')
+          : tr('连接失败');
       return;
     }
     node.latencyMs = ms;
@@ -2189,9 +2347,7 @@ class NodesNotifier extends Notifier<NodesState> {
     final pool = await api.proxyDelayPool(
       tag,
       ClashApiClient.speedTestUrls,
-      timeout: retestBudget
-          ? _retestPoolAttemptTimeout
-          : _poolAttemptTimeout,
+      timeout: retestBudget ? _retestPoolAttemptTimeout : _poolAttemptTimeout,
       firstTimeout: retestBudget
           ? _retestPoolFirstAttemptTimeout
           : _poolFirstAttemptTimeout,
@@ -2327,9 +2483,7 @@ class NodesNotifier extends Notifier<NodesState> {
         .where(
           (n) => n.latencyMs != null && SpeedResultStore.isFresh(n.latencyAt),
         )
-        .where(
-          (n) => SingboxConfigBuilder.tagForNode(state.nodes, n) != null,
-        )
+        .where((n) => SingboxConfigBuilder.tagForNode(state.nodes, n) != null)
         .toList();
     if (candidates.isEmpty) {
       state = state.copyWith(
@@ -2348,7 +2502,14 @@ class NodesNotifier extends Notifier<NodesState> {
         : trf('在 {0} 组', [subscriptionGroupTitle(state.nodes, groupKey)]);
     // 口径按选上的节点走：直连测出来的就写直连延迟（0.1.31），
     // 别把直连数说成代理延迟。
-    final reason = trf('已选 {0}：延迟最低 {1}ms（{2}，{3}共测 {4} 个，{5} 个失败）', [best.name, best.latencyMs, best.latencyKind.label, scopeText, scopeNodes.length, failed]);
+    final reason = trf('已选 {0}：延迟最低 {1}ms（{2}，{3}共测 {4} 个，{5} 个失败）', [
+      best.name,
+      best.latencyMs,
+      best.latencyKind.label,
+      scopeText,
+      scopeNodes.length,
+      failed,
+    ]);
     final ok = await selectNode(best, reason: reason, auto: true);
     if (ok) state = state.copyWith(autoSelectGroupKey: groupKey);
     return ok;
@@ -2400,9 +2561,7 @@ class NodesNotifier extends Notifier<NodesState> {
     // 把 v6 拒绝规则写进去）；探测表从内存字段拼（与配置生成时读
     // 的落盘表同一份来源，刷新时已恢复，见 [_restoreIPv6Egress]）。
     final egressPreference = ref.read(settingsProvider).egressPreference;
-    final nodeIPv6Egress = {
-      for (final n in nodes) n.dedupKey: n.ipv6Egress,
-    };
+    final nodeIPv6Egress = {for (final n in nodes) n.dedupKey: n.ipv6Egress};
     final oldStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
       state.selectedNodeName,
@@ -2470,8 +2629,7 @@ class NodesNotifier extends Notifier<NodesState> {
       );
       if (!rebuilt && reason == null) {
         state = state.copyWith(
-          selectionReason:
-              trf('已选择 {0}（解析策略未切换，重启后生效）', [node.name]),
+          selectionReason: trf('已选择 {0}（解析策略未切换，重启后生效）', [node.name]),
         );
       }
     }

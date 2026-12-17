@@ -300,7 +300,17 @@ class FlutterSingBoxWindows extends FlutterSingBoxPlatform {
   /// 经 helper HTTP API 停止代理。
   @override
   Future<void> stopVpn() async {
-    await HelperHttpClient().stop();
+    try {
+      await HelperHttpClient().stop();
+    } finally {
+      // 等系统代理恢复真正落地再返回（0.1.95）：此前恢复只
+      // 在 stopped 事件里 unawaited，退出路径（托盘退出/
+      // 更新重启 exit）会把异步恢复截断、留指向死端口的
+      // 注册表。disable 共存口径：Clash 已接管不动。
+      await SystemProxyService().disable(
+        port: CsSettingsStorage().mixedPort,
+      );
+    }
   }
 
   /// 经 helper HTTP API 重启代理（等价于配置重载）。
@@ -370,7 +380,11 @@ class FlutterSingBoxWindows extends FlutterSingBoxPlatform {
         _cancelLogSubscribe();
         // 只要标志位说系统代理还开着就清(覆盖断开/切换重启/崩溃后停止)
         if (CsSettingsStorage().systemProxyActive) {
-          unawaited(SystemProxyService().disable());
+          unawaited(
+            SystemProxyService().disable(
+              port: CsSettingsStorage().mixedPort,
+            ),
+          );
         }
       }
     }

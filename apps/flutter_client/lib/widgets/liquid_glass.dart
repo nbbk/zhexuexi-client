@@ -14,18 +14,20 @@ import 'refractive_glass.dart';
 /// `031-invest/063-changes.md`，样图检查 inspection_id
 /// `18f7d645-5df5-4a32-b7b2-ef8ff8b5c788`），0.1.64 按用户反馈往回收
 /// （不要凭印象改）：
-/// - 通用玻璃（卡片/导航/置顶栏）：白面渐变 0.1.64 `[.42 / .15 / .08]`
-///   （0.1.63 样图值 `.62 / .22 / .12` 太奶、太冲，不像苹果液态玻璃；
-///   0.1.62 深色档 `.20 / .07 / .04` 又看不见，取中间值）＋`blur(22px)
-///   saturate(185%)`，边框白 `.45`（0.1.63 是 `.65`），顶部高光 `.14`
-///   （0.1.63 是 `.22`），外阴影 `0 10px 34px rgba(13,38,66,.16)`；
-///   **七套主题共用这一档，不分亮度**（样图源码里 `.glass` 只有这一套，
-///   `.glass-dark` 只定义未使用；0.1.62 深色档用 `.20 / .07 / .04`
-///   是玻璃在深色底上看不见的直接原因，0.1.63 撤掉）。
-///   各主题的档位走 token（[AppThemeTokens.glassBarStops]，七套新主题
-///   显式给 0.1.64 值，旧主题为空时回落共享值）。
+/// - 通用玻璃（卡片/导航/置顶栏）：暗色白面渐变 0.1.95
+///   `[.18 / .08 / .04]`＋`blur(22px) saturate(185%)`，暗色边框白
+///   `.20`、顶部高光 `.06`，外阴影 `0 10px 34px rgba(13,38,66,.16)`。
+///   0.1.94 撤折射后暗色回退到 0.1.64 的 blur 面 `[.42 / .15 / .08]`
+///   ＋边框 `.45`＋高光 `.14`，而原折射面暗色白只有
+///   `.10 / .04 / .02`——白了约四倍，真机暗色十套卡片发白刺眼；
+///   0.1.95 顶档降 57%、中/末档约降一半，仍略高于原折射面
+///   （blur 面没有折射边缘补层次），过渡保持三档递减。亮色十套
+///   白面 `[.62 / .45 / .35]`、深色细边与高光 `.14` 一字不动。
+///   各主题的档位走 token（[AppThemeTokens.glassBarStops]，为空时
+///   按亮度回落共享值）。
 /// - 弹窗玻璃（菜单/弹窗/弹层）：白面 `.94 / .90` 不透下限＋`blur(48px)
-///   saturate(190%) brightness(1.05)`，边框白 `.78`；深色档面用主题
+///   saturate(190%) brightness(1.05)`，暗色边框白 `.30`（0.1.95，
+///   原 `.78` 在深 navy 面上过亮；亮色走主文字色细边不动）；深色档面用主题
 ///   深 navy 两档（0.1.66：不再用亮蓝的 deepBlue 两档——在夜晚底上是
 ///   一块亮蓝平板，跟主题不搭；见 [LiquidGlass.darkNavyFaceGradient]）。
 /// - 主弹簧 `cubic-bezier(.34,1.56,.64,1)`、0.5s（见 [AppMotion.spring]）。
@@ -55,6 +57,7 @@ class LiquidGlass extends StatelessWidget {
     this.child = const SizedBox.expand(),
     required this.solid,
     this.dense = false,
+    this.flat = false,
     required this.filter,
     required this.colorFilter,
     required this.gradient,
@@ -128,6 +131,40 @@ class LiquidGlass extends StatelessWidget {
     );
   }
 
+  /// 平面玻璃面（0.1.95 前台峰值）：与 [LiquidGlass.bar] 同款
+  /// 白面渐变（暗色 [.18/.08/.04]、亮色 [.62/.45/.35]）、边框、
+  /// 顶部高光与外阴影，只是不挂 [BackdropFilter]——不做背景
+  /// 拷贝＋模糊＋饱和。给数量多、底下只有平滑渐变的面用
+  /// （节点行、首页六卡）：渐变模糊后还是渐变，观感与真玻璃
+  /// 面接近（像素对比见 perf_095_flat_glass_test），但滚动/
+  /// 展开/切换时不再逐行逐卡重采样背景，Intel 核显上这正是
+  /// 前台操作 CPU/GPU 瞬时拉满的主因。悬浮 chrome（顶栏/
+  /// 底栏/弹窗/菜单，底下有滚动内容经过）仍走真玻璃。
+  ///
+  /// child 缺省同 [LiquidGlass.bar]。
+  factory LiquidGlass.flat({
+    Key? key,
+    Widget? child,
+    double? borderRadius,
+    EdgeInsetsGeometry? margin,
+    EdgeInsetsGeometry? padding,
+  }) {
+    return LiquidGlass._(
+      key: key,
+      solid: false,
+      flat: true,
+      filter: _barFilter,
+      colorFilter: _barColorFilter,
+      gradient: _barGradient,
+      borderColor: _barBorderColor,
+      borderRadius: borderRadius,
+      shadowColor: _barShadowColor,
+      margin: margin,
+      padding: padding,
+      child: child ?? const SizedBox.expand(),
+    );
+  }
+
   /// 加实顶栏面（0.1.66）：深 navy 高不透明度（.92/.88）＋blur 32，
   /// 滑过去的内容糊到读不出来为止，仍保留玻璃感。只给
   /// [LiquidGlassSliverAppBar] 用（内容从栏下滑过）；标准 AppBar
@@ -159,13 +196,18 @@ class LiquidGlass extends StatelessWidget {
 
   final Widget child;
 
-  /// true = 弹窗面（白面 .94/.90 兜底），false = 通用面（白面 .42/.15/.08）。
+  /// true = 弹窗面（白面 .94/.90 兜底），false = 通用面（暗色白面
+  /// .18/.08/.04，亮色 .62/.45/.35）。
   /// 只影响深色档的弹窗面底色：深色弹窗面用主题深 navy 两档（白 .94 在深色
   /// 底上会整块发亮）；通用面七套主题共用白面档（见文件头注释）。
   final bool solid;
 
   /// true = 加实顶栏面（深 navy .92/.88＋blur 32，见 [LiquidGlass.barDense]）。
   final bool dense;
+
+  /// true = 平面玻璃面（同款面/边框/高光/阴影，不挂
+  /// [BackdropFilter]，见 [LiquidGlass.flat]）。
+  final bool flat;
 
   /// 模糊滤镜（按亮度在 build 时取，见 [_barFilter]/[_solidFilter]）。
   final ImageFilter Function(Brightness brightness) filter;
@@ -248,10 +290,7 @@ class LiquidGlass extends StatelessWidget {
 
   /// 加实顶栏面渐变（0.1.66）：深色档走 [darkNavyFaceGradient]
   /// （.92/.88），浅色档走白面 .92／#F6FAFE .88。
-  static LinearGradient denseFaceGradient(
-    AppThemeTokens tokens,
-    bool dark,
-  ) {
+  static LinearGradient denseFaceGradient(AppThemeTokens tokens, bool dark) {
     if (dark) {
       return darkNavyFaceGradient(
         tokens,
@@ -269,11 +308,14 @@ class LiquidGlass extends StatelessWidget {
     );
   }
 
-  /// 样图通用玻璃白面共享值（暗色主题共用）：
-  /// 0.1.64 [.42, .15, .08]（0.1.63 样图值 [.62, .22, .12] 太奶）。
-  static const List<double> sharedBarStops = [0.42, 0.15, 0.08];
+  /// 通用玻璃白面共享值（暗色十套共用，0.1.95）：[.18, .08, .04]。
+  /// 0.1.94 撤折射后回退的 0.1.64 blur 面是 [.42, .15, .08]，而原
+  /// 折射面暗色白只有 [.10, .04, .02]，白了约四倍、真机刺眼不自然；
+  /// 本档顶档降 57%、中档降 47%、末档降 50%，仍略高于原折射面
+  /// （blur 面靠白面本身分卡与底），三档递减、过渡自然。
+  static const List<double> sharedBarStops = [0.18, 0.08, 0.04];
 
-  /// 亮色主题通用玻璃白面档位（0.1.73）：浅底上白 .42/.15/.08
+  /// 亮色主题通用玻璃白面档位（0.1.73，0.1.95 不动）：浅底上暗色档
   /// 卡片与底分不开，抬到白玻璃档（与折射面亮色档 .55/.40/.30
   /// 同口径，blur 回退略实一点补没有折射的层次）。
   static const List<double> sharedLightBarStops = [0.62, 0.45, 0.35];
@@ -282,8 +324,7 @@ class LiquidGlass extends StatelessWidget {
   static const List<double> sharedSolidStops = [0.94, 0.90];
 
   /// 通用玻璃白面（135deg，三档停在 0 / 42% / 100%）：档位由调用方
-  /// 从主题 token 解析后传进来（七套新主题显式给 0.1.64 值，
-  /// 旧主题为空时回落 [sharedBarStops]）。
+  /// 从主题 token 解析后传进来（主题为空时按亮度回落共享值）。
   static LinearGradient _barGradient(List<double> stops) {
     return LinearGradient(
       begin: Alignment.topLeft,
@@ -308,11 +349,13 @@ class LiquidGlass extends StatelessWidget {
     );
   }
 
-  /// 通用玻璃边框（样图值，不分亮度）：白 .45（0.1.64，0.1.63 是 .65）。
-  static final Color _barBorderColor = Colors.white.withValues(alpha: 0.45);
+  /// 通用玻璃暗色边框：白 .20（0.1.95，原 .45 随白面一起过亮）。
+  /// 只在暗色分支使用（见 build）；亮色走主文字色细边 .10，不受影响。
+  static final Color _barBorderColor = Colors.white.withValues(alpha: 0.20);
 
-  /// 弹窗玻璃边框（样图值，不分亮度）：白 .78。
-  static final Color _solidBorderColor = Colors.white.withValues(alpha: 0.78);
+  /// 弹窗玻璃暗色边框：白 .30（0.1.95，原 .78 在深 navy 面上过亮）。
+  /// 只在暗色分支使用；亮色走主文字色细边 .12，不受影响。
+  static final Color _solidBorderColor = Colors.white.withValues(alpha: 0.30);
 
   /// 通用玻璃外阴影（样图值，不分亮度）：
   /// `0 10px 34px rgba(13,38,66,.16)`。
@@ -326,6 +369,45 @@ class LiquidGlass extends StatelessWidget {
   static List<double> _resolveStops(List<double>? stops, List<double> shared) {
     if (stops == null || stops.length != shared.length) return shared;
     return stops;
+  }
+
+  /// 单色饱和（与 [_saturationMatrix] 同一 Rec.709 公式，
+  /// CPU 侧算一个颜色用）：平面面暗色补色派生面色。
+  static Color _saturateColor(Color color, double saturation) {
+    final lum = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+    double channel(double v) => (lum + (v - lum) * saturation).clamp(0.0, 1.0);
+    return Color.from(
+      alpha: 1,
+      red: channel(color.r),
+      green: channel(color.g),
+      blue: channel(color.b),
+    );
+  }
+
+  /// 暗色平面面渐变（0.1.95）：主题背景渐变逐档 saturate
+  /// 1.85（与真玻璃的饱和层同倍率）后按白面档位混白
+  /// （.16/.10/.06，接近白面 [.18/.08/.04] 的提亮量），
+  /// 高不透明度（.92/.88/.84）贴面——底下渐变只透一点，
+  /// 面色由派生色定，与真玻璃面像素接近（见
+  /// home_traffic_095_test 像素对比）。方向与通用面一致
+  /// （左上→右下），与页面渐变同向、层次不乱。
+  static LinearGradient _flatDarkGradient(AppThemeTokens tokens) {
+    const whiteMix = [0.16, 0.10, 0.06];
+    const alphas = [0.92, 0.88, 0.84];
+    final bg = tokens.backgroundGradient;
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const [0.0, 0.42, 1.0],
+      colors: [
+        for (var i = 0; i < 3; i++)
+          Color.lerp(
+            _saturateColor(bg[i.clamp(0, bg.length - 1)], 1.85),
+            Colors.white,
+            whiteMix[i],
+          )!.withValues(alpha: alphas[i]),
+      ],
+    );
   }
 
   /// 饱和＋亮度颜色矩阵（4×5 行主序）：先按 Rec.709 亮度算饱和，
@@ -371,7 +453,7 @@ class LiquidGlass extends StatelessWidget {
     final radius = BorderRadius.circular(borderRadius ?? AppTokens.radiusLarge);
     final tokens = appThemeTokensOf(context);
     // 玻璃面档位走主题 token（给了且长度对就用它）；为空时回落
-    // 共享值——暗色 [.42,.15,.08]、亮色 [.62,.45,.35]（0.1.73，
+    // 共享值——暗色 [.18,.08,.04]（0.1.95）、亮色 [.62,.45,.35]（0.1.73，
     // 浅底上卡片要白玻璃才与底分得开）。
     final barStops = _resolveStops(
       tokens.glassBarStops,
@@ -381,7 +463,15 @@ class LiquidGlass extends StatelessWidget {
     // 深色档的实面／加实面用当前主题深 navy 两档（见
     // [darkNavyFaceGradient]）；浅色档加实面用白面 .92/.88。
     // 0.1.66：深色实面不再用亮蓝的 deepBlue 两档。
-    final surfaceGradient = brightness == Brightness.dark && (solid || dense)
+    // 平面面暗色补色（0.1.95 像素对比实测）：真玻璃面是
+    // saturate(1.85) 增艳过的底色透过白面 [.18/.08/.04]，
+    // 平面面若只留白面会偏灰（墨蓝 B 通道差 23，截图一眼
+    // 看得出）。暗色 flat 面改由主题渐变色逐档饱和后混白
+    // 派生、高不透明度贴面，结果与真玻璃面接近且逐主题
+    // 跟随；亮色底近白、增艳差异小，保持白面不动。
+    final surfaceGradient = flat && brightness == Brightness.dark
+        ? _flatDarkGradient(tokens)
+        : brightness == Brightness.dark && (solid || dense)
         ? darkNavyFaceGradient(
             tokens,
             solid ? solidStops[0] : sharedDenseStops[0],
@@ -390,8 +480,8 @@ class LiquidGlass extends StatelessWidget {
                 : sharedDenseStops[1],
           )
         : dense
-            ? denseFaceGradient(tokens, false)
-            : gradient(solid ? solidStops : barStops);
+        ? denseFaceGradient(tokens, false)
+        : gradient(solid ? solidStops : barStops);
     final shadow = shadowColor;
     return Container(
       margin: margin,
@@ -424,16 +514,24 @@ class LiquidGlass extends StatelessWidget {
           children: [
             // 底层：只对模糊后的背景做饱和（＋弹窗面提亮）。面与内容是
             // 上面的兄弟层，不在 ColorFiltered 里，不会被改色。
-            Positioned.fill(
-              child: ColorFiltered(
-                colorFilter: colorFilter(brightness),
+            // 0.1.95 内存：饱和矩阵并入 BackdropFilter 的复合滤镜
+            // （先模糊、后饱和，顺序与 CSS blur() saturate() 一致），
+            // 不再外包 ColorFiltered——每块玻璃少一层全卡 saveLayer
+            // 与中间纹理，节点页十余行玻璃时层数减半。
+            // 0.1.95 前台峰值：flat 面整层不挂（见 [LiquidGlass.flat]），
+            // 节点行/首页六卡滚动展开时零背景重采样。
+            if (!flat)
+              Positioned.fill(
                 child: BackdropFilter(
-                  filter: filter(brightness),
+                  filter: ImageFilter.compose(
+                    outer: colorFilter(brightness),
+                    inner: filter(brightness),
+                  ),
                   child: const SizedBox.expand(),
                 ),
               ),
-            ),
-            // 面：填满 Stack。边框暗色白边（现行值不动）；亮色
+            // 面：填满 Stack。边框暗色白边（通用 .20／弹窗 .30，
+            // 0.1.95）；亮色
             // （0.1.73）白边在浅底上看不见，改主文字色细边
             // （solid .12、通用 .10，与折射面同口径）。
             Positioned.fill(
@@ -454,8 +552,8 @@ class LiquidGlass extends StatelessWidget {
             ),
             // 顶部高光（样图 inset 顶光的等价做法：Flutter 没有 inset
             // 阴影，用一层顶部渐白盖在面上；不另占布局）。
-            // 七套主题共用白 .14，不分亮度（0.1.64，0.1.63 是 .22；
-            // 深色档 .12 太淡，是玻璃在深色底上看不见的原因之一）。
+            // 暗色白 .06（0.1.95，原 .14 叠在白面上一起刺眼）；
+            // 亮色保持 .14 逐像素不变。
             Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -464,7 +562,9 @@ class LiquidGlass extends StatelessWidget {
                     end: Alignment.bottomCenter,
                     stops: const [0.0, 0.3],
                     colors: [
-                      Colors.white.withValues(alpha: 0.14),
+                      Colors.white.withValues(
+                        alpha: brightness == Brightness.dark ? 0.06 : 0.14,
+                      ),
                       Colors.white.withValues(alpha: 0.0),
                     ],
                   ),
@@ -484,8 +584,9 @@ class LiquidGlass extends StatelessWidget {
             // 29 失败里 8 个是这 1px 丢的）。边框宽固定 1，补
             // EdgeInsets.all(1) 即可。
             Padding(
-              padding: (padding ?? EdgeInsets.zero)
-                  .add(const EdgeInsets.all(1)),
+              padding: (padding ?? EdgeInsets.zero).add(
+                const EdgeInsets.all(1),
+              ),
               child: Material(
                 type: MaterialType.transparency,
                 borderRadius: radius,
@@ -616,7 +717,8 @@ class LiquidGlassSliverAppBar extends StatelessWidget {
 
 /// 液态玻璃分段控件（0.1.62）：替代 [SegmentedButton]。
 ///
-/// 底是玻璃条面，选中态是一块白片 thumb（白 .92＋柔和阴影），以
+/// 底是玻璃条面，选中态是一块白片 thumb（暗色白 .85／亮色白 .92
+/// ＋柔和阴影，0.1.95 暗色降一档、选中深色字仍可读），以
 /// left/width .55s 主弹簧滑过去（样图 `.mini-seg` 同款），不是跳变。
 /// 选中文字用主题深蓝（白片上可读），未选文字用次要文字色。
 class LiquidGlassSegmented<T> extends StatelessWidget {
@@ -674,7 +776,11 @@ class LiquidGlassSegmented<T> extends StatelessWidget {
                 child: Container(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(999),
-                    color: Colors.white.withValues(alpha: 0.92),
+                    color: Colors.white.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.dark
+                          ? 0.85
+                          : 0.92,
+                    ),
                     // 亮色（0.1.73）：白片在白玻璃条上靠阴影不够，
                     // 加一圈主文字色细边分开；暗色不加（现行样子）。
                     border: Theme.of(context).brightness == Brightness.light
@@ -786,7 +892,8 @@ Future<T?> showLiquidGlassMenu<T>({
             left: left,
             top: top,
             width: menuWidth,
-            child: RefractiveGlass(solid: true,
+            child: RefractiveGlass(
+              solid: true,
               borderRadius: 20,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: screen.height - 16),

@@ -116,7 +116,12 @@ void main() {
 
     test('cardTheme/dialogTheme 兜底：原生 Card/对话框不露 M3 默认深色面', () {
       final night = AppThemes.night.themeData;
-      expect(night.cardTheme.color, Colors.white.withValues(alpha: 0.12));
+      expect(night.cardTheme.color, Colors.white.withValues(alpha: 0.06));
+      // 亮色 cardTheme 不动（0.1.95）：云白走底色 60%。
+      expect(
+        AppThemes.cloudWhite.themeData.cardTheme.color,
+        AppThemes.cloudWhite.tokens.background.withValues(alpha: 0.6),
+      );
       expect(night.cardTheme.surfaceTintColor, Colors.transparent);
       expect(night.dialogTheme.backgroundColor, const Color(0xFF082E63));
     });
@@ -228,7 +233,7 @@ void main() {
       expect(data.appBarTheme.backgroundColor, def.tokens.deepBlue);
       expect(data.appBarTheme.foregroundColor, Colors.white);
       expect(data.dialogTheme.backgroundColor, def.tokens.deepBlue);
-      expect(data.cardTheme.color, Colors.white.withValues(alpha: 0.12));
+      expect(data.cardTheme.color, Colors.white.withValues(alpha: 0.06));
     });
 
     test('ThemeNotifier：墨蓝 id 切换持久化，重建读回', () async {
@@ -360,12 +365,12 @@ void main() {
             .whereType<BoxDecoration>()
             .map((d) => d.gradient)
             .toList();
-        // 液态玻璃白面：三档 .42 / .15 / .08（0.1.64 从 .62/.22/.12 往回收）。
+        // 液态玻璃暗色白面：三档 .18 / .08 / .04（0.1.95 降强）。
         bool hasLiquidGradient(List<Gradient?> gs) =>
             gs.whereType<LinearGradient>().any(
               (g) =>
                   g.colors.length == 3 &&
-                  g.colors[0] == Colors.white.withValues(alpha: 0.42),
+                  g.colors[0] == Colors.white.withValues(alpha: 0.18),
             );
 
         final nightContainers = await pumpCard(AppThemes.night);
@@ -411,9 +416,7 @@ void main() {
       // 两层各 4 张图（底图＋三道弧），共 8 张 Image＋AssetImage。
       final imageFinder = find.descendant(
         of: iconFinder,
-        matching: find.byWidgetPredicate(
-          _isAssetImage,
-        ),
+        matching: find.byWidgetPredicate(_isAssetImage),
       );
       expect(imageFinder, findsNWidgets(8));
       final assetNames = tester
@@ -437,7 +440,8 @@ void main() {
         of: iconFinder,
         matching: find.byWidgetPredicate(
           (w) =>
-              w is Image && _assetNameOf(w) != null &&
+              w is Image &&
+              _assetNameOf(w) != null &&
               _assetNameOf(w)!.contains('logo_arc'),
         ),
       );
@@ -507,9 +511,7 @@ void main() {
       expect(onIcon, findsOneWidget);
       final onImages = find.descendant(
         of: onIcon,
-        matching: find.byWidgetPredicate(
-          _isAssetImage,
-        ),
+        matching: find.byWidgetPredicate(_isAssetImage),
       );
       expect(onImages, findsNWidgets(4));
       for (final image in tester.widgetList<Image>(onImages)) {
@@ -603,9 +605,7 @@ void main() {
       expect(logoIcon, findsOneWidget);
       final logoImages = find.descendant(
         of: logoIcon,
-        matching: find.byWidgetPredicate(
-          _isAssetImage,
-        ),
+        matching: find.byWidgetPredicate(_isAssetImage),
       );
       expect(logoImages, findsNWidgets(4));
       expect(

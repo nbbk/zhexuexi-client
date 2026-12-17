@@ -44,19 +44,16 @@ class _FakePlugin extends FlutterSingBox {
   // 0.1.9：日志流也桩掉——真实现走 EventChannel `log_event`，
   // 测试里无原生实现，listen 会报 MissingPluginException。
   @override
-  Stream<List<ClientLog>> get logStream =>
-      Stream<List<ClientLog>>.empty();
+  Stream<List<ClientLog>> get logStream => Stream<List<ClientLog>>.empty();
 
   @override
   Future<void> init() async {}
 
   @override
-  Future<void> startVpn() async =>
-      _stateController.add(const ProxyStarted());
+  Future<void> startVpn() async => _stateController.add(const ProxyStarted());
 
   @override
-  Future<void> stopVpn() async =>
-      _stateController.add(const ProxyStopped());
+  Future<void> stopVpn() async => _stateController.add(const ProxyStopped());
 
   @override
   Future<void> serviceReload() async =>
@@ -102,10 +99,7 @@ class _StubNodesNotifier extends NodesNotifier {
   final List<Node> nodes;
 
   @override
-  NodesState build() => NodesState(
-    nodes: nodes,
-    status: NodesStatus.loaded,
-  );
+  NodesState build() => NodesState(nodes: nodes, status: NodesStatus.loaded);
 }
 
 Node _node(String name) => Node(
@@ -213,25 +207,24 @@ List<Color> _backgroundGradient(WidgetTester tester) {
 }
 
 /// 任意 GlassCard 有没有液态玻璃面。
-/// 0.1.64 起七套主题共用白面三档 .42/.15/.08、边框白 .45
-/// （见 LiquidGlass.sharedBarStops 与 _barBorderColor），不再分亮度；
-/// 白天与夜晚的卡片面完全相同，亮度只影响底下的背景。
+/// 0.1.95 暗色共用白面三档 .18/.08/.04、边框白 .20
+/// （见 LiquidGlass.sharedBarStops 与 _barBorderColor）；
+/// 亮色走 [.62,.45,.35]＋深色细边，本文件只泵暗色主题。
 bool _hasGlassCardFill(WidgetTester tester) {
   for (final container in tester.widgetList<Container>(
     find.byType(Container),
   )) {
     final decoration = container.decoration;
-    if (decoration is BoxDecoration &&
-        decoration.gradient is LinearGradient) {
+    if (decoration is BoxDecoration && decoration.gradient is LinearGradient) {
       final gradient = decoration.gradient as LinearGradient;
       final colors = gradient.colors;
       final border = decoration.border;
       if (colors.length == 3 &&
-          colors[0] == Colors.white.withValues(alpha: 0.42) &&
-          colors[1] == Colors.white.withValues(alpha: 0.15) &&
-          colors[2] == Colors.white.withValues(alpha: 0.08) &&
+          colors[0] == Colors.white.withValues(alpha: 0.18) &&
+          colors[1] == Colors.white.withValues(alpha: 0.08) &&
+          colors[2] == Colors.white.withValues(alpha: 0.04) &&
           border is Border &&
-          border.top.color == Colors.white.withValues(alpha: 0.45)) {
+          border.top.color == Colors.white.withValues(alpha: 0.20)) {
         return true;
       }
     }
@@ -307,9 +300,7 @@ void main() {
     announcementsProvider.overrideWith((ref) async => []),
   ];
 
-  testWidgets('夜晚：首页不再自己包 GlassBackground（背景在 AppShell 里统一画）', (
-    tester,
-  ) async {
+  testWidgets('夜晚：首页不再自己包 GlassBackground（背景在 AppShell 里统一画）', (tester) async {
     await pumpNight(
       tester,
       HomePage(onGoToMe: () {}, appName: '哲学系'),
@@ -359,9 +350,7 @@ void main() {
     await pumpNight(
       tester,
       const LoginPage(),
-      overrides: [
-        authProvider.overrideWith(() => _StubAuthNotifier()),
-      ],
+      overrides: [authProvider.overrideWith(() => _StubAuthNotifier())],
     );
     expect(find.byType(GlassBackground), findsOneWidget);
     expect(
@@ -382,9 +371,7 @@ void main() {
       _FakeAnnouncementService('面板今晚维护'),
     ),
     subscriptionAutoRefreshProvider.overrideWithValue(_FakeAutoRefresh()),
-    subscriptionServiceProvider.overrideWithValue(
-      _FakeSubscriptionService(),
-    ),
+    subscriptionServiceProvider.overrideWithValue(_FakeSubscriptionService()),
     authProvider.overrideWith(() => _StubAuthNotifier()),
   ];
 

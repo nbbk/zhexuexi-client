@@ -258,7 +258,8 @@ class AppThemeDefinition {
       scaffoldBackgroundColor: tokens.background,
       // 原生 Card / 弹窗的兜底色（2026-11-26 0.1.2 夜晚黑底）：
       // 没换成 GlassCard 的地方也别露 M3 默认深色 surface；
-      // 夜晚白 12%、白天底色 60%（与 GlassCard 同款），
+      // 夜晚白 6%（0.1.95，原 12% 随暗色玻璃面一起降强）、
+      // 白天底色 60%（亮色不动），
       // surfaceTintColor 透明（不要 M3 的色调 tint）。
       // 玻璃拟物主题（0.1.18）用磨砂白 surfaceGlass 作兜底，
       // 其他主题仍走底色 60%。底色从当前主题的 token 派生
@@ -266,7 +267,7 @@ class AppThemeDefinition {
       // 见 app_style_test）。
       cardTheme: CardThemeData(
         color: brightness == Brightness.dark
-            ? Colors.white.withValues(alpha: 0.12)
+            ? Colors.white.withValues(alpha: 0.06)
             : tokens.surfaceGlass ?? tokens.background.withValues(alpha: 0.6),
         surfaceTintColor: Colors.transparent,
       ),

@@ -62,7 +62,7 @@ class MacosSelfUpdater {
     // 代理、不留隧道 DNS。provider 里接 CoreService.shutdownForExit；
     // 收尾失败/超时不拦更新（[beforeExitTimeout] 兜底）。
     this.beforeExit,
-    this.beforeExitTimeout = const Duration(seconds: 15),
+    this.beforeExitTimeout = const Duration(seconds: 30),
   })  : _downloadDir = downloadDir ?? _defaultDownloadDir,
         _processRunner = processRunner ?? Process.run,
         _runner = runner ?? ShellMacosUpdateRunner(),

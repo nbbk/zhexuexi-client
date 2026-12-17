@@ -74,14 +74,13 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     if (rootStatus.running == true) {
       await svc.stopCoreViaHelper();
     }
-    if (await svc.hasDnsBackup()) {
-      await svc.restoreDns();
-    }
-    // 标志在、或备份文件在（0.1.88：崩溃落在写备份与置标志
-    // 之间时标志为 false，但系统代理已指向死端口）都恢复。
-    if (CsSettingsStorage().systemProxyActive || await svc.hasBackup()) {
-      await svc.disable();
-    }
+    // DNS 残留自愈（0.1.95）：无备份也扫隧道 DNS 残留，
+    // 只在真有残留/备份时写命令，不无故弹窗。
+    await svc.restoreDns();
+    // 系统代理残留自愈（0.1.95）：标志/备份在、或任一服务
+    // 仍指向自家端口（标志与备份都丢了）都恢复；当前已是
+    // Clash 等接管的不动。
+    await svc.healResidual(port: CsSettingsStorage().mixedPort);
     final ok = await AssetUtil.copyAssetToDirectory(
       MacosConstants.singBoxAsset,
       dir.path,
@@ -324,8 +323,9 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
         return;
       }
       _systemProxyApplied = true;
-    } else if (CsSettingsStorage().systemProxyActive || await svc.hasBackup()) {
-      await svc.disable();
+    } else {
+      // 偏好关：顺手清自家残留（共存口径，不动 Clash）。
+      await svc.healResidual(port: mixed.port);
     }
     emitProxyState(ProxyState.started);
   }
@@ -463,7 +463,7 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     _rootCorePid = null;
     _stopRootCoreWatch();
     final dir = await ProfileStorage().getStorageDirectory();
-    await svc.disable();
+    await svc.disable(port: _mixedPort);
     await svc.restoreDns();
     _systemProxyApplied = false;
     emitProxyState(ProxyStopped(errMessage: '代理核心已停止运行。${_tailText()}'));
@@ -493,7 +493,7 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
         } else {
           _rootCorePid = null;
           _stopRootCoreWatch();
-          await svc.disable();
+          await svc.disable(port: _mixedPort);
           await svc.restoreDns();
           _systemProxyApplied = false;
           emitProxyState(
@@ -563,7 +563,7 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     // 意外退出（启动失败/崩溃）：先恢复系统代理与 DNS 再
     // 报状态，不留指向死端口的系统代理与隧道 DNS。
     unawaited(
-      _proxyService(dir.path).disable().then((_) async {
+      _proxyService(dir.path).disable(port: _mixedPort).then((_) async {
         await _proxyService(dir.path).restoreDns();
         _systemProxyApplied = false;
         emitProxyState(
@@ -580,8 +580,8 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     if (_core == null && _rootCorePid == null) {
       // 核心已不在也要恢复系统代理与 DNS（崩溃恢复失败后
       // 的重试入口）；disable 无备份时只清本机回环残留，
-      // restoreDns 无备份不动系统设置。
-      await svc.disable();
+      // restoreDns 无备份只扫隧道 DNS 残留。
+      await svc.disable(port: _mixedPort);
       await svc.restoreDns();
       emitProxyState(ProxyState.stopped);
       return;
@@ -590,7 +590,7 @@ class FlutterSingBoxMacOS extends FlutterSingBoxPlatform {
     _stopping = true;
     // 先恢复系统代理与 DNS 再停核心，流量不撞死端口、
     // 解析不撞已拆的隧道。
-    await svc.disable();
+    await svc.disable(port: _mixedPort);
     await svc.restoreDns();
     _systemProxyApplied = false;
     _stopRootCoreWatch();

@@ -24,9 +24,25 @@ BoxDecoration? _glassDecoration(WidgetTester tester) {
   return null;
 }
 
+/// 顶部高光 DecoratedBox 的渐变首色 alpha（面 Container 之外那层）。
+double? _highlightAlpha(WidgetTester tester) {
+  for (final box in tester.widgetList<DecoratedBox>(
+    find.byType(DecoratedBox),
+  )) {
+    final d = box.decoration;
+    if (d is BoxDecoration && d.gradient is LinearGradient) {
+      final g = d.gradient as LinearGradient;
+      if (g.colors.length == 2 && g.colors[1].a == 0) return g.colors[0].a;
+    }
+  }
+  return null;
+}
+
 void main() {
   group('玻璃面参数（样图实测值）', () {
-    testWidgets('通用面：白面三档 .42/.15/.08＋1px 白边 .45（墨蓝）', (tester) async {
+    testWidgets('通用面：暗色白面三档 .18/.08/.04＋1px 白边 .20＋高光 .06（墨蓝，0.1.95）', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppThemes.night.themeData,
@@ -38,23 +54,25 @@ void main() {
       expect(decoration, isNotNull);
       final gradient = decoration!.gradient as LinearGradient;
       expect(gradient.colors, [
-        Colors.white.withValues(alpha: 0.42),
-        Colors.white.withValues(alpha: 0.15),
+        Colors.white.withValues(alpha: 0.18),
         Colors.white.withValues(alpha: 0.08),
+        Colors.white.withValues(alpha: 0.04),
       ]);
       expect(gradient.stops, [0.0, 0.42, 1.0]);
+      expect(LiquidGlass.sharedBarStops, [0.18, 0.08, 0.04]);
+      expect(_highlightAlpha(tester), closeTo(0.06, 0.001));
       expect(decoration.border, isA<Border>());
       expect(
         (decoration.border as Border).top.color,
-        Colors.white.withValues(alpha: 0.45),
+        Colors.white.withValues(alpha: 0.20),
       );
       expect((decoration.border as Border).top.width, 1);
     });
 
-    testWidgets('通用面深色档：白面三档 .42/.15/.08＋白边 .45', (tester) async {
+    testWidgets('通用面亮色档不变：白面 .62/.45/.35＋主文字细边 .10＋高光 .14', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppThemes.night.themeData,
+          theme: AppThemes.cloudWhite.themeData,
           home: Scaffold(body: LiquidGlass.bar(child: Text('x'))),
         ),
       );
@@ -63,14 +81,16 @@ void main() {
       expect(decoration, isNotNull);
       final gradient = decoration!.gradient as LinearGradient;
       expect(gradient.colors, [
-        Colors.white.withValues(alpha: 0.42),
-        Colors.white.withValues(alpha: 0.15),
-        Colors.white.withValues(alpha: 0.08),
+        Colors.white.withValues(alpha: 0.62),
+        Colors.white.withValues(alpha: 0.45),
+        Colors.white.withValues(alpha: 0.35),
       ]);
+      expect(LiquidGlass.sharedLightBarStops, [0.62, 0.45, 0.35]);
       expect(
         (decoration.border as Border).top.color,
-        Colors.white.withValues(alpha: 0.45),
+        AppThemes.cloudWhite.tokens.primaryText.withValues(alpha: 0.10),
       );
+      expect(_highlightAlpha(tester), closeTo(0.14, 0.001));
     });
 
     testWidgets('弹窗面：深 navy 面 .94/.90 不透下限（墨蓝）', (tester) async {
@@ -97,6 +117,32 @@ void main() {
       for (final color in gradient.colors) {
         expect(color.a, greaterThanOrEqualTo(0.90));
       }
+      // 0.1.95：暗色弹窗边框白 .78→.30。
+      expect(
+        (decoration.border as Border).top.color,
+        Colors.white.withValues(alpha: 0.30),
+      );
+    });
+
+    testWidgets('弹窗面亮色档不变：白面 .94/.90＋主文字细边 .12', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppThemes.cloudWhite.themeData,
+          home: Scaffold(body: LiquidGlass.solid(child: Text('x'))),
+        ),
+      );
+      await tester.pump();
+      final decoration = _glassDecoration(tester);
+      expect(decoration, isNotNull);
+      final gradient = decoration!.gradient as LinearGradient;
+      expect(gradient.colors, [
+        Colors.white.withValues(alpha: 0.94),
+        const Color(0xFFF6FAFE).withValues(alpha: 0.90),
+      ]);
+      expect(
+        (decoration.border as Border).top.color,
+        AppThemes.cloudWhite.tokens.primaryText.withValues(alpha: 0.12),
+      );
     });
 
     testWidgets('玻璃面与弹窗面都用 BackdropFilter（模糊真的挂上）', (tester) async {
@@ -168,6 +214,45 @@ void main() {
       // 选中文字是主题深蓝（白片上可读）。
       final text = tester.widget<Text>(find.text('全局模式'));
       expect(text.style?.color, AppThemes.night.tokens.deepBlue);
+    });
+
+    testWidgets('白片 thumb：暗色 .85、亮色 .92 不变（0.1.95）', (tester) async {
+      Future<Color?> thumbColor(AppThemeDefinition theme) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            // key 换掉整棵树，避免 AnimatedTheme 过渡中亮度还没翻过来。
+            key: ValueKey(theme.id),
+            theme: theme.themeData,
+            home: Scaffold(
+              body: LiquidGlassSegmented<String>(
+                segments: const [
+                  (value: 'a', label: '甲'),
+                  (value: 'b', label: '乙'),
+                ],
+                selected: 'a',
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        for (final c in tester.widgetList<Container>(find.byType(Container))) {
+          final d = c.decoration;
+          if (d is BoxDecoration && d.color != null && d.boxShadow != null) {
+            return d.color;
+          }
+        }
+        return null;
+      }
+
+      expect(
+        await thumbColor(AppThemes.night),
+        Colors.white.withValues(alpha: 0.85),
+      );
+      expect(
+        await thumbColor(AppThemes.cloudWhite),
+        Colors.white.withValues(alpha: 0.92),
+      );
     });
 
     testWidgets('禁用时点选无回调', (tester) async {
