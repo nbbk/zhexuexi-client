@@ -308,6 +308,10 @@ class CoreService {
   final Future<bool> Function()? _realTrafficProbe;
 
   CoreStatus _status = CoreStatus.stopped;
+
+  /// 插件状态事件序号（0.1.97）：每次状态投递自增，启停
+  /// 等待靠它区分「本次操作的新事件」与操作前旧状态。
+  int _statusEventSeq = 0;
   String? _lastError;
 
   /// 核心操作串行队列（0.1.96）：start/stop/reload/apply/
@@ -458,6 +462,7 @@ class CoreService {
       },
     );
     _pluginSubscription = _plugin.proxyStateStream.listen((state) {
+      _statusEventSeq++;
       _status = switch (state) {
         ProxyStarted() => CoreStatus.started,
         ProxyStarting() => CoreStatus.starting,
@@ -1521,14 +1526,23 @@ class CoreService {
   }
 
   Future<bool> _startOnceLocked() async {
-    await _plugin.startVpn();
-    await _waitForTerminalStatus();
+    // 0.1.97：安卓 VpnService 的 startVpn() 立即返回、状态
+    // 事件稍后才投递。必须先订阅再发起、只认本次操作之后
+    // 的 started/error 新事件；若等「任意终态」，启动前的旧
+    // stopped 会被误判为本次启动结果，核心明明起来了还报
+    // 「代理核心启动失败」。
+    await _awaitStatusAfter(_plugin.startVpn, {
+      CoreStatus.started,
+      CoreStatus.error,
+    });
     return _status == CoreStatus.started;
   }
 
   Future<bool> _reloadLocked() async {
-    await _plugin.serviceReload();
-    await _waitForTerminalStatus();
+    await _awaitStatusAfter(_plugin.serviceReload, {
+      CoreStatus.started,
+      CoreStatus.error,
+    });
     if (_status == CoreStatus.started) return true;
     if (_isAlreadyRunningError(_lastError) ||
         _bindPortOf(_lastError ?? '') != null) {
@@ -1545,6 +1559,26 @@ class CoreService {
     return lower.contains('singbox is running') ||
         lower.contains('sing-box is running') ||
         lower.contains('already running');
+  }
+
+  /// 发起一次插件操作并等它之后的新状态事件（0.1.97）。
+  ///
+  /// 只认 [action] 之后投递的新事件（靠 [_statusEventSeq]
+  /// 区分），不读操作前的旧状态：安卓 startVpn() 返回时
+  /// 状态还停在旧 stopped，旧写法等「任意终态」会立刻
+  /// 误判启动失败，随后 started 事件才到、界面又显示
+  /// 运行中。短轮询等事件，超时按当前真实状态判定。
+  Future<void> _awaitStatusAfter(
+    Future<void> Function() action,
+    Set<CoreStatus> targets,
+  ) async {
+    final seqBefore = _statusEventSeq;
+    await action();
+    final deadline = DateTime.now().add(operationTimeout);
+    while (_statusEventSeq == seqBefore || !targets.contains(_status)) {
+      if (!DateTime.now().isBefore(deadline)) return;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
   }
 
   /// 等插件状态落到终态（started/stopped/error）。插件
@@ -1627,8 +1661,10 @@ class CoreService {
 
   Future<void> _stopLocked() async {
     if (_status == CoreStatus.stopped) return;
-    await _plugin.stopVpn();
-    await _waitForTerminalStatus();
+    await _awaitStatusAfter(_plugin.stopVpn, {
+      CoreStatus.stopped,
+      CoreStatus.error,
+    });
   }
 
   /// 原子重启核心（托盘「重启核心」）：停＋起同一队列项，
