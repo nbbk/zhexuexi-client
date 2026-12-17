@@ -187,15 +187,29 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         _syncTrayState();
       };
       tray.onToggleProxy = _toggleProxyFromTray;
+      // 托盘诊断日志（0.1.91）：菜单点击记进核心日志
+      // 缓冲，日志页可见，便于真机排查点击是否分发。
+      tray.onDiagnosticLog = ref.read(coreServiceProvider).appendDiagnosticLog;
       // 托盘/状态栏「系统代理」（Windows 0.1.88、macOS
-      // 0.1.89 同口径）：切换偏好，核心在跑立即应用/恢复，
-      // 没跑只记偏好下次启动生效；失败显示窗口看提示入口
+      // 0.1.89 同口径；0.1.91 联动核心）：切换偏好，核心
+      // 在跑立即应用/恢复；核心没跑切到开先记偏好再启动
+      // 核心（首页大开关跟随，started 时按偏好应用系统
+      // 代理），切到关只记偏好。失败显示窗口看提示入口
       // （开关已回滚，不假勾）。
       tray.onToggleSystemProxy = () async {
+        final core = ref.read(coreServiceProvider);
+        final statusBefore = core.status;
+        final wasRunning = statusBefore == CoreStatus.started;
         final next = !ref.read(settingsProvider).systemProxy;
         final ok = Platform.isWindows
             ? await setWindowsSystemProxy(ref, next)
             : await setMacosSystemProxy(ref, next);
+        var success = ok;
+        if (ok && !wasRunning && next) {
+          await _toggleProxyFromTray();
+          success = core.status == CoreStatus.started;
+        }
+        core.appendDiagnosticLog(trf('托盘系统代理切换: 目标={0} 核心状态={1}→{2} 结果={3}', [next ? tr('开') : tr('关'), statusBefore.name, core.status.name, success ? tr('成功') : tr('失败')]));
         if (!ok) await tray.showWindow();
         _syncTrayState();
       };
@@ -203,24 +217,27 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       // 切换有效 TUN 偏好（macOS 是独立偏好 macosTun）并
       // 重建配置，失败回滚。
       tray.onToggleTun = () async {
+        final core = ref.read(coreServiceProvider);
         final settings = ref.read(settingsProvider.notifier);
+        final prev = Platform.isMacOS
+            ? ref.read(settingsProvider).macosTun
+            : ref.read(settingsProvider).tun;
+        final next = !prev;
         if (Platform.isMacOS) {
-          final prev = ref.read(settingsProvider).macosTun;
-          await settings.setMacosTun(!prev);
-          final ok = await rebuildConfigWithCurrentSettings(ref);
-          if (!ok) {
-            await settings.setMacosTun(prev);
-            await tray.showWindow();
-          }
+          await settings.setMacosTun(next);
         } else {
-          final prev = ref.read(settingsProvider).tun;
-          await settings.setTun(!prev);
-          final ok = await rebuildConfigWithCurrentSettings(ref);
-          if (!ok) {
-            await settings.setTun(prev);
-            await tray.showWindow();
-          }
+          await settings.setTun(next);
         }
+        final ok = await rebuildConfigWithCurrentSettings(ref);
+        if (!ok) {
+          if (Platform.isMacOS) {
+            await settings.setMacosTun(prev);
+          } else {
+            await settings.setTun(prev);
+          }
+          await tray.showWindow();
+        }
+        core.appendDiagnosticLog(trf('托盘 TUN 切换: 目标={0} 核心状态={1} 结果={2}', [next ? tr('开') : tr('关'), core.status.name, ok ? tr('成功') : tr('失败')]));
         _syncTrayState();
       };
       tray.onCopyEnv = () async {

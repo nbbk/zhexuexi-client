@@ -12,7 +12,7 @@ import 'remote_config_keys.dart';
 /// 关于页与诊断包显示的都是 [resolveAppVersion] 读到的真实安装版本；
 /// 这个常量必须与 pubspec 一致，test/app_version_test.dart 会断言，
 /// 0.1.10–0.1.13 就是只升 pubspec 没升它，关于页才一直显示 0.1.10。
-const String appVersion = '0.1.90';
+const String appVersion = '0.1.91';
 
 /// 远程配置（切片 7：远程配置中心＋品牌远程替换）。
 ///
@@ -47,25 +47,24 @@ class RemoteConfig {
   /// 包内默认值（全新安装、本地无缓存、远程也拉不到时用）：
   /// 版本 0，品牌走包内 brand.json，订阅地址为空。
   factory RemoteConfig.defaults() => RemoteConfig(
-        configVersion: 0,
-        minAppVersion: '0.1.0',
-        forceUpdate: false,
-        brand: BrandConfig.defaults(),
-        panelDomain: BrandConfig.defaults().panelDomain,
-        panelApiBase: '',
-        minPanelVersion: BrandConfig.defaults().minPanelVersion,
-        subscriptionUrl: '',
-        subscriptionBackupUrls: const [],
-        subscriptionFormat: 'singbox',
-        features: const RemoteConfigFeatures(),
-      );
+    configVersion: 0,
+    minAppVersion: '0.1.0',
+    forceUpdate: false,
+    brand: BrandConfig.defaults(),
+    panelDomain: BrandConfig.defaults().panelDomain,
+    panelApiBase: '',
+    minPanelVersion: BrandConfig.defaults().minPanelVersion,
+    subscriptionUrl: '',
+    subscriptionBackupUrls: const [],
+    subscriptionFormat: 'singbox',
+    features: const RemoteConfigFeatures(),
+  );
 
   /// 从签过名的信封顶层 JSON 解析（不含验签；验签由调用方先做）。
   factory RemoteConfig.fromJson(Map<String, dynamic> json) {
     final brand = BrandConfig.fromJson(json);
     final panel = json['panel'] as Map<String, dynamic>? ?? const {};
-    final announcementJson =
-        json['announcement'] as Map<String, dynamic>?;
+    final announcementJson = json['announcement'] as Map<String, dynamic>?;
     final featuresJson = json['features'] as Map<String, dynamic>?;
     final backupUrls = panel['subscription_backup_urls'];
     final update = json['update'] as Map<String, dynamic>? ?? const {};
@@ -86,8 +85,7 @@ class RemoteConfig {
       subscriptionBackupUrls: backupUrls is List
           ? backupUrls.whereType<String>().toList()
           : const [],
-      subscriptionFormat:
-          panel['subscription_format'] as String? ?? 'singbox',
+      subscriptionFormat: panel['subscription_format'] as String? ?? 'singbox',
       announcement: announcementJson == null
           ? null
           : RemoteConfigAnnouncement.fromJson(announcementJson),
@@ -179,44 +177,43 @@ class RemoteConfig {
 
   /// 除 `signature` 外的全部内容（签名对象就是它）。
   Map<String, dynamic> toJson() => {
-        'config_version': configVersion,
-        if (updatedAt != null) 'updated_at': updatedAt,
-        'min_app_version': minAppVersion,
-        'force_update': forceUpdate,
-        if (forceUpdateMessage != null)
-          'force_update_message': forceUpdateMessage,
-        if (downloadUrl.isNotEmpty) 'download_url': downloadUrl,
-        'brand': {
-          'app_name': brand.appName,
-          'logo_url': brand.logoUrl,
-          'primary_color':
-              '#${brand.primaryColor.toRadixString(16).substring(2).toUpperCase()}',
-          'accent_color':
-              '#${brand.accentColor.toRadixString(16).substring(2).toUpperCase()}',
-          'support_url': brand.supportUrl,
-        },
-        'panel': {
-          'panel_domain': panelDomain,
-          if (panelApiBase.isNotEmpty) 'panel_api_base': panelApiBase,
-          'min_panel_version': minPanelVersion,
-          'subscription_url': subscriptionUrl,
-          if (subscriptionBackupUrls.isNotEmpty)
-            'subscription_backup_urls': subscriptionBackupUrls,
-          'subscription_format': subscriptionFormat,
-        },
-        if (announcement != null) 'announcement': announcement!.toJson(),
-        'features': features.toJson(),
-        if (updateServerBaseUrl.isNotEmpty ||
-            updateVersionPath.isNotEmpty ||
-            updateOssBaseUrl.isNotEmpty ||
-            updateOssVersionPath.isNotEmpty)
-          'update': {
-            'server_base_url': updateServerBaseUrl,
-            'version_path': updateVersionPath,
-            'oss_base_url': updateOssBaseUrl,
-            'oss_version_path': updateOssVersionPath,
-          },
-      };
+    'config_version': configVersion,
+    if (updatedAt != null) 'updated_at': updatedAt,
+    'min_app_version': minAppVersion,
+    'force_update': forceUpdate,
+    if (forceUpdateMessage != null) 'force_update_message': forceUpdateMessage,
+    if (downloadUrl.isNotEmpty) 'download_url': downloadUrl,
+    'brand': {
+      'app_name': brand.appName,
+      'logo_url': brand.logoUrl,
+      'primary_color':
+          '#${brand.primaryColor.toRadixString(16).substring(2).toUpperCase()}',
+      'accent_color':
+          '#${brand.accentColor.toRadixString(16).substring(2).toUpperCase()}',
+      'support_url': brand.supportUrl,
+    },
+    'panel': {
+      'panel_domain': panelDomain,
+      if (panelApiBase.isNotEmpty) 'panel_api_base': panelApiBase,
+      'min_panel_version': minPanelVersion,
+      'subscription_url': subscriptionUrl,
+      if (subscriptionBackupUrls.isNotEmpty)
+        'subscription_backup_urls': subscriptionBackupUrls,
+      'subscription_format': subscriptionFormat,
+    },
+    if (announcement != null) 'announcement': announcement!.toJson(),
+    'features': features.toJson(),
+    if (updateServerBaseUrl.isNotEmpty ||
+        updateVersionPath.isNotEmpty ||
+        updateOssBaseUrl.isNotEmpty ||
+        updateOssVersionPath.isNotEmpty)
+      'update': {
+        'server_base_url': updateServerBaseUrl,
+        'version_path': updateVersionPath,
+        'oss_base_url': updateOssBaseUrl,
+        'oss_version_path': updateOssVersionPath,
+      },
+  };
 
   /// 验签：`signatureBase64` 是信封里的 `signature` 字段，
   /// `payload` 是除 `signature` 外的全部内容（验签前不做任何改动，
@@ -277,15 +274,14 @@ class RemoteConfigAnnouncement {
   final String? url;
 
   /// 我的页公告卡显示的文本（标题＋正文；标题为空时只显示正文）。
-  String get displayText =>
-      title.isEmpty ? body : '$title\n$body';
+  String get displayText => title.isEmpty ? body : '$title\n$body';
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'body': body,
-        if (url != null) 'url': url,
-      };
+    'id': id,
+    'title': title,
+    'body': body,
+    if (url != null) 'url': url,
+  };
 }
 
 /// 远程功能开关（默认全开；关掉某项只是远程降级，不改本地偏好）。
@@ -314,10 +310,10 @@ class RemoteConfigFeatures {
   final bool showTraffic;
 
   Map<String, dynamic> toJson() => {
-        'auto_select': autoSelect,
-        'tun_default': tunDefault,
-        'show_traffic': showTraffic,
-      };
+    'auto_select': autoSelect,
+    'tun_default': tunDefault,
+    'show_traffic': showTraffic,
+  };
 }
 
 /// 规范 JSON：key 按字典序递归排序、无空格、无换行。

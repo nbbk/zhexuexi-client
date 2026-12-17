@@ -1,6 +1,6 @@
 // ignore_for_file: deprecated_member_use
 // 0.1.87 桌面托盘/状态栏菜单定向测试：菜单状态打勾、平台裁剪、
-// 动作回调、复制环境变量文本、macOS 单击下拉。
+// 动作回调、复制环境变量文本、macOS 单击原生下拉（0.1.91 控制器不手动弹出）。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
@@ -14,8 +14,7 @@ class _FakeWindowOps implements TrayWindowOps {
   @override
   Future<void> ensureInitialized() async {}
   @override
-  Future<void> setPreventClose(bool value) async =>
-      calls.add('prevent:$value');
+  Future<void> setPreventClose(bool value) async => calls.add('prevent:$value');
   @override
   Future<void> hide() async => calls.add('hide');
   @override
@@ -72,7 +71,8 @@ void main() {
     );
     await Future<void>.value();
     final items = {
-      for (final e in tray.menu!.items!) if (e.key != null) e.key!: e,
+      for (final e in tray.menu!.items!)
+        if (e.key != null) e.key!: e,
     };
     expect(items['mode_global']!.checked, isTrue);
     expect(items['mode_rule']!.checked, isFalse);
@@ -81,7 +81,7 @@ void main() {
     expect(items['tun']!.checked, isFalse);
   });
 
-  test('macOS 菜单含 TUN 项（0.1.89），单击状态栏下拉菜单不打开窗口', () async {
+  test('macOS 菜单含 TUN 项（0.1.89），单击原生下拉、控制器不手动弹出（0.1.91）', () async {
     final tray = _FakeTrayOps();
     final c = _controller(tray, windows: false, mac: true);
     await c.init();
@@ -90,7 +90,7 @@ void main() {
     expect(keys, containsAll(['show', 'system_proxy', 'quit']));
     c.onTrayIconMouseDown();
     await Future<void>.value();
-    expect(tray.calls, contains('pop'));
+    expect(tray.calls, isNot(contains('pop')));
   });
 
   test('忙碌时模式项禁用、系统代理不被拦（0.1.89 拆开）', () async {
@@ -100,7 +100,8 @@ void main() {
     c.updateState(const TrayMenuState(busy: true));
     await Future<void>.value();
     final items = {
-      for (final e in tray.menu!.items!) if (e.key != null) e.key!: e,
+      for (final e in tray.menu!.items!)
+        if (e.key != null) e.key!: e,
     };
     expect(items['mode_rule']!.disabled, isTrue);
     expect(items['system_proxy']!.disabled, isFalse);
@@ -117,7 +118,13 @@ void main() {
     c.onToggleTun = () async => hits.add('tun');
     c.onCopyEnv = () async => hits.add('env');
     c.onOpenDir = () async => hits.add('dir');
-    for (final key in ['mode_direct', 'system_proxy', 'tun', 'copy_env', 'open_dir']) {
+    for (final key in [
+      'mode_direct',
+      'system_proxy',
+      'tun',
+      'copy_env',
+      'open_dir',
+    ]) {
       c.onTrayMenuItemClick(MenuItem(key: key));
     }
     await Future<void>.value();

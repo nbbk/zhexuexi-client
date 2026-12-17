@@ -45,22 +45,26 @@ class TrayNodeItem {
   }
 }
 
-/// 节点子菜单最多显示条数（0.1.89）：大订阅截断防菜单
-/// 拖慢/撑爆屏幕，当前选中节点永远保留在内，超出的条数
-/// 在菜单里明示、去客户端内选。
-const int trayNodeMenuCap = 50;
+/// 节点子菜单每页条数（0.1.91 分页）：第一页直接列在
+/// 「节点」子菜单里，其余每页一个同级「更多节点（第 N
+/// 页）」嵌套子菜单，全部节点可达、不截断。单页约 30
+/// 条防菜单撑爆屏幕。
+const int trayNodePageSize = 30;
 
-/// 按上限截断节点子菜单（纯逻辑，可单测）：返回
-/// （显示项， 隐藏条数）。选中项在截断范围外时顶掉最后一
-/// 个未选中项保进来。
-(List<TrayNodeItem>, int) capTrayNodes(List<TrayNodeItem> nodes) {
-  if (nodes.length <= trayNodeMenuCap) return (nodes, 0);
-  final shown = nodes.take(trayNodeMenuCap).toList();
-  final checked = nodes.where((n) => n.checked).firstOrNull;
-  if (checked != null && !shown.contains(checked)) {
-    shown[trayNodeMenuCap - 1] = checked;
-  }
-  return (shown, nodes.length - trayNodeMenuCap);
+/// 节点子菜单分页（纯逻辑，可单测）：按 [pageSize] 切页，
+/// 顺序不变、每项恰出现一次；空列表返回空。选中项留在
+/// 它所在的那一页（菜单构建时该页子菜单标签加 ✓ 标记）。
+List<List<TrayNodeItem>> paginateTrayNodes(
+  List<TrayNodeItem> nodes, {
+  int pageSize = trayNodePageSize,
+}) {
+  return [
+    for (var start = 0; start < nodes.length; start += pageSize)
+      nodes.sublist(
+        start,
+        start + pageSize > nodes.length ? nodes.length : start + pageSize,
+      ),
+  ];
 }
 
 /// 托盘/状态栏菜单的实时状态（0.1.87）：由主程序从 Riverpod
@@ -222,15 +226,19 @@ class _RealTrayOps implements TrayIconOps {
   @override
   Future<void> setContextMenu(Menu menu) async {
     await trayManager.setContextMenu(menu);
-    // 0.1.90 根因修复：nativeapi 托盘默认自带自动弹菜单
-    // （Windows 右键、macOS 单击），与本控制器手动
-    // _popUpMenu（先重建再 openContextMenu）双路竞态——
-    // 原生层先弹出旧菜单、手动路随即 setContextMenu 换掉
-    // 绑定并销毁旧项，点击落到已销毁的原生项上无反应
-    // （0.1.89 真机系统代理点不动）。关掉原生自动触发，
-    // 菜单只由手动路弹出，点击绑定与显示的菜单同一份。
-    trayManager.trayIcon?.setContextMenuTrigger(ContextMenuTrigger.none);
+    // 0.1.91：菜单只由原生层自动弹出（Windows 右键、
+    // macOS 单击），控制器不再手动重建＋弹出。手动路每次
+    // 右键先 setContextMenu 换绑定再 openContextMenu，旧
+    // 绑定随即销毁，菜单开着期间状态同步又可重建，点击
+    // 落到已销毁的原生项上无反应。原生自动菜单显示的
+    // 就是当前绑定，点击与显示同一份。
+    trayManager.trayIcon?.setContextMenuTrigger(
+      Platform.isWindows
+          ? ContextMenuTrigger.rightClicked
+          : ContextMenuTrigger.clicked,
+    );
   }
+
   @override
   Future<void> popUpContextMenu() => trayManager.popUpContextMenu();
   @override
@@ -240,8 +248,10 @@ class _RealTrayOps implements TrayIconOps {
 /// 桌面托盘/状态栏控制器（Windows＋macOS 共用）。
 ///
 /// 交互（0.1.87，用户确认口径）：
-/// - Windows：托盘左键显示窗口，右键弹菜单；点 × 最小化到托盘。
-/// - macOS：状态栏图标单击下拉菜单（不打开主窗口）；点窗口 ❌
+/// - Windows：托盘左键显示窗口，右键由原生层自动弹菜单；
+///   点 × 最小化到托盘。
+/// - macOS：状态栏图标单击由原生层自动下拉菜单（不打开
+///   主窗口）；点窗口 ❌
 ///   只关窗口挂后台，状态栏图标在、代理不断；真退出走菜单
 ///   「退出」或 Dock 右键退出（Dock 退出走 AppLifecycleListener
 ///   收尾，见 main.dart）。
@@ -282,6 +292,7 @@ class DesktopTrayController with WindowListener, TrayListener {
   static const String quitItemKey = 'quit';
   static const String nodesKey = 'nodes';
   static const String nodeKeyPrefix = 'node:';
+  static const String nodePageKeyPrefix = 'nodes_page:';
   static const String testSpeedKey = 'test_speed';
   static const String restartCoreKey = 'restart_core';
   static const String closeConnectionsKey = 'close_connections';
@@ -304,9 +315,10 @@ class DesktopTrayController with WindowListener, TrayListener {
   Future<void> Function()? onToggleProxy;
 
   /// 「系统代理」点击（Windows 0.1.88、macOS 0.1.89）：
-  /// 切换系统代理偏好（核心在跑立即应用/恢复，没跑只记
-  /// 偏好），不再启停核心。没接此回调时回落
-  /// [onToggleProxy] 大开关逻辑。
+  /// 切换系统代理偏好（核心在跑立即应用/恢复；核心没跑
+  /// 切到开时由 main 联动启动核心，切到关只记偏好，
+  /// 0.1.91）。没接此回调时回落 [onToggleProxy] 大开关
+  /// 逻辑。
   Future<void> Function()? onToggleSystemProxy;
   Future<void> Function()? onToggleTun;
   Future<void> Function()? onCopyEnv;
@@ -330,6 +342,10 @@ class DesktopTrayController with WindowListener, TrayListener {
   /// 图标切 activation policy 用，0.1.89）。
   void Function()? onAfterHide;
   void Function()? onBeforeShow;
+
+  /// 诊断日志回调（0.1.91）：菜单点击分发时记一行，
+  /// main 接到 CoreService 诊断日志（日志页可见）。
+  void Function(String message)? onDiagnosticLog;
 
   final Duration quitTimeout;
 
@@ -379,16 +395,12 @@ class DesktopTrayController with WindowListener, TrayListener {
     for (final n in s.nodes) '${n.index}|${n.label}|${n.checked}',
   ].join(';');
 
-  /// 同步菜单状态（模式/代理/TUN/节点变化时 main 调）。
-  bool _menuOpen = false;
-
+  /// 同步菜单状态（模式/代理/TUN/节点变化时 main 调）：
+  /// 签名去重，内容真变才重建原生菜单（0.1.91 起菜单由
+  /// 原生层自动弹出，不再弹出前重建）。
   void updateState(TrayMenuState state) {
     _state = state.copyWith(showTun: _isWindows() || _isMacOS());
     if (!_initialized) return;
-    // 菜单开着时不重建原生菜单（测速逐个回结果、状态
-    // 变化都会触发同步）：换掉显示中的绑定会让点击落空。
-    // 状态先记下，菜单关了再按最新状态重建一次。
-    if (_menuOpen) return;
     final signature = _signatureOf(_state);
     if (signature == _menuSignature) return;
     _menuSignature = signature;
@@ -422,7 +434,14 @@ class DesktopTrayController with WindowListener, TrayListener {
       disabled: s.busy,
       onClick: click(key),
     );
-    final (shownNodes, hiddenCount) = capTrayNodes(s.nodes);
+    final nodePages = paginateTrayNodes(s.nodes);
+    MenuItem nodeItem(TrayNodeItem node) => MenuItem.checkbox(
+      key: '$nodeKeyPrefix${node.index}',
+      label: node.label,
+      checked: node.checked,
+      disabled: s.busy,
+      onClick: click('$nodeKeyPrefix${node.index}'),
+    );
     return Menu(
       items: [
         MenuItem(
@@ -435,8 +454,11 @@ class DesktopTrayController with WindowListener, TrayListener {
         modeItem(modeGlobalKey, RoutingMode.global),
         modeItem(modeDirectKey, RoutingMode.direct),
         MenuItem.separator(),
-        // 节点子菜单（0.1.89）：选中打勾、延迟显示、测速
-        // 入口；大订阅按 trayNodeMenuCap 截断并明示隐藏数。
+        // 节点子菜单（0.1.89，0.1.91 分页）：选中打勾、
+        // 延迟显示、测速入口；每页 trayNodePageSize 条，
+        // 第一页直接列，其余进同级「更多节点（第 N 页）」
+        // 嵌套子菜单，全部节点可达。选中项所在页的标签
+        // 加 ✓ 标记，不打开分页也能看出选中在哪页。
         MenuItem.submenu(
           key: nodesKey,
           label: tr('节点'),
@@ -449,20 +471,20 @@ class DesktopTrayController with WindowListener, TrayListener {
                 onClick: click(testSpeedKey),
               ),
               MenuItem.separator(),
-              if (shownNodes.isEmpty)
+              if (nodePages.isEmpty)
                 MenuItem(label: tr('暂无节点'), disabled: true),
-              for (final node in shownNodes)
-                MenuItem.checkbox(
-                  key: '$nodeKeyPrefix${node.index}',
-                  label: node.label,
-                  checked: node.checked,
-                  disabled: s.busy,
-                  onClick: click('$nodeKeyPrefix${node.index}'),
-                ),
-              if (hiddenCount > 0)
-                MenuItem(
-                  label: trf('还有 {0} 个节点，请在客户端内选择', [hiddenCount]),
-                  disabled: true,
+              if (nodePages.isNotEmpty)
+                for (final node in nodePages.first) nodeItem(node),
+              if (nodePages.length > 1) MenuItem.separator(),
+              for (var page = 1; page < nodePages.length; page++)
+                MenuItem.submenu(
+                  key: '$nodePageKeyPrefix${page + 1}',
+                  label:
+                      '${trf('更多节点（第 {0} 页）', [page + 1])}'
+                      '${nodePages[page].any((n) => n.checked) ? ' ✓' : ''}',
+                  submenu: Menu(
+                    items: [for (final node in nodePages[page]) nodeItem(node)],
+                  ),
                 ),
             ],
           ),
@@ -520,24 +542,6 @@ class DesktopTrayController with WindowListener, TrayListener {
     return _trayOps.setContextMenu(buildMenu());
   }
 
-  /// 弹菜单前先按当前状态重建一次（0.1.89）：保证显示的
-  /// 菜单绑定是最新一份、点击回调接在活着的原生项上，
-  /// 不吃之前重建竞态留下的旧绑定。重建在弹出之前完成，
-  /// 菜单开着期间 updateState 签名去重、不再换绑定。
-  Future<void> _popUpMenu() async {
-    await _refreshMenu();
-    _menuOpen = true;
-    try {
-      await _trayOps.popUpContextMenu();
-    } finally {
-      _menuOpen = false;
-      // 开着期间攒下的状态变化现在补一次重建。
-      if (_signatureOf(_state) != _menuSignature) {
-        unawaited(_refreshMenu());
-      }
-    }
-  }
-
   @override
   void onWindowClose() {
     switch (_policy.onCloseRequested()) {
@@ -550,17 +554,19 @@ class DesktopTrayController with WindowListener, TrayListener {
 
   @override
   void onTrayIconMouseDown() {
-    if (_isMacOS()) {
-      // macOS 状态栏单击：下拉菜单，不打开主窗口。
-      unawaited(_popUpMenu());
-    } else {
+    // Windows 左键显示窗口；macOS 单击由原生层自动下拉
+    // 菜单（ContextMenuTrigger.clicked），这里不动作，
+    // 也不打开主窗口（0.1.91）。
+    if (_isWindows()) {
       unawaited(_showWindow());
     }
   }
 
   @override
   void onTrayIconRightMouseDown() {
-    unawaited(_popUpMenu());
+    // Windows 右键由原生层自动弹菜单
+    // （ContextMenuTrigger.rightClicked），控制器不再
+    // 手动重建＋弹出（0.1.91）。
   }
 
   String? _lastDispatchKey;
@@ -584,6 +590,7 @@ class DesktopTrayController with WindowListener, TrayListener {
     _lastDispatchKey = key;
     _lastDispatchAt = now;
     debugPrint('托盘菜单点击: $key');
+    onDiagnosticLog?.call(trf('托盘菜单点击: {0}', [key]));
     if (key.startsWith(nodeKeyPrefix)) {
       final index = int.tryParse(key.substring(nodeKeyPrefix.length));
       final item = _state.nodes.where((n) => n.index == index).firstOrNull;

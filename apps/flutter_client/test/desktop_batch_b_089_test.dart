@@ -1,9 +1,9 @@
 // ignore_for_file: deprecated_member_use
 // 0.1.89 批次 B 定向测试：Windows 托盘每项分发＋busy 不拦
-// 系统代理/TUN＋菜单签名去重/弹出前重建、节点子菜单截断
+// 系统代理/TUN＋菜单签名去重（0.1.91 起原生自动弹菜单、
+// 右键不手动重建/弹出）、节点子菜单分页（0.1.91）
 // 与标签、看门狗重启判定、端口冲突换端口、网速格式化、
 // 数据备份凭证口径。
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -45,7 +45,6 @@ class _FakeTrayOps implements TrayIconOps {
   final calls = <String>[];
   Menu? menu;
   int setMenuCount = 0;
-  Completer<void>? popGate;
   @override
   void addListener(TrayListener listener) {}
   @override
@@ -64,7 +63,6 @@ class _FakeTrayOps implements TrayIconOps {
   @override
   Future<void> popUpContextMenu() async {
     calls.add('pop');
-    await popGate?.future;
   }
 
   @override
@@ -167,7 +165,7 @@ void main() {
       expect(_item(menu, DesktopTrayController.tunKey).disabled, isFalse);
     });
 
-    test('状态没变不重建菜单，变了才重建；右键弹出前先重建', () async {
+    test('状态没变不重建菜单，变了才重建；右键原生弹菜单不手动重建/弹出（0.1.91）', () async {
       final tray = _FakeTrayOps();
       final c = _windows(_FakeWindowOps(), tray);
       await c.init();
@@ -183,23 +181,22 @@ void main() {
       tray.calls.clear();
       c.onTrayIconRightMouseDown();
       await Future<void>.delayed(Duration.zero);
-      expect(tray.calls, ['setMenu', 'pop']);
+      expect(tray.calls, isEmpty);
     });
 
-    test('菜单开着时状态变化不重建，关了补重建', () async {
+    test('右键后状态变化按签名重建一次，同状态不重复重建（0.1.91）', () async {
       final tray = _FakeTrayOps();
       final c = _windows(_FakeWindowOps(), tray);
       await c.init();
-      tray.popGate = Completer<void>();
       c.onTrayIconRightMouseDown();
       await Future<void>.delayed(Duration.zero);
-      final whileOpen = tray.setMenuCount;
+      final afterRightClick = tray.setMenuCount;
       c.updateState(const TrayMenuState(proxyRunning: true));
       await Future<void>.delayed(Duration.zero);
-      expect(tray.setMenuCount, whileOpen);
-      tray.popGate!.complete();
+      expect(tray.setMenuCount, afterRightClick + 1);
+      c.updateState(const TrayMenuState(proxyRunning: true));
       await Future<void>.delayed(Duration.zero);
-      expect(tray.setMenuCount, whileOpen + 1);
+      expect(tray.setMenuCount, afterRightClick + 1);
     });
 
     test('核心没跑时重启/关连接禁用，节点打勾与延迟标签', () async {
@@ -246,19 +243,32 @@ void main() {
     });
   });
 
-  group('节点子菜单截断', () {
-    test('超过上限截断并保留选中项，隐藏数正确', () {
-      final nodes = [for (var i = 0; i < 80; i++) _node(i, checked: i == 79)];
-      final (shown, hidden) = capTrayNodes(nodes);
-      expect(shown.length, trayNodeMenuCap);
-      expect(hidden, 30);
-      expect(shown.any((n) => n.index == 79 && n.checked), isTrue);
+  group('节点子菜单分页（0.1.91）', () {
+    test('94 节点分 4 页全部可达，选中在第 3 页', () {
+      final nodes = [for (var i = 0; i < 94; i++) _node(i, checked: i == 79)];
+      final pages = paginateTrayNodes(nodes);
+      expect(pages.map((p) => p.length), [30, 30, 30, 4]);
+      expect(
+        [for (final page in pages) ...page.map((n) => n.index)],
+        [for (var i = 0; i < 94; i++) i],
+        reason: '每项恰出现一次、顺序不变',
+      );
+      expect(pages[2].any((n) => n.index == 79 && n.checked), isTrue);
+      expect(trayNodePageSize, 30);
     });
 
-    test('不超上限原样返回', () {
-      final (shown, hidden) = capTrayNodes([_node(0), _node(1)]);
-      expect(shown.length, 2);
-      expect(hidden, 0);
+    test('一页以内单页，空列表无页，整页边界不生空页', () {
+      expect(paginateTrayNodes([_node(0), _node(1)]).length, 1);
+      expect(paginateTrayNodes(const []), isEmpty);
+      expect(
+        paginateTrayNodes([for (var i = 0; i < 30; i++) _node(i)]).length,
+        1,
+      );
+      expect(
+        paginateTrayNodes([for (var i = 0; i < 31; i++) _node(i)])
+            .map((p) => p.length),
+        [30, 1],
+      );
     });
   });
 

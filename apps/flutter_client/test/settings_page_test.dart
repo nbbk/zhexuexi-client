@@ -243,7 +243,7 @@ void main() {
     expect(find.text('清除缓存'), findsOneWidget);
     expect(find.text('客户端版本'), findsOneWidget);
     // 关于行显示的客户端版本与 pubspec / appVersion 常量一致（0.1.18）。
-    expect(find.text('0.1.90'), findsOneWidget);
+    expect(find.text('0.1.91'), findsOneWidget);
     // 分区顺序自上而下：外观 < 代理 < 通用 < 高级 < 关于。
     final tops = [
       for (final title in ['外观', '代理', '通用', '高级', '关于'])
@@ -441,7 +441,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(failing)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.90'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.91'), findsOneWidget);
     expect(find.textContaining('检查失败，请检查网络后重试'), findsOneWidget);
   });
 
@@ -474,7 +474,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.90'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.91'), findsOneWidget);
     expect(find.textContaining('远程配置暂未发布'), findsOneWidget);
     expect(find.textContaining('请检查网络后重试'), findsNothing);
   });
@@ -512,7 +512,7 @@ void main() {
       extraOverrides: [remoteConfigServiceProvider.overrideWithValue(service)],
     );
     await tapAsync(tester, find.text('检查更新'));
-    expect(find.textContaining('当前版本 0.1.90'), findsOneWidget);
+    expect(find.textContaining('当前版本 0.1.91'), findsOneWidget);
     expect(find.textContaining('已更新到配置 v1'), findsOneWidget);
   });
 
@@ -557,10 +557,7 @@ void main() {
       findsNothing,
     );
     expect(
-      find.descendant(
-        of: dialog,
-        matching: find.textContaining('example.com'),
-      ),
+      find.descendant(of: dialog, matching: find.textContaining('example.com')),
       findsNothing,
     );
   });
@@ -661,108 +658,113 @@ void main() {
     expect(state.speedTestAt, isNull);
   });
 
-  testWidgets('主题切换（0.1.72 底部滑出圆圈网格、0.1.73 二十套）：一行四个排五排、点玫粉/桃粉即换不关并持久化，行右侧名跟随', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    await pumpSettings(tester);
-    expect(find.text('界面主题'), findsOneWidget);
-    // 行右侧显示当前主题名（默认墨蓝）；选择框没开时只有这一处。
-    expect(find.text('墨蓝'), findsOneWidget);
-    await tapAsync(tester, find.text('界面主题'));
-    // 选择框打开：标题＋二十套都在（墨蓝在行右侧与格子里各一处）。
-    expect(find.text('界面主题'), findsNWidgets(2));
-    for (final name in [
-      '墨绿',
-      '石墨',
-      '绛红',
-      '冰蓝',
-      '青色',
-      '樱粉',
-      '玫粉',
-      '薄荷',
-      '奶茶',
-      '云白',
-      '雾蓝',
-      '青瓷',
-      '银灰',
-      '桃粉',
-      '燕麦',
-      '薄荷白',
-      '鹅黄',
-      '紫藤',
-      '珊瑚',
-    ]) {
-      expect(find.text(name), findsOneWidget, reason: name);
-    }
-    expect(find.text('墨蓝'), findsNWidgets(2));
-    // 一行四个排五排：前四格同高、第五格换行；二十格齐全。
-    Finder cell(String id) => find.byKey(ValueKey('theme-cell-$id'));
-    for (final id in [
-      'night',
-      'ink-green',
-      'graphite',
-      'crimson',
-      'ice-blue',
-      'cyan',
-      'sakura',
-      'rose',
-      'mint',
-      'milk-tea',
-      'cloud-white',
-      'mist-blue',
-      'celadon',
-      'silver-gray',
-      'peach-pink',
-      'oat',
-      'mint-white',
-      'goose-yellow',
-      'wisteria',
-      'coral',
-    ]) {
-      expect(cell(id), findsOneWidget, reason: id);
-    }
-    final row1Y = tester.getTopLeft(cell('night')).dy;
-    expect(tester.getTopLeft(cell('ink-green')).dy, closeTo(row1Y, 0.5));
-    expect(tester.getTopLeft(cell('graphite')).dy, closeTo(row1Y, 0.5));
-    expect(tester.getTopLeft(cell('crimson')).dy, closeTo(row1Y, 0.5));
-    expect(tester.getTopLeft(cell('ice-blue')).dy, greaterThan(row1Y));
-    // 第五排（亮色最后一排）在第四排下面。
-    expect(tester.getTopLeft(cell('coral')).dy,
-        greaterThan(tester.getTopLeft(cell('peach-pink')).dy));
-    // 选中描边框落在当前主题（默认墨蓝）：边框是点缀色，
-    // 未选格边框透明。
-    Color cellBorder(String id) {
-      final container = tester.widget<Container>(cell(id));
-      return ((container.decoration as BoxDecoration).border as Border)
-          .top
-          .color;
-    }
+  testWidgets(
+    '主题切换（0.1.72 底部滑出圆圈网格、0.1.73 二十套）：一行四个排五排、点玫粉/桃粉即换不关并持久化，行右侧名跟随',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await pumpSettings(tester);
+      expect(find.text('界面主题'), findsOneWidget);
+      // 行右侧显示当前主题名（默认墨蓝）；选择框没开时只有这一处。
+      expect(find.text('墨蓝'), findsOneWidget);
+      await tapAsync(tester, find.text('界面主题'));
+      // 选择框打开：标题＋二十套都在（墨蓝在行右侧与格子里各一处）。
+      expect(find.text('界面主题'), findsNWidgets(2));
+      for (final name in [
+        '墨绿',
+        '石墨',
+        '绛红',
+        '冰蓝',
+        '青色',
+        '樱粉',
+        '玫粉',
+        '薄荷',
+        '奶茶',
+        '云白',
+        '雾蓝',
+        '青瓷',
+        '银灰',
+        '桃粉',
+        '燕麦',
+        '薄荷白',
+        '鹅黄',
+        '紫藤',
+        '珊瑚',
+      ]) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
+      expect(find.text('墨蓝'), findsNWidgets(2));
+      // 一行四个排五排：前四格同高、第五格换行；二十格齐全。
+      Finder cell(String id) => find.byKey(ValueKey('theme-cell-$id'));
+      for (final id in [
+        'night',
+        'ink-green',
+        'graphite',
+        'crimson',
+        'ice-blue',
+        'cyan',
+        'sakura',
+        'rose',
+        'mint',
+        'milk-tea',
+        'cloud-white',
+        'mist-blue',
+        'celadon',
+        'silver-gray',
+        'peach-pink',
+        'oat',
+        'mint-white',
+        'goose-yellow',
+        'wisteria',
+        'coral',
+      ]) {
+        expect(cell(id), findsOneWidget, reason: id);
+      }
+      final row1Y = tester.getTopLeft(cell('night')).dy;
+      expect(tester.getTopLeft(cell('ink-green')).dy, closeTo(row1Y, 0.5));
+      expect(tester.getTopLeft(cell('graphite')).dy, closeTo(row1Y, 0.5));
+      expect(tester.getTopLeft(cell('crimson')).dy, closeTo(row1Y, 0.5));
+      expect(tester.getTopLeft(cell('ice-blue')).dy, greaterThan(row1Y));
+      // 第五排（亮色最后一排）在第四排下面。
+      expect(
+        tester.getTopLeft(cell('coral')).dy,
+        greaterThan(tester.getTopLeft(cell('peach-pink')).dy),
+      );
+      // 选中描边框落在当前主题（默认墨蓝）：边框是点缀色，
+      // 未选格边框透明。
+      Color cellBorder(String id) {
+        final container = tester.widget<Container>(cell(id));
+        return ((container.decoration as BoxDecoration).border as Border)
+            .top
+            .color;
+      }
 
-    expect(cellBorder('night'), AppThemes.night.tokens.gold);
-    expect(cellBorder('rose'), Colors.transparent);
+      expect(cellBorder('night'), AppThemes.night.tokens.gold);
+      expect(cellBorder('rose'), Colors.transparent);
 
-    // 点玫粉：立即切换并持久化，选择框不关（连着对比二十套），
-    // 选中框跟到玫粉、框本身颜色跟新主题走。
-    await tapAsync(tester, find.text('玫粉'));
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('app_theme_id'), 'rose');
-    expect(find.text('界面主题'), findsNWidgets(2));
-    // 选中框跟到玫粉格。边框色读当前 token——测试台的 MaterialApp
-    // 没接主题 provider、token 恒为墨蓝，所以这里仍是墨蓝金；
-    // 真机上框色跟新主题走（Impeller 玫粉截图验）。
-    expect(cellBorder('rose'), AppThemes.night.tokens.gold);
-    expect(cellBorder('night'), Colors.transparent);
-    // 再点亮色桃粉：同样立即切换并持久化、框不关，选中框跟过去。
-    await tapAsync(tester, find.text('桃粉'));
-    expect(prefs.getString('app_theme_id'), 'peach-pink');
-    expect(find.text('界面主题'), findsNWidgets(2));
-    expect(cellBorder('peach-pink'), AppThemes.night.tokens.gold);
-    expect(cellBorder('rose'), Colors.transparent);
-    // 点右上角关闭：框关掉，主题保持桃粉，行右侧名跟随。
-    await tapAsync(tester, find.byTooltip('关闭'));
-    expect(find.text('界面主题'), findsOneWidget);
-    expect(find.text('桃粉'), findsOneWidget);
-    expect(prefs.getString('app_theme_id'), 'peach-pink');
-  });
+      // 点玫粉：立即切换并持久化，选择框不关（连着对比二十套），
+      // 选中框跟到玫粉、框本身颜色跟新主题走。
+      await tapAsync(tester, find.text('玫粉'));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('app_theme_id'), 'rose');
+      expect(find.text('界面主题'), findsNWidgets(2));
+      // 选中框跟到玫粉格。边框色读当前 token——测试台的 MaterialApp
+      // 没接主题 provider、token 恒为墨蓝，所以这里仍是墨蓝金；
+      // 真机上框色跟新主题走（Impeller 玫粉截图验）。
+      expect(cellBorder('rose'), AppThemes.night.tokens.gold);
+      expect(cellBorder('night'), Colors.transparent);
+      // 再点亮色桃粉：同样立即切换并持久化、框不关，选中框跟过去。
+      await tapAsync(tester, find.text('桃粉'));
+      expect(prefs.getString('app_theme_id'), 'peach-pink');
+      expect(find.text('界面主题'), findsNWidgets(2));
+      expect(cellBorder('peach-pink'), AppThemes.night.tokens.gold);
+      expect(cellBorder('rose'), Colors.transparent);
+      // 点右上角关闭：框关掉，主题保持桃粉，行右侧名跟随。
+      await tapAsync(tester, find.byTooltip('关闭'));
+      expect(find.text('界面主题'), findsOneWidget);
+      expect(find.text('桃粉'), findsOneWidget);
+      expect(prefs.getString('app_theme_id'), 'peach-pink');
+    },
+  );
 
   testWidgets('主题选择框：默认不弹，点行滑出、点外面关掉', (tester) async {
     await pumpSettings(tester);
@@ -775,7 +777,9 @@ void main() {
     expect(find.byKey(const ValueKey('theme-cell-night')), findsNothing);
   });
 
-  testWidgets('主题圆圈（0.1.72/0.1.73）：暗色开关渐变＋点缀点、亮色底色渐变＋主色点，直径 52', (tester) async {
+  testWidgets('主题圆圈（0.1.72/0.1.73）：暗色开关渐变＋点缀点、亮色底色渐变＋主色点，直径 52', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     await pumpSettings(tester);
     await tapAsync(tester, find.text('界面主题'));
@@ -792,8 +796,10 @@ void main() {
       if (decoration?.shape == BoxShape.circle &&
           decoration?.gradient != null) {
         circleDecoration = decoration;
-        expect(tester.getSize(find.byWidget(element.widget)),
-            const Size(52, 52));
+        expect(
+          tester.getSize(find.byWidget(element.widget)),
+          const Size(52, 52),
+        );
       }
     }
     expect(circleDecoration, isNotNull);

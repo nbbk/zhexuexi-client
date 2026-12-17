@@ -1295,6 +1295,26 @@ class CoreService {
   /// 核心日志增量流（每批只推新行，日志页增量追加，不全量重建）。
   Stream<List<CoreLogEntry>> get coreLogStream => _coreLogController.stream;
 
+  /// 追加一行应用侧诊断日志（0.1.91）：与核心日志同进
+  /// 环形缓冲＋增量流，日志页可见（托盘菜单点击、系统
+  /// 代理/TUN 切换结果等）。level 4（Info）。调用方只
+  /// 传无敏感信息的一行。
+  void appendDiagnosticLog(String message) {
+    final entry = CoreLogEntry(
+      sequence: _nextCoreLogSequence++,
+      level: 4,
+      message: stripAnsiEscapes(message),
+      at: DateTime.now(),
+    );
+    _coreLogEntries.add(entry);
+    if (_coreLogEntries.length > coreLogMaxLines) {
+      _coreLogEntries.removeRange(0, _coreLogEntries.length - coreLogMaxLines);
+    }
+    if (!_coreLogController.isClosed) {
+      _coreLogController.add(List.unmodifiable([entry]));
+    }
+  }
+
   /// 诊断包用的核心日志尾巴：只取最近 50 行并格式化。
   List<String> get coreLogTail {
     final start = _coreLogEntries.length > 50 ? _coreLogEntries.length - 50 : 0;
@@ -1311,8 +1331,7 @@ class CoreService {
   static String _delayFailureText(ProxyDelayFailure? failure) =>
       switch (failure) {
         ProxyDelayFailure.notFound => tr('节点不在运行配置里'),
-        ProxyDelayFailure.timeout => tr('拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，建议换个节点或点「重新拨测」再试一次',
-        ),
+        ProxyDelayFailure.timeout => tr('拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，建议换个节点或点「重新拨测」再试一次'),
         ProxyDelayFailure.apiUnreachable => tr('控制接口无响应'),
         // 0.1.51：接口接了请求但没回音／回了怪东西，各给一句自己的原因。
         ProxyDelayFailure.apiTimeout => tr('控制接口响应超时'),
@@ -1360,8 +1379,7 @@ class CoreService {
       case WindowsServiceStatus.stopped:
         if (!await _plugin.startService()) {
           throw StateError(
-            tr('系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次',
-            ),
+            tr('系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
           );
         }
         return;
@@ -1381,8 +1399,7 @@ class CoreService {
         if (afterInstall == WindowsServiceStatus.stopped) {
           if (!await _plugin.startService()) {
             throw StateError(
-              tr('系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次',
-              ),
+              tr('系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
             );
           }
           return;
@@ -1436,9 +1453,7 @@ class CoreService {
     final owner = await _portOwner.findOwner(port);
     if (owner == null) return;
     if (!owner.isSingBox) {
-      _lastError = trf('端口 {0} 被 {1}（PID {2}）占着，代理核心起不来：请先关掉它，再点开关启动。（原始报错：{3}）',
-        [port, owner.imageName, owner.pid, rawError],
-      );
+      _lastError = trf('端口 {0} 被 {1}（PID {2}）占着，代理核心起不来：请先关掉它，再点开关启动。（原始报错：{3}）', [port, owner.imageName, owner.pid, rawError]);
       _status = CoreStatus.error;
       _statusController.add(_status);
       return;
@@ -1474,9 +1489,7 @@ class CoreService {
     }
     _lastError = freed
         ? trf('已回收占着端口 {0} 的旧 sing-box 进程，请再点一次开关启动。', [port])
-        : trf('端口 {0} 被旧版 sing-box（PID {1}）占着，自动回收失败：请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。（原始报错：{2}）',
-            [port, owner.pid, rawError],
-          );
+        : trf('端口 {0} 被旧版 sing-box（PID {1}）占着，自动回收失败：请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。（原始报错：{2}）', [port, owner.pid, rawError]);
     _status = CoreStatus.error;
     _statusController.add(_status);
   }
