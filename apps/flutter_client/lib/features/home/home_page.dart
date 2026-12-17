@@ -24,6 +24,7 @@ import '../../services/config_rebuild.dart';
 import '../../services/desktop_core_guard.dart';
 import '../../services/custom_rules_notifier.dart';
 import '../../services/egress_check.dart';
+import '../../services/favorite_store.dart';
 import '../../services/lan_address.dart';
 import '../../services/lan_proxy_notifier.dart';
 import '../../services/nodes_notifier.dart';
@@ -1060,7 +1061,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
   bool _testingAll = false;
 
   /// 已展开的分组 key；默认空＝全部折叠，只记在弹窗 State 里。
-  final Set<String> _expandedGroups = {};
+  final Set<String> _expandedGroups = {NodesNotifier.favoritesGroupKey};
 
   /// 按订阅分组：组内保持 [nodes] 原有顺序，不重排；组按首次出现
   /// 的顺序排。
@@ -1257,7 +1258,19 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
     final testingAll = _testingAll || nodesState.testingSpeed;
     final testingGroupKey = nodesState.testingGroupKey;
     final theme = Theme.of(context);
-    final groups = _groupNodes(nodes);
+    // 收藏组置顶（0.1.93）：与节点页同口径，默认展开；
+    // 原订阅分组顺序/折叠不变，收藏节点原组保留带星标。
+    final favoriteRecords = ref.watch(favoritesProvider);
+    final favoriteNodes = matchFavoriteNodes(favoriteRecords, nodes);
+    final groups = [
+      if (favoriteNodes.isNotEmpty)
+        (
+          key: NodesNotifier.favoritesGroupKey,
+          title: tr('收藏'),
+          nodes: favoriteNodes,
+        ),
+      ..._groupNodes(nodes),
+    ];
     return AlertDialog(
       title: Text(tr('选择节点')),
       actionsPadding: EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -1303,6 +1316,7 @@ class _NodePickerDialogState extends ConsumerState<_NodePickerDialog> {
                       for (final node in group.nodes)
                         _NodeRow(
                           node: node,
+                          isFavorite: isFavoriteNode(favoriteRecords, node),
                           isSelected: node.name == selectedName,
                           testingThis: testingKey == node.dedupKey,
                           testingAny: testingAll,
@@ -1462,6 +1476,7 @@ class _GroupHeader extends StatelessWidget {
 class _NodeRow extends StatelessWidget {
   const _NodeRow({
     required this.node,
+    this.isFavorite = false,
     required this.isSelected,
     required this.testingThis,
     required this.testingAny,
@@ -1471,6 +1486,7 @@ class _NodeRow extends StatelessWidget {
   });
 
   final Node node;
+  final bool isFavorite;
   final bool isSelected;
   final bool testingThis;
   final bool testingAny;
@@ -1485,7 +1501,25 @@ class _NodeRow extends StatelessWidget {
     return ListTile(
       selected: isSelected,
       selectedTileColor: theme.colorScheme.primary.withValues(alpha: 0.08),
-      title: Text(node.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Row(
+        children: [
+          if (isFavorite) ...[
+            AppIcon(
+              icon: AppIcons.star,
+              size: AppIconSize.sm,
+              color: const Color(0xFFE8B93C),
+            ),
+            SizedBox(width: 4),
+          ],
+          Expanded(
+            child: Text(
+              node.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
       subtitle: Tooltip(
         message: testingThis ? tr('正在测速…') : tr('点一下只测这一个节点'),
         child: InkWell(

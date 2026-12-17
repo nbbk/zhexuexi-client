@@ -23,6 +23,7 @@ import 'services/app_update/app_updater.dart';
 import 'services/app_update/semver.dart';
 import 'services/heartbeat_service.dart';
 import 'services/config_rebuild.dart';
+import 'services/favorite_store.dart';
 import 'services/desktop_core_guard.dart';
 import 'services/custom_rules_notifier.dart';
 import 'services/lan_proxy_notifier.dart';
@@ -542,6 +543,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
           ),
           busy: ref.read(routingModeProvider).switching,
           nodes: _trayNodeItems(),
+          favoriteNodes: _trayFavoriteItems(),
           testingSpeed: ref.read(nodesProvider).testingSpeed,
         ),
       );
@@ -600,6 +602,32 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
             checked: identical(state.nodes[i], selected),
             latencyMs: state.nodes[i].latencyMs,
             latencyFailed: state.nodes[i].latencyFailed,
+          ),
+    ];
+  }
+
+  /// 托盘「收藏」子菜单项（0.1.93）：按收藏先后，口径与
+  /// 节点菜单一致（不支持节点不进、选中打勾、延迟显示）；
+  /// index 是原列表下标，点击走同一选择链。空收藏返回空
+  /// 列表，菜单里不显示「收藏」子菜单。
+  List<TrayNodeItem> _trayFavoriteItems() {
+    final state = ref.read(nodesProvider);
+    final selected = state.selectedNode;
+    final favorites = matchFavoriteNodes(
+      ref.read(favoritesProvider),
+      state.nodes,
+    );
+    return [
+      for (final node in favorites)
+        if (SingboxConfigBuilder.selectorTagForNode(state.nodes, node) !=
+            null)
+          TrayNodeItem(
+            index: state.nodes.indexOf(node),
+            name: node.name,
+            protocolLabel: node.protocol.label,
+            checked: identical(node, selected),
+            latencyMs: node.latencyMs,
+            latencyFailed: node.latencyFailed,
           ),
     ];
   }
@@ -805,6 +833,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       });
       // 节点/选中/延迟变化同步回托盘节点子菜单（0.1.89）。
       ref.listen(nodesProvider, (_, _) => _syncTrayState());
+      ref.listen(favoritesProvider, (_, _) => _syncTrayState());
     }
     if (Platform.isWindows || Platform.isMacOS) {
       // 系统代理偏好/mixed 端口变化即同步进插件存储（桌面

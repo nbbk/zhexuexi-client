@@ -14,6 +14,7 @@ import '../core/singbox_config.dart';
 import '../core/singbox_core.dart';
 import '../core/userinfo.dart';
 import 'direct_latency_probe.dart';
+import 'favorite_store.dart';
 import 'remote_config_notifier.dart';
 import 'node_override_store.dart';
 import 'selected_node_store.dart';
@@ -372,6 +373,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// `_subscriptionGroupTitle` 同口径（那边另有 _groupNames 缓存，
   /// 算出来一样）。
   static String subscriptionGroupTitle(List<Node> nodes, String groupKey) {
+    if (groupKey == favoritesGroupKey) return tr('收藏');
     if (groupKey.isEmpty) return tr('未分组');
     for (final node in nodes) {
       if (subscriptionGroupKey(node) != groupKey) continue;
@@ -385,6 +387,24 @@ class NodesNotifier extends Notifier<NodesState> {
       }
     }
     return groupKey;
+  }
+
+  /// 收藏组的保留分组键（0.1.93）：组头测速/自动选择与
+  /// 后台重测范围共用；不会与订阅 id 撞（订阅 id 是
+  /// `primary`/`custom_…`/`single_nodes`）。
+  static const String favoritesGroupKey = '__favorites__';
+
+  /// 自动选择/后台重测的作用范围节点：null＝全部，
+  /// [favoritesGroupKey]＝只在收藏里，其余按订阅分组键。
+  /// 原有全量与按组口径不变，收藏只是多一个范围。
+  List<Node> _scopeNodes(String? groupKey) {
+    if (groupKey == null) return state.nodes;
+    if (groupKey == favoritesGroupKey) {
+      return matchFavoriteNodes(ref.read(favoritesProvider), state.nodes);
+    }
+    return state.nodes
+        .where((n) => subscriptionGroupKey(n) == groupKey)
+        .toList();
   }
 
   /// 取消进行中的测速（一键/组/自动选择）：在途的单次拨测等它回来
@@ -479,11 +499,7 @@ class NodesNotifier extends Notifier<NodesState> {
   @visibleForTesting
   Future<void> retestOnce() async {
     final scopeKey = state.autoSelectGroupKey;
-    final scopeNodes = scopeKey == null
-        ? state.nodes
-        : state.nodes
-              .where((n) => subscriptionGroupKey(n) == scopeKey)
-              .toList();
+    final scopeNodes = _scopeNodes(scopeKey);
     if (scopeNodes.isEmpty) return;
     final ok = scopeKey == null
         ? await testAllSpeeds()
@@ -2291,11 +2307,7 @@ class NodesNotifier extends Notifier<NodesState> {
   }
 
   Future<bool> _autoSelectInner({String? groupKey}) async {
-    final scopeNodes = groupKey == null
-        ? state.nodes
-        : state.nodes
-              .where((n) => subscriptionGroupKey(n) == groupKey)
-              .toList();
+    final scopeNodes = _scopeNodes(groupKey);
     if (scopeNodes.isEmpty) return false;
     final hasFresh = scopeNodes.any(
       (n) => n.latencyMs != null && SpeedResultStore.isFresh(n.latencyAt),

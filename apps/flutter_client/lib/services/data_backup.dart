@@ -19,6 +19,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/custom_rule.dart';
 import '../core/routing_mode.dart';
+import 'favorite_store.dart';
 import 'lan_proxy_notifier.dart';
 import 'settings_notifier.dart';
 import 'subscription_store.dart';
@@ -39,6 +40,7 @@ Map<String, dynamic> buildDataBackup({
   required List<CustomRule> customRules,
   required String? selectedNodeName,
   required String themeId,
+  List<FavoriteRecord> favorites = const [],
 }) {
   return {
     'format': 'zhexuexi-backup',
@@ -87,6 +89,8 @@ Map<String, dynamic> buildDataBackup({
           'enabled': rule.enabled,
         },
     ],
+    // 收藏记录（0.1.93）：哈希键不含凭证，可安全导出。
+    'favorites': [for (final r in favorites) r.toJson()],
     'excluded': ['loginToken', 'loginPassword', 'lanProxyPassword'],
   };
 }

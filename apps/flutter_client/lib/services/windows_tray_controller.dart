@@ -97,6 +97,7 @@ class TrayMenuState {
     this.showTun = false,
     this.busy = false,
     this.nodes = const [],
+    this.favoriteNodes = const [],
     this.testingSpeed = false,
   });
 
@@ -132,6 +133,11 @@ class TrayMenuState {
   /// 不支持节点不进菜单，与配置生成跳过口径一致）。
   final List<TrayNodeItem> nodes;
 
+  /// 收藏节点（0.1.93）：独立「收藏」子菜单的数据，
+  /// 按收藏先后排；为空时该子菜单不显示。原「节点」
+  /// 分页菜单保持不变，收藏不混排进去。
+  final List<TrayNodeItem> favoriteNodes;
+
   /// 正在测速：测速入口禁用并显示测速中。
   final bool testingSpeed;
 
@@ -143,6 +149,7 @@ class TrayMenuState {
     bool? showTun,
     bool? busy,
     List<TrayNodeItem>? nodes,
+    List<TrayNodeItem>? favoriteNodes,
     bool? testingSpeed,
   }) {
     return TrayMenuState(
@@ -153,6 +160,7 @@ class TrayMenuState {
       showTun: showTun ?? this.showTun,
       busy: busy ?? this.busy,
       nodes: nodes ?? this.nodes,
+      favoriteNodes: favoriteNodes ?? this.favoriteNodes,
       testingSpeed: testingSpeed ?? this.testingSpeed,
     );
   }
@@ -310,6 +318,7 @@ class DesktopTrayController with WindowListener, TrayListener {
   static const String openDirKey = 'open_dir';
   static const String quitItemKey = 'quit';
   static const String nodesKey = 'nodes';
+  static const String favoritesKey = 'favorites';
   static const String nodeKeyPrefix = 'node:';
   static const String nodePageKeyPrefix = 'nodes_page:';
   static const String testSpeedKey = 'test_speed';
@@ -412,6 +421,8 @@ class DesktopTrayController with WindowListener, TrayListener {
     s.testingSpeed,
     appLocaleListenable.value.name,
     for (final n in s.nodes) '${n.index}|${n.label}|${n.checked}',
+    'fav',
+    for (final n in s.favoriteNodes) '${n.index}|${n.label}|${n.checked}',
   ].join(';');
 
   /// 同步菜单状态（模式/代理/TUN/节点变化时 main 调）：
@@ -508,6 +519,18 @@ class DesktopTrayController with WindowListener, TrayListener {
             ],
           ),
         ),
+        // 收藏子菜单（0.1.93）：独立一段，点开直接看收藏
+        // 节点（选中打勾、延迟显示与节点菜单同口径，点击
+        // 走同一选择链）；空收藏时不显示这一项。原「节点」
+        // 分页菜单保持不变。
+        if (s.favoriteNodes.isNotEmpty)
+          MenuItem.submenu(
+            key: favoritesKey,
+            label: tr('收藏'),
+            submenu: Menu(
+              items: [for (final node in s.favoriteNodes) nodeItem(node)],
+            ),
+          ),
         // 系统代理/TUN 不随模式切换 busy 禁用（0.1.89 拆开，
         // 见 TrayMenuState.busy 注释）。
         MenuItem.checkbox(

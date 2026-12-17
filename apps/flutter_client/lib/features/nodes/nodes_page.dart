@@ -14,6 +14,7 @@ import '../../core/app_tokens.dart';
 import '../../core/ipv6_support.dart';
 import '../../core/node_model.dart';
 import '../../services/content_intake.dart';
+import '../../services/favorite_store.dart';
 import '../../services/node_link_builder.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/single_node_store.dart';
@@ -130,7 +131,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 已展开的订阅分组（分组键见 [_subscriptionGroupKey]）：
   /// 默认全部折叠（集合初始为空），点组头才展开；只记在页面
   /// State 里，不持久化——新出现的分组默认也是折叠的。
-  final Set<String> _expandedGroups = {};
+  final Set<String> _expandedGroups = {NodesNotifier.favoritesGroupKey};
 
   @override
   void initState() {
@@ -193,6 +194,9 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       nodesProvider.select(_isSpeedBusy),
       (previous, next) => _onSpeedBusyChanged(next),
     );
+    // 收藏记录（0.1.93）：收藏/取消时收藏组与星标跟着变，
+    // 整页重建一次（低频操作，不影响延迟行级更新）。
+    ref.watch(favoritesProvider);
     // 节点列表在结构变化时才读（ref.read）：延迟变化不经过这里。
     final nodes = ref.read(nodesProvider).nodes;
     final hasNodes = nodes.isNotEmpty;
@@ -1230,7 +1234,23 @@ class _NodesPageState extends ConsumerState<NodesPage> {
         _groupNames.putIfAbsent(key, () => null);
       }
     }
-    return [for (final key in order) ..._buildGroupSlivers(key, groups[key]!)];
+    // 收藏组置顶（0.1.93）：在当前（搜索过滤后）列表里按
+    // 收藏记录匹配，顺序按收藏先后；没有收藏命中就不显示
+    // 收藏组。原订阅分组顺序与折叠口径一字不动，收藏节点
+    // 在原组保留原位带星标。
+    final favorites = matchFavoriteNodes(
+      ref.read(favoritesProvider),
+      nodes,
+    );
+    return [
+      if (favorites.isNotEmpty)
+        ..._buildGroupSlivers(
+          NodesNotifier.favoritesGroupKey,
+          favorites,
+          titleOverride: tr('收藏'),
+        ),
+      for (final key in order) ..._buildGroupSlivers(key, groups[key]!),
+    ];
   }
 
   /// 分组键：与 [NodesNotifier.subscriptionGroupKey] 同一个定义
@@ -1268,9 +1288,13 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 供 [_subscriptionGroupTitle] 取标题用）。
   final Map<String, String?> _groupNames = {};
 
-  List<Widget> _buildGroupSlivers(String groupKey, List<Node> nodes) {
+  List<Widget> _buildGroupSlivers(
+    String groupKey,
+    List<Node> nodes, {
+    String? titleOverride,
+  }) {
     if (nodes.isEmpty) return [];
-    final title = _subscriptionGroupTitle(groupKey);
+    final title = titleOverride ?? _subscriptionGroupTitle(groupKey);
     // 展开态按分组键记（不是按标题：同名不同订阅的键不同，
     // 各自独立折叠/展开）。
     final expanded = _expandedGroups.contains(groupKey);
@@ -1278,6 +1302,7 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     // （订阅 id 是 `single_nodes`）和未分组组没有可刷新的订阅。
     final firstSubId = nodes.first.subscriptionId?.trim();
     final refreshable =
+        groupKey != NodesNotifier.favoritesGroupKey &&
         firstSubId != null &&
         firstSubId.isNotEmpty &&
         firstSubId != SingleNodeStore.singleNodesId;
@@ -1690,6 +1715,20 @@ class _NodeRow extends ConsumerWidget {
                       ),
                     ),
                   ),
+                  // 收藏星标（0.1.93）：只作标记不可点（收藏/取消
+                  // 走长按/右键菜单，不挤行宽、不误触选中）。
+                  if (ref.watch(
+                    favoritesProvider.select(
+                      (records) => isFavoriteNode(records, node),
+                    ),
+                  )) ...[
+                    AppIcon(
+                      icon: AppIcons.star,
+                      size: AppIconSize.sm,
+                      color: const Color(0xFFE8B93C),
+                    ),
+                    SizedBox(width: 4),
+                  ],
                   // IPv6 角标（0.1.41，③）：v6 节点（字面量地址或名字带
                   // `-v6-`）在名字后挂一个小标记，v4 节点没有。
                   if (isIPv6Node(node))
@@ -1759,6 +1798,7 @@ Future<void> _showNodeMenu(
   Node node,
   Offset position,
 ) async {
+  final favorited = isFavoriteNode(ref.read(favoritesProvider), node);
   final result = await showLiquidGlassMenu<String>(
     context: context,
     position: position,
@@ -1772,6 +1812,13 @@ Future<void> _showNodeMenu(
         value: 'edit',
         label: tr('编辑'),
         key: ValueKey('node-menu-edit'),
+      ),
+      (
+        title: null,
+        isDivider: false,
+        value: 'favorite',
+        label: favorited ? tr('取消收藏') : tr('收藏'),
+        key: ValueKey('node-menu-favorite'),
       ),
       (
         title: null,
@@ -1804,6 +1851,8 @@ Future<void> _showNodeMenu(
       await Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => NodeDetailPage(node: node)),
       );
+    case 'favorite':
+      await ref.read(favoritesProvider.notifier).toggle(node);
     case 'speed':
       await ref.read(nodesProvider.notifier).testSingleSpeed(node);
     case 'delete':

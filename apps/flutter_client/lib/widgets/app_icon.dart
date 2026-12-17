@@ -110,6 +110,9 @@ class AppIcons {
   /// 右箭头（Icons.chevron_right）。
   static const IconData chevronRight = LucideIcons.chevron_right;
 
+  /// 收藏星标（0.1.93）。
+  static const IconData star = LucideIcons.star;
+
   /// 诊断 / 反馈（Icons.bug_report_outlined）。
   static const IconData bug = LucideIcons.bug;
 

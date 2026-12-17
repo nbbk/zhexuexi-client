@@ -39,6 +39,7 @@ import '../../services/diagnostics_service.dart';
 import '../../services/lan_address.dart';
 import '../../services/lan_proxy_notifier.dart';
 import '../../services/macos_system_proxy.dart';
+import '../../services/favorite_store.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/per_app_proxy_notifier.dart';
 import '../../services/remote_config_notifier.dart';
@@ -672,6 +673,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         customRules: ref.read(customRulesProvider),
         selectedNodeName: ref.read(nodesProvider).selectedNodeName,
         themeId: ref.read(appThemeProvider),
+        favorites: ref.read(favoritesProvider),
       );
       final path = await writeDataBackup(backup);
       if (!mounted) return;

@@ -554,6 +554,8 @@ const Map<String, String> enStrings = {
   '流量口径': 'Traffic counting',
   '流量口径：全部节点（限流按全部节点流量算，以面板用量为准）': 'Traffic counting: all nodes (limits are based on traffic across all nodes; the panel\'s usage figures prevail)',
   '测当前节点': 'Test current node',
+  '收藏': 'Favorites',
+  '取消收藏': 'Remove from favorites',
   '测速': 'Test',
   '测速中…': 'Testing…',
   '测速全部': 'Test all',
