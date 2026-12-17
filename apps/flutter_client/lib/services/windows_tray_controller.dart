@@ -335,6 +335,7 @@ class DesktopTrayController with WindowListener, TrayListener {
   static const String nodePageKeyPrefix = 'nodes_page:';
   static const String testSpeedKey = 'test_speed';
   static const String restartCoreKey = 'restart_core';
+  static const String restartClientKey = 'restart_client';
   static const String closeConnectionsKey = 'close_connections';
 
   final TrayClosePolicy _policy;
@@ -374,6 +375,9 @@ class DesktopTrayController with WindowListener, TrayListener {
   /// 「重启核心」：停后按当前配置再起（手动重启不触发
   /// 看门狗计数）。
   Future<void> Function()? onRestartCore;
+
+  /// 「重启客户端」：停核心恢复代理后拉起新进程。
+  Future<void> Function()? onRestartClient;
 
   /// 「关闭全部连接」：Clash API 关全部现有连接。
   Future<void> Function()? onCloseConnections;
@@ -575,6 +579,11 @@ class DesktopTrayController with WindowListener, TrayListener {
           onClick: click(restartCoreKey),
         ),
         MenuItem(
+          key: restartClientKey,
+          label: tr('重启客户端'),
+          onClick: click(restartClientKey),
+        ),
+        MenuItem(
           key: closeConnectionsKey,
           label: tr('关闭全部连接'),
           disabled: !s.proxyRunning,
@@ -731,6 +740,8 @@ class DesktopTrayController with WindowListener, TrayListener {
         unawaited(onTestSpeed?.call() ?? Future.value());
       case restartCoreKey:
         unawaited(onRestartCore?.call() ?? Future.value());
+      case restartClientKey:
+        unawaited(onRestartClient?.call() ?? Future.value());
       case closeConnectionsKey:
         unawaited(onCloseConnections?.call() ?? Future.value());
       case quitItemKey:
@@ -762,6 +773,13 @@ class DesktopTrayController with WindowListener, TrayListener {
   }
 
   Future<void> showWindow() => _showWindow();
+
+  /// 重启客户端收尾：新进程已安排拉起后走正常退出链
+  /// （onBeforeQuit 幂等停核心/恢复代理）。
+  Future<void> quitForRestart() async {
+    _policy.requestQuit();
+    await _quit();
+  }
 }
 
 /// 旧名保留（单实例唤醒等既有引用）。

@@ -6,6 +6,7 @@
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/core_provider.dart';
 import '../core/singbox_core.dart';
@@ -153,16 +154,48 @@ Future<String?> ensureMixedPortFree(
   bool? isDesktop,
 }) async {
   if (!(isDesktop ?? (Platform.isWindows || Platform.isMacOS))) return null;
-  if (ref.read(coreServiceProvider).status == CoreStatus.started) {
+  if (ref.read(coreServiceProvider).status != CoreStatus.stopped) {
     return null;
   }
   final check = portFree ?? isTcpPortFree;
-  final port = ref.read(lanProxyProvider).port;
+  var port = ref.read(lanProxyProvider).port;
+  // 端口稳定（0.1.96）：曾因真外部占用换过端口时记下原
+  // 偏好端口，原端口空出来就换回，不长期漂移。
+  final prefs = await SharedPreferences.getInstance();
+  final original = prefs.getInt('mixed_port_original');
+  if (original != null && original != port && await check(original)) {
+    await ref.read(lanProxyProvider.notifier).setPort(original);
+    await prefs.remove('mixed_port_original');
+    syncWindowsSystemProxyPreference(ref);
+    syncMacosSystemProxyPreference(ref);
+    port = original;
+  }
   if (await check(port)) return null;
-  await Future<void>.delayed(recheckDelay);
-  if (await check(port)) return null;
-  final next = await (freePort ?? findFreeTcpPort)();
+  // TUN 切换/刚停核心时旧进程释放 mixed 端口需要时间：
+  // 多轮复查（默认 5×1 秒）仍被占才换端口，避免自家
+  // 端口被自己占的误判换端口、系统代理指向漂移。
+  for (var attempt = 0; attempt < 5; attempt++) {
+    await Future<void>.delayed(recheckDelay);
+    if (await check(port)) return null;
+  }
+  // 真被外部占用才换：从偏好端口往上确定性扫描空闲端口
+  // （不再随机分配临时端口，每次切换端口都不同），并记下
+  // 原偏好端口待空出后换回。
+  int? next;
+  if (freePort != null) {
+    next = await freePort();
+  } else {
+    for (var candidate = port + 1; candidate <= port + 200; candidate++) {
+      if (candidate > 65535) break;
+      if (await check(candidate)) {
+        next = candidate;
+        break;
+      }
+    }
+    next ??= await findFreeTcpPort();
+  }
   if (next == null || next == port) return null;
+  if (original == null) await prefs.setInt('mixed_port_original', port);
   await ref.read(lanProxyProvider.notifier).setPort(next);
   syncWindowsSystemProxyPreference(ref);
   syncMacosSystemProxyPreference(ref);

@@ -157,6 +157,7 @@ void main() {
         'system_proxy',
         'tun',
         'restart_core',
+              'restart_client',
         'close_connections',
         'copy_env',
         'open_dir',

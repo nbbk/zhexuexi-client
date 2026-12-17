@@ -92,6 +92,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   /// 密码行是否明文显示密码（默认打码）。
   bool _showLanPassword = false;
+  bool _tunSwitching = false;
+  bool _systemProxySwitching = false;
 
   @override
   void initState() {
@@ -131,6 +133,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   /// 与模式切换同一行为）。写配置失败时把开关拨回去，不留“界面
   /// 开着、配置没开”的两张皮。
   Future<void> _onTunChanged(bool value) async {
+    if (_tunSwitching) return;
+    _tunSwitching = true;
+    try {
+      await _onTunChangedInner(value);
+    } finally {
+      _tunSwitching = false;
+    }
+  }
+
+  Future<void> _onTunChangedInner(bool value) async {
     // macOS TUN（0.1.89）：独立偏好 macosTun，记偏好后
     // 重建配置（核心在跑时重载，root 核心随之启停）；
     // 失败回滚，不留界面与配置两张皮。
@@ -189,6 +201,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   /// 记偏好＋同步插件，核心在跑立即应用/恢复；失败开关
   /// 回滚并提示，不假勾。核心没跑只记偏好，下次启动生效。
   Future<void> _onSystemProxyChanged(bool value) async {
+    if (_systemProxySwitching) return;
+    _systemProxySwitching = true;
+    try {
+      await _onSystemProxyChangedInner(value);
+    } finally {
+      _systemProxySwitching = false;
+    }
+  }
+
+  Future<void> _onSystemProxyChangedInner(bool value) async {
     final prev = ref.read(settingsProvider).systemProxy;
     if (value == prev) return;
     // macOS 与 Windows 同口径（0.1.89）：核心在跑立即

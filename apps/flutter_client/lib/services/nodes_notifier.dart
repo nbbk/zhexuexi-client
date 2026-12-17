@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/clash_api_client.dart';
 import '../core/core_provider.dart';
@@ -502,7 +504,7 @@ class _CachedSubscriptionResult {
 
 /// 节点列表的状态管理（切片 1：拉取＋解析＋列表；切片 4：测速与自动选择）。
 class NodesNotifier extends Notifier<NodesState> {
-  NodesNotifier({this.fetchGate = const Duration(seconds: 60)});
+  NodesNotifier({this.fetchGate = const Duration(seconds: 20)});
 
   /// 单条订阅拉取的总闸：拉取＋404 时的远程配置重试全程最长等这么久，
   /// 超时按“网络不通，稍后重试”记错，刷新一定能结束（0.1.30：
@@ -741,14 +743,23 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 显示一句“订阅地址已变，已自动切换到新地址”。手动加的订阅
   /// 不参与远程配置更新、不参与 404 重试。
   Future<void> refresh() async {
-    final entries = await _loadEntries();
-    final singles = await _loadTaggedSingleNodes();
+    final loaded = await Future.wait([_loadEntries(), _loadTaggedSingleNodes()]);
+    final entries = loaded[0] as List<SubscriptionEntry>;
+    final singles = loaded[1] as List<Node>;
     if (entries.isEmpty && singles.isEmpty) {
       _cachedResults.clear();
       state = state.copyWith(status: NodesStatus.initial);
       return;
     }
-    state = state.copyWith(status: NodesStatus.loading);
+    // 启动秒开（0.1.96）：先显本地缓存订阅/节点，后台并行
+    // 刷新更新；有缓存时不进 loading 空等网络。
+    await _loadPersistedCache(entries);
+    final hasCache = _cachedResults.values.any((c) => c.nodes.isNotEmpty);
+    if (hasCache) {
+      await _rebuildIncremental(entries, singles);
+    } else {
+      state = state.copyWith(status: NodesStatus.loading);
+    }
     final enabled = entries.where((e) => e.enabled).toList();
     if (enabled.isEmpty) {
       // 没有启用的订阅（只有单节点、或订阅全停用）：上面那路
@@ -811,14 +822,7 @@ class NodesNotifier extends Notifier<NodesState> {
     try {
       await _fetchIntoCacheInner(entry).timeout(fetchGate);
     } on TimeoutException {
-      _cachedResults[entry.id] = _CachedSubscriptionResult(
-        nodes: [],
-        failedCount: 0,
-        userinfo: null,
-        format: null,
-        errorMessage: tr('网络不通，稍后重试'),
-        lastUpdated: null,
-      );
+      _recordFetchFailure(entry, tr('网络不通，稍后重试'));
     }
   }
 
@@ -834,6 +838,7 @@ class NodesNotifier extends Notifier<NodesState> {
         errorMessage: null,
         lastUpdated: DateTime.now(),
       );
+      unawaited(_persistCache());
     } on SubscriptionException catch (e) {
       if (entry.isPrimary && e.kind == SubscriptionErrorKind.invalid) {
         final retried = await _retryPrimaryWithRemoteConfig(entry.url);
@@ -843,25 +848,163 @@ class NodesNotifier extends Notifier<NodesState> {
           return;
         }
       }
-      _cachedResults[entry.id] = _CachedSubscriptionResult(
-        nodes: const [],
-        failedCount: 0,
-        userinfo: null,
-        format: null,
-        errorMessage: e.message,
-        lastUpdated: null,
-      );
+      _recordFetchFailure(entry, e.message);
     } catch (_) {
       // 兜底：任何未预料的异常都记成该条的错误，不让 Future 炸掉界面。
-      _cachedResults[entry.id] = _CachedSubscriptionResult(
-        nodes: [],
-        failedCount: 0,
-        userinfo: null,
-        format: null,
-        errorMessage: tr('网络不通，稍后重试'),
-        lastUpdated: null,
-      );
+      _recordFetchFailure(entry, tr('网络不通，稍后重试'));
     }
+  }
+
+
+  /// 刷新失败保留缓存（0.1.96）：已有节点时只记错误，
+  /// 节点/userinfo/更新时间保留，不清空列表。
+  void _recordFetchFailure(SubscriptionEntry entry, String message) {
+    final prev = _cachedResults[entry.id];
+    _cachedResults[entry.id] = _CachedSubscriptionResult(
+      nodes: prev?.nodes ?? const [],
+      failedCount: prev?.failedCount ?? 0,
+      userinfo: prev?.userinfo,
+      format: prev?.format,
+      errorMessage: message,
+      lastUpdated: prev?.lastUpdated,
+    );
+  }
+
+  static const String _cacheKey = 'subscription_nodes_cache_v1';
+
+  Map<String, dynamic> _nodeToJson(Node n) => {
+    'name': n.name,
+    'protocol': n.protocol.name,
+    'address': n.address,
+    'port': n.port,
+    'source': n.source.name,
+    'uuidOrPassword': n.uuidOrPassword,
+    'transport': n.transport,
+    'tls': n.tls,
+    'sni': n.sni,
+    'wsPath': n.wsPath,
+    'wsHost': n.wsHost,
+    'method': n.method,
+    'group': n.group,
+    'isPlainText': n.isPlainText,
+    'username': n.username,
+    'realityPublicKey': n.realityPublicKey,
+    'realityShortId': n.realityShortId,
+    'fingerprint': n.fingerprint,
+    'flow': n.flow,
+    'alpn': n.alpn,
+    'congestionControl': n.congestionControl,
+    'hopPorts': n.hopPorts,
+    'subscriptionId': n.subscriptionId,
+    'subscriptionName': n.subscriptionName,
+    'egressIpVersion': n.egressIpVersion?.name,
+  };
+
+  Node? _nodeFromJson(Map<String, dynamic> j) {
+    try {
+      return Node(
+        name: j['name'] as String,
+        protocol: NodeProtocol.values.byName(j['protocol'] as String),
+        address: j['address'] as String,
+        port: j['port'] as int,
+        source: NodeSource.values.byName(j['source'] as String),
+        uuidOrPassword: j['uuidOrPassword'] as String?,
+        transport: j['transport'] as String? ?? 'tcp',
+        tls: j['tls'] as bool? ?? false,
+        sni: j['sni'] as String?,
+        wsPath: j['wsPath'] as String?,
+        wsHost: j['wsHost'] as String?,
+        method: j['method'] as String?,
+        group: j['group'] as String?,
+        isPlainText: j['isPlainText'] as bool? ?? false,
+        username: j['username'] as String?,
+        realityPublicKey: j['realityPublicKey'] as String?,
+        realityShortId: j['realityShortId'] as String?,
+        fingerprint: j['fingerprint'] as String?,
+        flow: j['flow'] as String?,
+        alpn: j['alpn'] as String?,
+        congestionControl: j['congestionControl'] as String?,
+        hopPorts: j['hopPorts'] as String?,
+        subscriptionId: j['subscriptionId'] as String?,
+        subscriptionName: j['subscriptionName'] as String?,
+        egressIpVersion: j['egressIpVersion'] == null
+            ? null
+            : EgressIpVersion.values.byName(j['egressIpVersion'] as String),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 成功拉取后落盘缓存，供下次启动秒显。
+  Future<void> _persistCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final data = <String, dynamic>{};
+      for (final e in _cachedResults.entries) {
+        final c = e.value;
+        if (!c.succeeded || c.nodes.isEmpty) continue;
+        data[e.key] = {
+          'nodes': c.nodes.map(_nodeToJson).toList(),
+          'failedCount': c.failedCount,
+          'format': c.format?.name,
+          'lastUpdated': c.lastUpdated?.millisecondsSinceEpoch,
+          'userinfo': c.userinfo == null
+              ? null
+              : {
+                  'upload': c.userinfo!.upload,
+                  'download': c.userinfo!.download,
+                  'total': c.userinfo!.total,
+                  'expire': c.userinfo!.expire,
+                },
+        };
+      }
+      await prefs.setString(_cacheKey, jsonEncode(data));
+    } catch (_) {}
+  }
+
+  /// 启动读落盘缓存进内存（只认当前订阅条目）。
+  Future<void> _loadPersistedCache(List<SubscriptionEntry> entries) async {
+    if (_cachedResults.isNotEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cacheKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return;
+      for (final entry in entries) {
+        final item = decoded[entry.id];
+        if (item is! Map<String, dynamic>) continue;
+        final nodes = <Node>[];
+        for (final n in (item['nodes'] as List? ?? const [])) {
+          if (n is Map<String, dynamic>) {
+            final node = _nodeFromJson(n);
+            if (node != null) nodes.add(node);
+          }
+        }
+        if (nodes.isEmpty) continue;
+        final ui = item['userinfo'] as Map<String, dynamic>?;
+        _cachedResults[entry.id] = _CachedSubscriptionResult(
+          nodes: nodes,
+          failedCount: item['failedCount'] as int? ?? 0,
+          userinfo: ui == null
+              ? null
+              : SubscriptionUserinfo(
+                  upload: ui['upload'] as int?,
+                  download: ui['download'] as int?,
+                  total: ui['total'] as int?,
+                  expire: ui['expire'] as int?,
+                ),
+          format: item['format'] == null
+              ? null
+              : SubscriptionFormat.values.byName(item['format'] as String),
+          errorMessage: null,
+          lastUpdated: item['lastUpdated'] == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(item['lastUpdated'] as int),
+        );
+      }
+    } catch (_) {}
   }
 
   /// 给拉到的节点打上订阅来源（返回新列表，原节点对象不动）。
@@ -941,8 +1084,9 @@ class NodesNotifier extends Notifier<NodesState> {
         continue;
       }
       failedCount += cached.failedCount;
-      if (cached.succeeded) {
+      if (cached.succeeded || cached.nodes.isNotEmpty) {
         anySuccess = true;
+        if (!cached.succeeded) firstError ??= cached.errorMessage;
         format ??= cached.format;
         if (entry.isPrimary) primaryUserinfo = cached.userinfo;
         for (final node in cached.nodes) {

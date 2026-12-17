@@ -87,7 +87,7 @@ class _StubCoreService extends CoreService {
   int stopCalls = 0;
 
   @override
-  Future<void> start({bool isRetry = false}) async {
+  Future<void> start({bool isRetry = false, int? expectedGeneration}) async {
     startCalls++;
   }
 

@@ -387,7 +387,8 @@ void main() {
         expect(notice, contains('2080'));
         expect(notice, contains('32080'));
         expect(container.read(lanProxyProvider).port, 32080);
-        // 端口空闲时不动。
+        // 原偏好端口空出来后自动换回（0.1.96 端口稳定），
+        // 不长期停在临时端口上漂移。
         final none = await ensureMixedPortFree(
           captured,
           isDesktop: true,
@@ -395,7 +396,7 @@ void main() {
           recheckDelay: Duration.zero,
         );
         expect(none, isNull);
-        expect(container.read(lanProxyProvider).port, 32080);
+        expect(container.read(lanProxyProvider).port, 2080);
       });
     });
   });

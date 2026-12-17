@@ -396,13 +396,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 桌面端口冲突自动换端口（0.1.89）：mixed 端口被占
     // 时换空闲端口并提示，配置/系统代理/环境变量同源
     // 跟着新端口走（见 desktop_core_guard.dart）。
+    setState(() => _busy = true);
     final portNotice = await ensureMixedPortFree(ref);
     if (portNotice != null && mounted) _showSnack(portNotice);
     // 启动前把系统代理偏好与 mixed 端口同步进插件（Windows
     // 单点，见 windows_system_proxy.dart）。
     syncWindowsSystemProxyPreference(ref);
     syncMacosSystemProxyPreference(ref);
-    setState(() => _busy = true);
     try {
       final mode = ref.read(routingModeProvider).mode;
       final result = await core.applyNodes(

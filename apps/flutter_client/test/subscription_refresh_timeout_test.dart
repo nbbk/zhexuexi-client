@@ -204,10 +204,10 @@ void main() {
       expect(seen.first.connectTimeout, const Duration(seconds: 5));
     });
 
-    test('默认总闸是 60 秒', () {
+    test('默认总闸是 20 秒', () {
       expect(
         SubscriptionService().fetchNodesTimeout,
-        const Duration(seconds: 60),
+        const Duration(seconds: 20),
       );
     });
 

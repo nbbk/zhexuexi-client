@@ -189,6 +189,7 @@ class CoreService {
     // 核心日志环形缓冲：内存里只留最近 1000 行，不写盘。运行日志页
     // 用全量缓冲；诊断包仍只取最近 50 行，避免报告被日志淹没。
     this.coreLogMaxLines = 1000,
+    this.operationTimeout = const Duration(seconds: 30),
     // 端口归属诊断（0.1.31：bind 失败时查谁占了端口；测试可注入 fake）。
     WindowsPortOwner? portOwner,
     // 规则模式 geoip 规则集（0.1.36）：默认走真实现（资产拷到应用支持目录）；
@@ -308,6 +309,33 @@ class CoreService {
 
   CoreStatus _status = CoreStatus.stopped;
   String? _lastError;
+
+  /// 核心操作串行队列（0.1.96）：start/stop/reload/apply/
+  /// 看门狗/托盘联动全部经此排队，插件异步状态事件未落地前
+  /// 下一项不进，避免 stop 未完成就 start、TUN 重建与手动
+  /// 启停交错时 helper 报 `singbox is running`。
+  Future<void>? _operationQueue;
+
+  /// 显式启停代次：看门狗延迟重启带上调度时代次，用户期间
+  /// 手动启停后旧看门狗任务自动作废，不把已关的代理拉起。
+  int _operationGeneration = 0;
+  int get operationGeneration => _operationGeneration;
+
+  /// 最近一次真正 started 时的配置；与当前配置一致时重复
+  /// start 直接成功，不再调插件 startVpn 撞 is running。
+  String? _runningConfigJson;
+
+  Future<T> _enqueueOperation<T>(Future<T> Function() operation) async {
+    final previous = _operationQueue;
+    final done = Completer<void>();
+    _operationQueue = done.future;
+    if (previous != null) await previous;
+    try {
+      return await operation();
+    } finally {
+      done.complete();
+    }
+  }
 
   /// init() 是否失败及其原因（0.1.19）：插件初始化失败（如 Windows
   /// 上资产里没有 sing-box.exe / helper，复制失败）时记下来，
@@ -443,17 +471,20 @@ class CoreService {
       // 别只甩一串英文。诊断是异步的，跑完改写 _lastError 再推一次
       // 状态、界面跟着刷新。
       if (state is ProxyStopped && state.errMessage != null) {
-        unawaited(_diagnoseBindFailure(state.errMessage!));
+        final generation = _operationGeneration;
+        unawaited(_enqueueOperation(() => _diagnoseBindFailure(state.errMessage!, generation)));
       }
       // 新一轮启动：上一轮的异常原因与探活失败都清掉（2026-11-26
       // 二轮修复：started 时清 _lastError，首页不再把上一轮的
       // “连接失败”带到新一轮；探活位也从头算，不沿用旧结论）。
       // 停核心时同样清探活位：停了就没有什么“出站拨测失败”可言。
       if (state is ProxyStarted) {
+        _runningConfigJson = _currentConfigJson;
         _lastError = null;
         _setProbe(const ProbeState(failed: false));
         _startSampling();
       } else if (state is ProxyStopped) {
+        _runningConfigJson = null;
         _setProbe(const ProbeState(failed: false));
         _stopSampling();
       }
@@ -508,6 +539,36 @@ class CoreService {
   /// [lanProxyPassword] 非空时写鉴权 `users`（见
   /// [SingboxConfigBuilder.build]）。
   Future<ConfigApplyResult> applyNodes(
+    List<Node> nodes, {
+    RoutingMode mode = RoutingMode.rule,
+    String? selectedNodeName,
+    bool autoSelect = false,
+    EgressPreference egressPreference = EgressPreference.followNode,
+    Map<String, NodeIPv6Egress>? ipv6EgressOverride,
+    List<CustomRule> customRules = const [],
+    bool tunEnabled = false,
+    bool lanProxy = false,
+    int lanProxyPort = SingboxConfigBuilder.mixedPort,
+    String? lanProxyUsername,
+    String? lanProxyPassword,
+  }) => _enqueueOperation(
+    () => _applyNodesLocked(
+      nodes,
+      mode: mode,
+      selectedNodeName: selectedNodeName,
+      autoSelect: autoSelect,
+      egressPreference: egressPreference,
+      ipv6EgressOverride: ipv6EgressOverride,
+      customRules: customRules,
+      tunEnabled: tunEnabled,
+      lanProxy: lanProxy,
+      lanProxyPort: lanProxyPort,
+      lanProxyUsername: lanProxyUsername,
+      lanProxyPassword: lanProxyPassword,
+    ),
+  );
+
+  Future<ConfigApplyResult> _applyNodesLocked(
     List<Node> nodes, {
     RoutingMode mode = RoutingMode.rule,
     String? selectedNodeName,
@@ -642,8 +703,23 @@ class CoreService {
     _lastLanProxyUsername = lanProxyUsername;
     _lastLanProxyPassword = lanProxyPassword;
     // 只在已运行时重载；停止状态下只写盘，等 start() 时再读。
-    if (_status == CoreStatus.started) {
-      await _plugin.serviceReload();
+    // 0.1.96：配置没变不重载；重载等终态，失败（含 helper
+    // 报 is running）走停净再启自恢复，仍失败才报 apply 失败，
+    // 调用方据此回滚 TUN/系统代理偏好，不留两张皮。
+    if (_status == CoreStatus.starting ||
+        _status == CoreStatus.stopping) {
+      await _waitForTerminalStatus();
+    }
+    if (_status == CoreStatus.started && _runningConfigJson != json) {
+      final reloaded = await _reloadLocked();
+      if (!reloaded) {
+        return ConfigApplyResult(
+          ok: false,
+          errors: [_lastError ?? tr('核心重载失败')],
+          skipped: built.skipped,
+          nodeCount: _appliedNodeCount,
+        );
+      }
     }
     return ConfigApplyResult(
       ok: true,
@@ -1192,29 +1268,62 @@ class CoreService {
     }
   }
 
-  /// 经本地 mixed 入站的 HTTPS GET：收到任何 HTTP 响应即算通
-  /// （状态码不限，204 只是约定）；连不上、超时、握手失败都算不通。
-  Future<bool> _probeRealTraffic() async {
-    HttpClient? client;
+  /// 当前配置 mixed 入站端口（0.1.96）：探活必须走真实
+  /// mixed 端口——端口被占用换过/用户改过时写死 2080 会
+  /// 永远探不通、误报「真实流量不通」，而实际流量正常。
+  int _mixedPortFromConfig() {
+    final json = _currentConfigJson;
+    if (json == null) return 2080;
     try {
-      client = HttpClient();
-      client.findProxy = (_) => 'PROXY 127.0.0.1:2080';
-      client.connectionTimeout = const Duration(seconds: 10);
-      final request = await client.getUrl(
-        Uri.parse('https://www.gstatic.com/generate_204'),
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 10),
-      );
-      await response.drain<void>();
-      debugPrint('[CoreService] 真实流量拨测 status=${response.statusCode}');
-      return true;
-    } catch (e) {
-      debugPrint('[CoreService] 真实流量拨测失败 $e');
-      return false;
-    } finally {
-      client?.close(force: true);
+      final decoded = jsonDecode(json);
+      if (decoded is! Map<String, dynamic>) return 2080;
+      final inbounds = decoded['inbounds'];
+      if (inbounds is List) {
+        for (final ib in inbounds) {
+          if (ib is Map<String, dynamic> && ib['type'] == 'mixed') {
+            final port = ib['listen_port'];
+            if (port is int && port > 0) return port;
+          }
+        }
+      }
+    } catch (_) {}
+    return 2080;
+  }
+
+  /// 经本地 mixed 入站的 HTTPS GET：收到任何 HTTP 响应即算通
+  /// （状态码不限，204 只是约定）；多目标兜底＋各重试一次，
+  /// 单目标被墙/超时不误报整条路不通。
+  Future<bool> _probeRealTraffic() async {
+    final port = _mixedPortFromConfig();
+    const targets = [
+      'https://www.gstatic.com/generate_204',
+      'https://cp.cloudflare.com/generate_204',
+    ];
+    for (final target in targets) {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        HttpClient? client;
+        try {
+          client = HttpClient();
+          client.findProxy = (_) => 'PROXY 127.0.0.1:$port';
+          client.connectionTimeout = const Duration(seconds: 8);
+          final request = await client.getUrl(Uri.parse(target));
+          final response = await request.close().timeout(
+            const Duration(seconds: 8),
+          );
+          await response.drain<void>();
+          debugPrint(
+            '[CoreService] 真实流量拨测 port=$port target=$target '
+            'status=${response.statusCode}',
+          );
+          return true;
+        } catch (e) {
+          debugPrint('[CoreService] 真实流量拨测失败 port=$port $target $e');
+        } finally {
+          client?.close(force: true);
+        }
+      }
     }
+    return false;
   }
 
   /// 拨测用的出站 tag：当前配置里 selector `Proxy` 的默认出站，
@@ -1255,6 +1364,9 @@ class CoreService {
 
   /// 核心日志环形缓冲上限（默认最近 1000 行）。
   final int coreLogMaxLines;
+
+  /// 单次核心启停/重载等待插件终态的上限（0.1.96）。
+  final Duration operationTimeout;
 
   /// 采样时序环形缓冲（内存，核心停即清空，不写盘）。
   final List<String> _timeline = [];
@@ -1339,32 +1451,121 @@ class CoreService {
         _ => tr('拨测失败，可能是 DNS 或节点不通'),
       };
 
-  /// 启动代理。没有可用配置时直接报错，不让核心空跑。
-  /// 插件初始化失败过（[_initError]）时先报初始化失败，不报
-  /// “没有可用配置”——后者会掩盖真正原因（0.1.19）。
-  Future<void> start({bool isRetry = false}) async {
+  /// 启动代理（0.1.96 串行队列）：重复 start、stop 未落地
+  /// 就 start、看门狗与手动启停交错都排队；已在跑且配置
+  /// 一致直接成功，配置不一致走重载，不撞插件 is running。
+  /// [expectedGeneration] 供看门狗延迟重启：期间用户手动
+  /// 启停过则本任务作废。
+  Future<void> start({bool isRetry = false, int? expectedGeneration}) {
+    if (!isRetry) _operationGeneration++;
+    return _enqueueOperation(
+      () => _startLocked(isRetry: isRetry, expectedGeneration: expectedGeneration),
+    );
+  }
+
+  Future<void> _startLocked({
+    required bool isRetry,
+    int? expectedGeneration,
+  }) async {
+    if (expectedGeneration != null &&
+        expectedGeneration != _operationGeneration) {
+      return;
+    }
     if (_initError != null) {
       throw StateError(trf('代理核心初始化失败：{0}', [_initError]));
     }
     if (_currentConfigJson == null) {
       throw StateError(tr('没有可用配置：请先拉取订阅生成配置再启动'));
     }
-    // 新一轮显式启动：bind 回收重试的次数清零（0.1.31）；跳跃重试
-    // 的次数与已试端口也清零（0.1.42，②）；诊断里的自动重试
-    // （isRetry）不重置，不然会无限重试。
     if (!isRetry) {
       _bindRetryUsed = false;
       _hopAttemptsThisStart = 0;
       _triedHopPorts.clear();
     }
+    if (_status == CoreStatus.starting ||
+        _status == CoreStatus.stopping) {
+      await _waitForTerminalStatus();
+    }
+    if (_status == CoreStatus.started) {
+      if (_runningConfigJson == _currentConfigJson) {
+        // 显式再 start 同配置：不重调插件，但重新拨测一轮
+        // （跳跃预算已清零，探活失败可再试换端口）。
+        unawaited(_verifyControlApi());
+        return;
+      }
+      if (await _reloadLocked()) return;
+      throw StateError(_lastError ?? tr('核心重载失败'));
+    }
     final path = await _usingConfigPath();
     await _ensureSelectedProfile(path);
-    // Windows：系统服务是启动的前置条件（0.1.19）——新机器上服务
-    // 从没装过，startVpn 只会经 HTTP 找不到 helper 而静默失败。
-    // 未安装时先安装（弹 UAC，用户点“是”才继续）、已安装未运行时
-    // 先启动；拒绝或失败都抛明确原因，界面弹出来，不静默。
     if (Platform.isWindows) await _ensureWindowsServiceReady();
+    if (await _startOnceLocked()) return;
+    // helper 仍有旧核心在跑（状态流已翻 error）：先重载让
+    // 新配置生效并重新触发 started 副作用；重载也不行就
+    // 停净再启一次，不把 is running 直接甩给用户。
+    if (_isAlreadyRunningError(_lastError)) {
+      appendDiagnosticLog(tr('核心已在运行，正在按当前配置恢复'));
+      if (await _reloadLocked()) return;
+      await _stopLocked();
+      if (await _startOnceLocked()) return;
+    }
+    if (_bindPortOf(_lastError ?? '') != null) {
+      // TUN 切换/重启时旧核心 mixed 端口未释放就启新核心：
+      // 等释放后停净再启一次，不误判换端口。
+      appendDiagnosticLog(tr('端口释放中，正在等待后重新启动'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await _stopLocked();
+      if (await _startOnceLocked()) return;
+    }
+    throw StateError(_lastError ?? tr('代理核心启动失败'));
+  }
+
+  Future<bool> _startOnceLocked() async {
     await _plugin.startVpn();
+    await _waitForTerminalStatus();
+    return _status == CoreStatus.started;
+  }
+
+  Future<bool> _reloadLocked() async {
+    await _plugin.serviceReload();
+    await _waitForTerminalStatus();
+    if (_status == CoreStatus.started) return true;
+    if (_isAlreadyRunningError(_lastError) ||
+        _bindPortOf(_lastError ?? '') != null) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await _stopLocked();
+      return _startOnceLocked();
+    }
+    return false;
+  }
+
+  static bool _isAlreadyRunningError(String? error) {
+    if (error == null) return false;
+    final lower = error.toLowerCase();
+    return lower.contains('singbox is running') ||
+        lower.contains('sing-box is running') ||
+        lower.contains('already running');
+  }
+
+  /// 等插件状态落到终态（started/stopped/error）。插件
+  /// start/stop 返回不等于状态事件已投递（广播流异步），
+  /// 不等就放行下一操作正是竞态来源。超时不抛：状态留
+  /// 给后续操作按真实状态再判定。
+  Future<void> _waitForTerminalStatus() async {
+    bool terminal(CoreStatus s) =>
+        s == CoreStatus.started ||
+        s == CoreStatus.stopped ||
+        s == CoreStatus.error;
+    if (terminal(_status)) {
+      // 广播事件可能刚排队：让一拍再确认，避免读到旧终态。
+      await Future<void>.delayed(Duration.zero);
+      if (terminal(_status)) return;
+    }
+    try {
+      await _statusController.stream
+          .firstWhere(terminal)
+          .timeout(operationTimeout);
+    } catch (_) {}
   }
 
   /// Windows 启动前置：确认 `clash_sing_service` 已安装且在运行。
@@ -1418,26 +1619,37 @@ class CoreService {
     }
   }
 
-  /// 停止代理。
-  Future<void> stop() async {
-    await _plugin.stopVpn();
+  /// 停止代理（0.1.96 串行队列）：已停直接成功，停等终态。
+  Future<void> stop() {
+    _operationGeneration++;
+    return _enqueueOperation(_stopLocked);
   }
 
-  /// 退出前收尾（0.1.31）：停掉主核心代理＋杀掉残留的测速核心子进程，
-  /// 不留孤儿占着 2080 / 锁安装文件夹。
-  ///
-  /// 托盘“完全退出”与更新重启前调；点 × 藏托盘不调（代理保持运行）。
-  /// 各步 best-effort、带超时，失败不拦退出（残留由更新脚本的
-  /// taskkill 与启动时的端口诊断再收一遍）。
-  /// 注意：只停代理（stopVpn），不停 Windows 服务本身——服务空跑
-  /// 不占端口，下次启动不用再弹 UAC。
-  Future<void> shutdownForExit() async {
-    try {
-      // 20 秒：macOS 恢复系统代理/DNS 可能走特权助手超时
-      // （8 秒）＋授权弹窗，10 秒会把异步收尾截断留残留。
-      await stop().timeout(const Duration(seconds: 20));
-    } catch (_) {}
-    await MeasurementCoreTracker.killAll();
+  Future<void> _stopLocked() async {
+    if (_status == CoreStatus.stopped) return;
+    await _plugin.stopVpn();
+    await _waitForTerminalStatus();
+  }
+
+  /// 原子重启核心（托盘「重启核心」）：停＋起同一队列项，
+  /// 中间不插看门狗/手动操作。
+  Future<void> restart() {
+    _operationGeneration++;
+    return _enqueueOperation(() async {
+      await _stopLocked();
+      await _startLocked(isRetry: true);
+    });
+  }
+
+  /// 退出前收尾：停核心＋杀残留测速核心，同一队列项。
+  Future<void> shutdownForExit() {
+    _operationGeneration++;
+    return _enqueueOperation(() async {
+      try {
+        await _stopLocked().timeout(const Duration(seconds: 20));
+      } catch (_) {}
+      await MeasurementCoreTracker.killAll();
+    });
   }
 
   /// 启动失败里 bind 占端口的诊断与回收（0.1.31）。
@@ -1449,7 +1661,8 @@ class CoreService {
   /// 回收成功且本轮没重试过就自动再起一次；是别的程序就把进程名
   /// 与 PID 明明白白报给用户；查不到归属时保留原报错。
   /// 改写 [_lastError] 后再推一次状态，界面跟着刷新成中文原因。
-  Future<void> _diagnoseBindFailure(String rawError) async {
+  Future<void> _diagnoseBindFailure(String rawError, int generation) async {
+    if (generation != _operationGeneration) return;
     final port = _bindPortOf(rawError);
     if (port == null) return;
     final owner = await _portOwner.findOwner(port);
@@ -1481,7 +1694,9 @@ class CoreService {
       _status = CoreStatus.error;
       _statusController.add(_status);
       try {
-        await start(isRetry: true);
+        if (generation == _operationGeneration) {
+          await _startLocked(isRetry: true);
+        }
       } catch (e) {
         _lastError = trf('重新启动失败：{0}', [e]);
         _status = CoreStatus.error;

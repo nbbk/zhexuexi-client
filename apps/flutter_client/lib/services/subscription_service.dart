@@ -25,7 +25,7 @@ class SubscriptionService {
   SubscriptionService({
     Dio? dio,
     FlutterSecureStorage? storage,
-    this.fetchNodesTimeout = const Duration(seconds: 60),
+    this.fetchNodesTimeout = const Duration(seconds: 20),
     this.connectTimeout = const Duration(seconds: 5),
   }) : _dio = dio ?? Dio(),
        _storage = storage ?? createSecureStorage();
@@ -195,7 +195,7 @@ class SubscriptionService {
   /// 试下一格式；404/410/429/400 直接抛，不回退。
   /// 返回节点、解析失败数、userinfo 头与最终生效的格式。
   ///
-  /// 总闸：整条回退链最长等 [fetchNodesTimeout]（默认 60 秒），超时按
+  /// 总闸：整条回退链最长等 [fetchNodesTimeout]（默认 20 秒），超时按
   /// 网络问题报，不让调用方（刷新按钮）无限等下去。
   Future<NodeListResult> fetchNodes({required String subscriptionUrl}) async {
     try {

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mmkv/mmkv.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/app_motion.dart';
 import 'core/app_theme.dart';
@@ -70,7 +71,7 @@ const int imageCacheMaximumSize = 100;
 /// 不显式传同一目录原生侧会读到空库。2026-11-26 真机就是栽在这里：
 /// Java 侧从未初始化，点开关时 SettingsManager 类初始化失败被毒化，
 /// 之后每次访问只剩 NoClassDefFoundError。
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   // 0.1.94 性能/内存：图片缓存上限收紧（默认 100MB）；
   // 0.1.95 再收到 16MB＋100 条（口径见上面两个常量）。
@@ -83,6 +84,10 @@ Future<void> main() async {
   // 守卫失败不阻断启动：最坏是多开，不丢启动（见
   // services/windows_single_instance.dart）。
   if (Platform.isWindows) {
+    // 重启客户端拉起的新进程等旧进程退出释放单实例锁。
+    if (args.contains('--restarted')) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
     try {
       final first = await WindowsSingleInstanceGuard.instance
           .ensureFirstInstance();
@@ -365,19 +370,55 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         final core = ref.read(coreServiceProvider);
         if (core.status != CoreStatus.started) return;
         _watchdog.suppress = true;
+        _watchdogTimer?.cancel();
         try {
-          await core.stop();
-          final notice = await ensureMixedPortFree(ref);
-          if (notice != null) _showNotice(notice);
           syncWindowsSystemProxyPreference(ref);
           syncMacosSystemProxyPreference(ref);
-          await core.start(isRetry: true);
+          await core.restart();
         } catch (_) {
           await tray.showWindow();
         } finally {
           _watchdog.suppress = false;
           _watchdog.reset();
           _syncTrayState();
+        }
+      };
+      // 重启客户端（0.1.96）：记下代理运行状态，停核心
+      // 恢复系统代理/DNS 后拉起新进程再退出；新进程启动
+      // 后按标记恢复代理运行（见 _initCore）。
+      tray.onRestartClient = () async {
+        final core = ref.read(coreServiceProvider);
+        final wasRunning = core.status == CoreStatus.started;
+        _watchdog.suppress = true;
+        _watchdogTimer?.cancel();
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool('restart_restore_proxy', wasRunning);
+          await prefs.setInt(
+            'restart_restore_at',
+            DateTime.now().millisecondsSinceEpoch,
+          );
+          await core.shutdownForExit();
+          final exe = Platform.resolvedExecutable;
+          if (Platform.isMacOS && exe.contains('.app/Contents/MacOS/')) {
+            final bundle = exe.substring(0, exe.indexOf('.app/') + 4);
+            await Process.start('/usr/bin/open', [
+              '-n',
+              bundle,
+              '--args',
+              '--restarted',
+            ], mode: ProcessStartMode.detached);
+          } else {
+            await Process.start(
+              exe,
+              ['--restarted'],
+              mode: ProcessStartMode.detached,
+            );
+          }
+          await tray.quitForRestart();
+        } catch (_) {
+          _watchdog.suppress = false;
+          await tray.showWindow();
         }
       };
       tray.onCloseConnections = () async {
@@ -465,6 +506,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     // 订阅自动更新（切片 5）：每天一次、仅 Wi-Fi；条件不满足时
     // 什么都不做，不阻断界面。
     unawaited(maybeAutoRefreshSubscription(ref));
+    unawaited(_restoreProxyAfterRestart());
   }
 
   /// Windows 系统代理真实状态缓存（托盘勾选）：先用上次回读
@@ -503,6 +545,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
           ]),
         );
         _watchdogTimer?.cancel();
+        final generation = ref.read(coreServiceProvider).operationGeneration;
         _watchdogTimer = Timer(decision.delay, () async {
           if (!mounted) return;
           final core = ref.read(coreServiceProvider);
@@ -515,7 +558,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
             if (notice != null) _showNotice(notice);
             syncWindowsSystemProxyPreference(ref);
             syncMacosSystemProxyPreference(ref);
-            await core.start(isRetry: true);
+            await core.start(isRetry: true, expectedGeneration: generation);
           } catch (_) {
             // 重启失败状态流会再报 error，看门狗按次数继续
             // 判定或用完提示，不在这里连环重试。
@@ -736,6 +779,28 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         .setProxyRunning(
           ref.read(coreServiceProvider).status == CoreStatus.started,
         );
+  }
+
+  /// 重启客户端后恢复代理（0.1.96）：标记新鲜且重启前
+  /// 在跑时，等节点/设置加载后按托盘同口径启动一次。
+  Future<void> _restoreProxyAfterRestart() async {
+    if (!Platform.isWindows && !Platform.isMacOS) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final restore = prefs.getBool('restart_restore_proxy') ?? false;
+      final at = prefs.getInt('restart_restore_at') ?? 0;
+      await prefs.remove('restart_restore_proxy');
+      await prefs.remove('restart_restore_at');
+      if (!restore) return;
+      if (DateTime.now().millisecondsSinceEpoch - at > 120000) return;
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted) return;
+      await ref.read(nodesProvider.notifier).refresh();
+      if (!mounted) return;
+      if (ref.read(coreServiceProvider).status != CoreStatus.started) {
+        await _toggleProxyFromTray();
+      }
+    } catch (_) {}
   }
 
   void _syncAndroidWidget({required bool includeStatus}) {
