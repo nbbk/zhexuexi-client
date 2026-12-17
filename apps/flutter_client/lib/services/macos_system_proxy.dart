@@ -77,6 +77,26 @@ Future<bool> setMacosSystemProxy(
   return true;
 }
 
+/// 清理系统代理残留（0.1.92，与 Windows
+/// clearWindowsSystemProxyResidual 同口径）：核心没跑但
+/// networksetup 仍指向本机 mixed 端口时，disable 恢复原设置
+/// 并把偏好置关反映意图——[setMacosSystemProxy] 核心没跑时
+/// 只记偏好、不动系统设置，清残留必须走这里。恢复失败返回
+/// false 且偏好不动（勾选仍显残留，不假关）。[service] 可
+/// 注入测试替身。
+Future<bool> clearMacosSystemProxyResidual(
+  WidgetRef ref, {
+  MacosSystemProxyService? service,
+}) async {
+  if (!Platform.isMacOS) return true;
+  final svc = service ?? await _service();
+  final result = await svc.disable();
+  if (result != MacosProxyResult.ok) return false;
+  await ref.read(settingsProvider.notifier).setSystemProxy(false);
+  syncMacosSystemProxyPreference(ref);
+  return true;
+}
+
 /// 回读系统代理真实状态（状态栏勾选用，不看偏好/标志）。
 Future<bool> macosSystemProxyApplied(
   WidgetRef ref, {

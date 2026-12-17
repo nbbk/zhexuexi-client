@@ -144,6 +144,19 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
 
   bool _coreReadyForWidget = false;
 
+  /// 托盘/状态栏系统代理与 TUN 切换的串行队列（0.1.92）：
+  /// 连续点击排队执行，目标在执行时按新鲜真实状态算，不丢
+  /// 点击、不并发竞态；两项共用同一队列防交叉（系统代理
+  /// 停核心与 TUN 重建配置不能同时跑）。
+  Future<void> _trayToggleQueue = Future<void>.value();
+
+  Future<void> _enqueueTrayToggle(Future<void> Function() action) {
+    final run = _trayToggleQueue.then((_) => action());
+    // 单次失败不毒化队列，后续点击照常执行。
+    _trayToggleQueue = run.catchError((_) {});
+    return run;
+  }
+
   /// 启动安静查已为哪个版本弹过新版提示（同一版本只弹一次，
   /// 避免状态重建时重复弹）。
   String? _updatePromptedVersion;
@@ -191,33 +204,65 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
       // 缓冲，日志页可见，便于真机排查点击是否分发。
       tray.onDiagnosticLog = ref.read(coreServiceProvider).appendDiagnosticLog;
       // 托盘/状态栏「系统代理」（Windows 0.1.88、macOS
-      // 0.1.89 同口径；0.1.91 联动核心）：切换偏好，核心
-      // 在跑立即应用/恢复；核心没跑切到开先记偏好再启动
-      // 核心（首页大开关跟随，started 时按偏好应用系统
-      // 代理），切到关只记偏好。失败显示窗口看提示入口
-      // （开关已回滚，不假勾）。
-      tray.onToggleSystemProxy = () async {
+      // 0.1.89 同口径；0.1.91 联动核心；0.1.92 对称主开关
+      // 语义）：目标按点击时真实状态翻转（traySystemProxyTarget，
+      // 新鲜回读 applied），不按偏好翻转——偏好默认开、核心
+      // 关闭是常态，按偏好翻第一次点击只关偏好无可见效果，
+      // 点两次才开。目标开：记偏好开，核心在跑立即应用、没跑
+      // 联动启动（首页大开关跟随）。目标关：核心在跑停核心
+      // （插件恢复系统代理、TUN 随核心停，首页开关跟随关，
+      // 偏好保持不变下次开启仍应用）；核心没跑但 applied
+      // 残留开则清残留并置偏好关。失败显示窗口（不假勾）。
+      // 连续点击走串行队列，目标执行时现算。Mac 状态栏同一
+      // 回调自动覆盖。
+      tray.onToggleSystemProxy = () => _enqueueTrayToggle(() async {
         final core = ref.read(coreServiceProvider);
         final statusBefore = core.status;
         final wasRunning = statusBefore == CoreStatus.started;
-        final next = !ref.read(settingsProvider).systemProxy;
-        final ok = Platform.isWindows
-            ? await setWindowsSystemProxy(ref, next)
-            : await setMacosSystemProxy(ref, next);
-        var success = ok;
-        if (ok && !wasRunning && next) {
-          await _toggleProxyFromTray();
-          success = core.status == CoreStatus.started;
+        final preference = ref.read(settingsProvider).systemProxy;
+        bool? applied;
+        try {
+          applied = await (Platform.isWindows
+              ? windowsSystemProxyApplied(ref)
+              : macosSystemProxyApplied(ref));
+        } catch (_) {
+          applied = null;
         }
-        core.appendDiagnosticLog(trf('托盘系统代理切换: 目标={0} 核心状态={1}→{2} 结果={3}', [next ? tr('开') : tr('关'), statusBefore.name, core.status.name, success ? tr('成功') : tr('失败')]));
-        if (!ok) await tray.showWindow();
+        final next = traySystemProxyTarget(
+          coreRunning: wasRunning,
+          preference: preference,
+          applied: applied,
+        );
+        var success = false;
+        if (next) {
+          final ok = Platform.isWindows
+              ? await setWindowsSystemProxy(ref, true)
+              : await setMacosSystemProxy(ref, true);
+          success = ok;
+          if (ok && core.status != CoreStatus.started) {
+            await _toggleProxyFromTray();
+            success = core.status == CoreStatus.started;
+          }
+        } else if (wasRunning) {
+          await core.stop();
+          success = core.status != CoreStatus.started;
+        } else {
+          success = Platform.isWindows
+              ? await clearWindowsSystemProxyResidual(ref)
+              : await clearMacosSystemProxyResidual(ref);
+        }
+        core.appendDiagnosticLog(trf('托盘系统代理切换: 点击前 核心={0} 偏好={1} 已应用={2} 目标={3} 执行后核心={4} 结果={5}', [statusBefore.name, preference ? tr('开') : tr('关'), applied == null ? tr('未知') : (applied ? tr('开') : tr('关')), next ? tr('开') : tr('关'), core.status.name, success ? tr('成功') : tr('失败')]));
+        if (!success) await tray.showWindow();
         _syncTrayState();
-      };
-      // 「TUN 模式」勾选（Windows 0.1.87、macOS 0.1.89）：
-      // 切换有效 TUN 偏好（macOS 是独立偏好 macosTun）并
-      // 重建配置，失败回滚。
-      tray.onToggleTun = () async {
+      });
+      // 「TUN 模式」勾选（Windows 0.1.87、macOS 0.1.89；
+      // 0.1.92 对称联动）：勾选与目标同为偏好本一致；目标开
+      // 且核心没跑 → 记偏好、重建后联动启动核心；目标关核心
+      // 在跑 → 重建去 TUN、核心保持运行（系统代理仍可接管）。
+      // 失败回滚。与系统代理共用串行队列。
+      tray.onToggleTun = () => _enqueueTrayToggle(() async {
         final core = ref.read(coreServiceProvider);
+        final statusBefore = core.status;
         final settings = ref.read(settingsProvider.notifier);
         final prev = Platform.isMacOS
             ? ref.read(settingsProvider).macosTun
@@ -228,7 +273,7 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         } else {
           await settings.setTun(next);
         }
-        final ok = await rebuildConfigWithCurrentSettings(ref);
+        var ok = await rebuildConfigWithCurrentSettings(ref);
         if (!ok) {
           if (Platform.isMacOS) {
             await settings.setMacosTun(prev);
@@ -236,10 +281,14 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
             await settings.setTun(prev);
           }
           await tray.showWindow();
+        } else if (next && core.status != CoreStatus.started) {
+          await _toggleProxyFromTray();
+          ok = core.status == CoreStatus.started;
+          if (!ok) await tray.showWindow();
         }
-        core.appendDiagnosticLog(trf('托盘 TUN 切换: 目标={0} 核心状态={1} 结果={2}', [next ? tr('开') : tr('关'), core.status.name, ok ? tr('成功') : tr('失败')]));
+        core.appendDiagnosticLog(trf('托盘 TUN 切换: 点击前 核心={0} 偏好={1} 目标={2} 执行后核心={3} 结果={4}', [statusBefore.name, prev ? tr('开') : tr('关'), next ? tr('开') : tr('关'), core.status.name, ok ? tr('成功') : tr('失败')]));
         _syncTrayState();
-      };
+      });
       tray.onCopyEnv = () async {
         await Clipboard.setData(
           ClipboardData(

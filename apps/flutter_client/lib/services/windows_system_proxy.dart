@@ -62,6 +62,25 @@ Future<bool> setWindowsSystemProxy(
   return true;
 }
 
+/// 清理系统代理残留（0.1.92）：核心没跑但注册表仍指向本机
+/// mixed 端口（异常退出/强杀留下的残留）时，disable 恢复原
+/// 设置并把偏好置关反映意图——[setWindowsSystemProxy] 核心
+/// 没跑时只记偏好、不动注册表，清残留必须走这里。恢复失败
+/// 返回 false 且偏好不动（勾选仍显残留，不假关）。
+/// [service] 可注入测试替身。
+Future<bool> clearWindowsSystemProxyResidual(
+  WidgetRef ref, {
+  SystemProxyService? service,
+}) async {
+  if (!Platform.isWindows) return true;
+  final svc = service ?? SystemProxyService();
+  final ok = await svc.disable(port: ref.read(lanProxyProvider).port);
+  if (!ok) return false;
+  await ref.read(settingsProvider.notifier).setSystemProxy(false);
+  syncWindowsSystemProxyPreference(ref);
+  return true;
+}
+
 /// 回读注册表真实状态（托盘勾选用，不看偏好/标志）。
 /// [service] 可注入测试替身。
 Future<bool> windowsSystemProxyApplied(

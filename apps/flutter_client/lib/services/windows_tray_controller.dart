@@ -67,6 +67,25 @@ List<List<TrayNodeItem>> paginateTrayNodes(
   ];
 }
 
+/// 托盘/状态栏「系统代理」点击的目标值（0.1.92，纯逻辑，
+/// 可单测）：与首页大开关同语义——按点击时的真实状态翻转，
+/// 不按偏好翻转。真实开 = 系统代理已应用（[applied] 回读
+/// 注册表/networksetup）；回读不可用（null）时回落
+/// 「核心在跑且偏好开」。不依赖菜单 checked 传入值：菜单
+/// 勾选可能滞后于真实状态，目标必须在执行时新鲜判定。
+///
+/// 背景：偏好默认开且独立持久，核心关闭时 checked 关、偏好
+/// 开，按偏好翻转第一次点击只把偏好关掉（无可见效果），
+/// 第二次才联动启动——点两次才开。按真实状态翻转一次到位。
+bool traySystemProxyTarget({
+  required bool coreRunning,
+  required bool preference,
+  required bool? applied,
+}) {
+  final realOn = applied ?? (coreRunning && preference);
+  return !realOn;
+}
+
 /// 托盘/状态栏菜单的实时状态（0.1.87）：由主程序从 Riverpod
 /// 状态同步进来，菜单打勾只反映真实状态，不假勾。
 class TrayMenuState {
