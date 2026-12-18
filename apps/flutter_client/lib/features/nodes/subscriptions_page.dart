@@ -309,6 +309,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
 
   Widget _buildAddCard() {
     return GlassCard(
+      flat: true,
       padding: EdgeInsets.all(AppTokens.spacingSm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -398,6 +399,7 @@ class _SubscriptionsPageState extends ConsumerState<SubscriptionsPage> {
   ) {
     final refreshing = _refreshingIds.contains(entry.id);
     return GlassCard(
+      flat: true,
       margin: EdgeInsets.only(bottom: AppTokens.spacingXs),
       padding: EdgeInsets.all(AppTokens.spacingSm),
       child: Column(

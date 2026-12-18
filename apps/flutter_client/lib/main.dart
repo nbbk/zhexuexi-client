@@ -49,8 +49,8 @@ import 'l10n/l10n.dart';
 /// （80 解码、每张约 25KiB）；16MiB / 100 条足够，
 /// 超出按 LRU 淘汰、需要时重新解码（已限宽，开销小）。
 /// 默认值是 100MiB / 1000 条，桌面挂后台时白占内存。
-const int imageCacheMaximumSizeBytes = 16 << 20;
-const int imageCacheMaximumSize = 100;
+const int imageCacheMaximumSizeBytes = 8 << 20;
+const int imageCacheMaximumSize = 50;
 
 /// 哲学系客户端入口（阶段 0：只搭架子 + 最小验证，未接真实面板/节点）。
 ///

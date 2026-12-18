@@ -56,7 +56,9 @@ class GlassCard extends StatelessWidget {
 
   /// true = 平面玻璃面（0.1.95 前台峰值）：同款半透明面/边框/
   /// 高光/阴影，不挂 BackdropFilter。数量多、底下只有平滑
-  /// 渐变的卡用（节点行、首页六卡）；其余卡不传、仍是真玻璃。
+  /// 渐变的卡用（节点行、首页六卡，0.1.101 扩到我的/设置/
+  /// 订阅列表等非首页卡，省 Mac 视网膜屏 backdrop 纹理）；
+  /// 首页大卡与顶栏/底栏/弹窗仍是真玻璃。
   final bool flat;
 
   @override

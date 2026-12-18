@@ -296,6 +296,7 @@ class _CoreLogPageState extends ConsumerState<CoreLogPage> {
               padding: EdgeInsets.all(AppTokens.spacingMd),
               sliver: SliverToBoxAdapter(
                 child: GlassCard(
+                  flat: true,
                   padding: EdgeInsets.symmetric(
                     horizontal: AppTokens.spacingMd,
                     vertical: AppTokens.spacingSm,

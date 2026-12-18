@@ -59,6 +59,8 @@ class NodesState {
     this.lastUpdated,
     this.format,
     this.selectedNodeName,
+    this.selectedSubscriptionId,
+    this.selectedNodeKey,
     this.testingSpeed = false,
     this.speedTestedCount = 0,
     this.speedTestTotal = 0,
@@ -100,6 +102,15 @@ class NodesState {
   /// null 表示还没选过，界面按默认规则（第一个直连节点，没有时
   /// 第一个）显示；节点刷新后若名字还在就保留，不在了回落默认。
   final String? selectedNodeName;
+
+  /// 当前选中节点所属订阅 id（0.1.101）：多订阅同名节点只按
+  /// 名字认会串到排在前面的主订阅，首页六卡随之只显主订阅；
+  /// 选中判定先按订阅 id＋名字。null 为旧状态/未选。
+  final String? selectedSubscriptionId;
+
+  /// 当前选中节点内容键（0.1.101）：刷新后按订阅＋内容键
+  /// 保留选中，改名也不丢；节点消失才回退。
+  final String? selectedNodeKey;
 
   /// 是否正在测速。
   final bool testingSpeed;
@@ -181,7 +192,26 @@ class NodesState {
   /// 当前选中的节点对象；没选过或名字不在列表里时按默认规则取。
   Node? get selectedNode {
     if (nodes.isEmpty) return null;
+    if (selectedNodeKey != null) {
+      for (final node in nodes) {
+        if ((node.dedupKey == selectedNodeKey ||
+                node.originDedupKey == selectedNodeKey) &&
+            (selectedSubscriptionId == null ||
+                node.subscriptionId == selectedSubscriptionId)) {
+          return node;
+        }
+      }
+    }
     if (selectedNodeName != null) {
+      final subId = selectedSubscriptionId?.trim();
+      if (subId != null && subId.isNotEmpty) {
+        for (final node in nodes) {
+          if (node.name == selectedNodeName &&
+              node.subscriptionId?.trim() == subId) {
+            return node;
+          }
+        }
+      }
       for (final node in nodes) {
         if (node.name == selectedNodeName) return node;
       }
@@ -193,6 +223,13 @@ class NodesState {
     }
     return null;
   }
+
+  /// 节点是不是当前选中（0.1.101）：订阅 id＋名字判定，
+  /// 同名节点分属不同订阅时不串。
+  bool isSelectedNode(Node node) =>
+      selectedNodeName == node.name &&
+      (selectedSubscriptionId == null ||
+          selectedSubscriptionId == node.subscriptionId);
 
   /// 首页六卡的流量口径（0.1.95）：跟随当前选中节点所属订阅，
   /// 不再只认主订阅——关掉主订阅、只用第三方订阅时，第三方
@@ -308,6 +345,8 @@ class NodesState {
     DateTime? lastUpdated,
     SubscriptionFormat? format,
     Object? selectedNodeName = _unset,
+    Object? selectedSubscriptionId = _unset,
+    Object? selectedNodeKey = _unset,
     bool? testingSpeed,
     int? speedTestedCount,
     int? speedTestTotal,
@@ -336,6 +375,12 @@ class NodesState {
       selectedNodeName: selectedNodeName == _unset
           ? this.selectedNodeName
           : selectedNodeName as String?,
+      selectedSubscriptionId: selectedSubscriptionId == _unset
+          ? this.selectedSubscriptionId
+          : selectedSubscriptionId as String?,
+      selectedNodeKey: selectedNodeKey == _unset
+          ? this.selectedNodeKey
+          : selectedNodeKey as String?,
       testingSpeed: testingSpeed ?? this.testingSpeed,
       speedTestedCount: speedTestedCount ?? this.speedTestedCount,
       speedTestTotal: speedTestTotal ?? this.speedTestTotal,
@@ -717,6 +762,13 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 各订阅最近一次拉取的缓存（单条刷新时只换这一条，
   /// 其余订阅用缓存重建合并列表）。
   final Map<String, _CachedSubscriptionResult> _cachedResults = {};
+
+  /// 当前选中是不是用户选的/落盘恢复的（0.1.101）：增量重建
+  /// 第一轮可能只有主订阅节点到齐，落盘的上次选中（导入订阅）
+  /// 还不在列表里，此时回落的默认节点不能锁死——后续重建
+  /// 节点到齐要再恢复上次选中。默认回落不置位，用户选/恢复
+  /// 成功置位。
+  bool _selectionLocked = false;
 
   /// 读全部订阅条目：主订阅（有绑定才有，在前）＋手动加的（在后）。
   Future<List<SubscriptionEntry>> _loadEntries() async {
@@ -1153,12 +1205,42 @@ class NodesNotifier extends Notifier<NodesState> {
     // （用户 2026-12-03 报）。自动选择开着时内存里已有选中的节点，
     // 优先认它，不拿落盘的手动选择去盖自动选择的结果。
     final prevSelected = state.selectedNodeName;
-    final stillThere =
-        prevSelected != null && nodes.any((n) => n.name == prevSelected);
-    final selected = stillThere
-        ? prevSelected
-        : await _restoreSelectedNodeName(nodes) ??
-              SingboxConfigBuilder.defaultNodeName(nodes);
+    final prevSubId = state.selectedSubscriptionId;
+    final prevKey = state.selectedNodeKey;
+    Node? prevNode;
+    if (_selectionLocked) {
+      for (final n in nodes) {
+        if (prevKey != null &&
+            (n.dedupKey == prevKey || n.originDedupKey == prevKey) &&
+            (prevSubId == null || n.subscriptionId == prevSubId)) {
+          prevNode = n;
+          break;
+        }
+      }
+      if (prevNode == null && prevSelected != null) {
+        for (final n in nodes) {
+          if (n.name == prevSelected &&
+              (prevSubId == null || n.subscriptionId == prevSubId)) {
+            prevNode = n;
+            break;
+          }
+        }
+      }
+    }
+    final stillThere = prevNode != null;
+    final restored = stillThere
+        ? null
+        : await _restoreSelectedNode(nodes);
+    if (restored != null && restored.$2) _selectionLocked = true;
+    final selected =
+        (stillThere ? prevNode.name : restored?.$1.name) ??
+        SingboxConfigBuilder.defaultNodeName(nodes);
+    final selectedNodeObj =
+        prevNode ??
+        restored?.$1 ??
+        nodes.where((n) => n.name == selected).firstOrNull;
+    final selectedSubId = selectedNodeObj?.subscriptionId;
+    final selectedKey = selectedNodeObj?.dedupKey;
     if (anySuccess || singles.isNotEmpty) {
       state = NodesState(
         nodes: nodes,
@@ -1168,6 +1250,8 @@ class NodesNotifier extends Notifier<NodesState> {
         lastUpdated: DateTime.now(),
         format: format,
         selectedNodeName: selected,
+        selectedSubscriptionId: selectedSubId,
+        selectedNodeKey: selectedKey,
         autoSelectEnabled: state.autoSelectEnabled,
         addressNotice: state.addressNotice,
         subscriptionSummaries: summaries,
@@ -1180,6 +1264,8 @@ class NodesNotifier extends Notifier<NodesState> {
         status: NodesStatus.loaded,
         lastUpdated: state.lastUpdated,
         selectedNodeName: null,
+        selectedSubscriptionId: null,
+        selectedNodeKey: null,
         autoSelectEnabled: state.autoSelectEnabled,
         addressNotice: state.addressNotice,
         subscriptionSummaries: summaries,
@@ -1556,7 +1642,9 @@ class NodesNotifier extends Notifier<NodesState> {
   /// → 任意订阅＋同名（订阅删了重加后 id 变了，如手动加的订阅
   /// id 是时间戳）。都对不上返回 null，调用方回落默认规则。
   /// 读盘失败按没有记录算，不拖垮刷新。
-  Future<String?> _restoreSelectedNodeName(List<Node> nodes) async {
+  /// 返回（节点, 是否按落盘订阅精确匹配）：名字回落匹配到
+  /// 别的订阅同名节点时不锁定，导入订阅晚到齐后还要纠正。
+  Future<(Node, bool)?> _restoreSelectedNode(List<Node> nodes) async {
     SelectedNode? saved;
     try {
       saved = await ref.read(selectedNodeStoreProvider).load();
@@ -1564,20 +1652,29 @@ class NodesNotifier extends Notifier<NodesState> {
       return null;
     }
     if (saved == null) return null;
+    // 先认订阅＋去重键（0.1.101）：同内容节点在多订阅里
+    // 只按去重键认会串到排在前面的主订阅，六卡随之串口径。
     for (final node in nodes) {
-      if (node.dedupKey == saved.dedupKey ||
-          node.originDedupKey == saved.dedupKey) {
-        return node.name;
+      if (node.subscriptionId == saved.subscriptionId &&
+          (node.dedupKey == saved.dedupKey ||
+              node.originDedupKey == saved.dedupKey)) {
+        return (node, true);
       }
     }
     for (final node in nodes) {
       if (node.subscriptionId == saved.subscriptionId &&
           node.name == saved.name) {
-        return node.name;
+        return (node, true);
       }
     }
     for (final node in nodes) {
-      if (node.name == saved.name) return node.name;
+      if (node.dedupKey == saved.dedupKey ||
+          node.originDedupKey == saved.dedupKey) {
+        return (node, saved.subscriptionId == null);
+      }
+    }
+    for (final node in nodes) {
+      if (node.name == saved.name) return (node, false);
     }
     return null;
   }
@@ -2761,6 +2858,8 @@ class NodesNotifier extends Notifier<NodesState> {
     await core.updateSelectorDefault(tag);
     state = state.copyWith(
       selectedNodeName: node.name,
+      selectedSubscriptionId: node.subscriptionId,
+      selectedNodeKey: node.dedupKey,
       autoSelectEnabled: auto,
       // 作用范围（0.1.49）：自动选择（auto:true）时保持原范围
       // （autoSelect 选上后自己再写新范围；后台重测改选时不动范围），
@@ -2768,6 +2867,7 @@ class NodesNotifier extends Notifier<NodesState> {
       autoSelectGroupKey: auto ? state.autoSelectGroupKey : null,
       selectionReason: reason ?? trf('已选择 {0}', [node.name]),
     );
+    _selectionLocked = true;
     // 0.1.38：这次选中落盘，下次启动/刷新时恢复——只写磁盘配置的
     // selector `default` 不够，重启后配置重生成时会把它盖回第一个
     // 节点（见 SelectedNodeStore）。自动选择选中的也存，不然重启后

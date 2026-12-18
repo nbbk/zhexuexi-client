@@ -1880,6 +1880,7 @@ class _SettingsSection extends StatelessWidget {
           ),
         ),
         GlassCard(
+          flat: true,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Column(mainAxisSize: MainAxisSize.min, children: children),

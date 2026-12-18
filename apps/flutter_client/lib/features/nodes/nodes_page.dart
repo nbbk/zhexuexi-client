@@ -1596,7 +1596,7 @@ class _NodeRow extends ConsumerWidget {
           failureReason: current.latencyFailureReason,
           latencyAt: current.latencyAt,
           latencyFromGroupHistory: current.latencyFromGroupHistory,
-          selected: s.selectedNodeName == current.name,
+          selected: s.isSelectedNode(current),
           testingThis: s.testingSingleNodeKey == current.dedupKey,
           testingAll: s.testingSpeed,
         );

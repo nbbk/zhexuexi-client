@@ -61,7 +61,7 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
     final nodesState = ref.read(nodesProvider);
     final egress = ref.read(egressCheckProvider);
     final node = widget.node;
-    final isSelected = nodesState.selectedNodeName == node.name;
+    final isSelected = nodesState.isSelectedNode(node);
     // 被点节点正好是当前选中节点、且有有效的自检结果：优先用实测，
     // 不用再解析。
     if (isSelected && egressResultValid(egress, node.dedupKey)) return;
@@ -134,7 +134,7 @@ class _NodeInfoDialogState extends ConsumerState<NodeInfoDialog> {
     final node = widget.node;
     final nodesState = ref.watch(nodesProvider);
     final egress = ref.watch(egressCheckProvider);
-    final isSelected = nodesState.selectedNodeName == node.name;
+    final isSelected = nodesState.isSelectedNode(node);
     // 被点节点正好是当前选中节点、且有有效的自检结果：优先用实测。
     final measured =
         isSelected && egressResultValid(egress, node.dedupKey)

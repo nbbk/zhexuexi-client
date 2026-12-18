@@ -280,7 +280,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
           latencyMs: current.latencyMs,
           latencyAt: current.latencyAt,
           failed: current.latencyFailed,
-          selected: s.selectedNodeName == current.name,
+          selected: s.isSelectedNode(current),
           testing: s.testingSingleNodeKey == current.dedupKey,
           testingAll: s.testingSpeed,
         );
@@ -327,6 +327,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
               _buildEditForm()
             else ...[
               GlassCard(
+                flat: true,
                 child: Padding(
                   padding: EdgeInsets.all(AppTokens.spacingMd),
                   child: Column(
@@ -401,6 +402,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
               SizedBox(height: AppTokens.spacingMd),
               if (isSelected)
                 GlassCard(
+                  flat: true,
                   child: Padding(
                     padding: EdgeInsets.all(AppTokens.spacingMd),
                     child: Row(
@@ -486,6 +488,7 @@ class _NodeDetailPageState extends ConsumerState<NodeDetailPage> {
       transportOptions.add(transport);
     }
     return GlassCard(
+      flat: true,
       child: Padding(
         padding: EdgeInsets.all(AppTokens.spacingMd),
         child: Column(

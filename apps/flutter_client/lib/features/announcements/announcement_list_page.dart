@@ -64,6 +64,7 @@ class AnnouncementListPage extends ConsumerWidget {
                       itemBuilder: (context, index) {
                         final a = sorted[index];
                         return GlassCard(
+                          flat: true,
                           child: Padding(
                             padding: EdgeInsets.all(
                               AppTokens.spacingMd,

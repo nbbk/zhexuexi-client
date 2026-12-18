@@ -259,9 +259,9 @@ void main() {
     return ticker.enabled;
   }
 
-  test('图片缓存上限：16MiB + 100 条', () {
-    expect(imageCacheMaximumSizeBytes, 16 << 20);
-    expect(imageCacheMaximumSize, 100);
+  test('图片缓存上限：8MiB + 50 条（0.1.101 收紧）', () {
+    expect(imageCacheMaximumSizeBytes, 8 << 20);
+    expect(imageCacheMaximumSize, 50);
   });
 
   testWidgets('tab 懒构建：未访问不建、访问后保状态、非选中停动画', (tester) async {
