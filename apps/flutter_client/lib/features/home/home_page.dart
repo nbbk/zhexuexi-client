@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_motion.dart';
+import '../../core/app_visibility.dart';
 import '../../widgets/app_icon.dart';
 import '../../core/app_tokens.dart';
 
@@ -69,7 +70,8 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> {
+class _HomePageState extends ConsumerState<HomePage>
+    with WidgetsBindingObserver {
   /// 首页卡片固定高度（第 9 项）：卡片不再随内容长短伸缩。
   ///
   /// 状态卡 72 = 两行 ListTile 的标准高度（标题＋副标题各一行）；
@@ -124,6 +126,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadBundledHintDismissed();
     final core = ref.read(coreServiceProvider);
     _status = core.status;
@@ -187,8 +190,20 @@ class _HomePageState extends ConsumerState<HomePage> {
     }());
   }
 
+  /// 恢复可见（0.1.99）：最小化/挂后台期间速率样本只存不刷，
+  /// 一回来立即重建显示最新样本与连接时长，不等下一秒、
+  /// 不冻旧值。失焦（inactive）本就照常刷新，见
+  /// [lifecycleAllowsRealtime]。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (mounted && lifecycleAllowsRealtime(state) && _tabVisible) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (Platform.isAndroid) {
       ref.read(androidWidgetServiceProvider).setToggleCallback(null);
     }
@@ -290,14 +305,17 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (status == CoreStatus.started) {
       _connectedSince ??= DateTime.now();
       _durationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-        // 0.1.94 性能：窗口不可见时不刷整页（关窗挂后台
-        // 接近零占用），恢复可见后下一秒自然刷新。
+        // 0.1.94 性能：窗口真不可见（最小化/挂后台）时不刷
+        // 整页；0.1.99：失焦但可见（inactive）照常刷，
+        // 不然切走窗口时长就冻住。恢复可见由
+        // didChangeAppLifecycleState 立即刷新。
         // 0.1.95：不在选中 tab 时同样不刷（见 [_tabVisible]）。
         if (mounted &&
             _status == CoreStatus.started &&
             _tabVisible &&
-            WidgetsBinding.instance.lifecycleState ==
-                AppLifecycleState.resumed) {
+            lifecycleAllowsRealtime(
+              WidgetsBinding.instance.lifecycleState,
+            )) {
           setState(() {});
         }
       });
@@ -315,12 +333,16 @@ class _HomePageState extends ConsumerState<HomePage> {
       final client = ref.read(clashApiClientProvider);
       _trafficSub = client.trafficStream().listen(
         (sample) {
-          // 0.1.94 性能：不可见时只存样本不重建整页玻璃。
+          // 0.1.94 性能：真不可见时只存样本不重建整页玻璃。
+          // 0.1.99：失焦但可见（inactive）照常重建，实时
+          // 速率切走窗口也变动；最小化/挂后台只存样本，
+          // 恢复可见立即显示最新值。
           // 0.1.95：不在选中 tab 时同样只存样本（见 [_tabVisible]）。
           if (!mounted) return;
           if (_tabVisible &&
-              WidgetsBinding.instance.lifecycleState ==
-                  AppLifecycleState.resumed) {
+              lifecycleAllowsRealtime(
+                WidgetsBinding.instance.lifecycleState,
+              )) {
             setState(() => _sample = sample);
           } else {
             _sample = sample;

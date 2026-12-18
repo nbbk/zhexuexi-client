@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_visibility.dart';
+
 /// 公告跑马灯（自研，不引包；2026-11-26 0.1.2 第 3 条）。
 ///
 /// 行为（用户定稿）：
@@ -106,14 +108,15 @@ class _AnnouncementMarqueeState extends State<AnnouncementMarquee>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
-      // 0.1.94 性能：桌面关窗挂后台/最小化是 hidden/inactive
-      // 不是 paused，一并停动画与定时器，后台零渲染。
+    if (!lifecycleAllowsRealtime(state)) {
+      // 0.1.94 性能：桌面关窗挂后台/最小化是 hidden、切后台
+      // 是 paused，停动画与定时器，后台零渲染。0.1.99：
+      // inactive 是失焦但可见，公告照常滚动。
       // 切后台停：控制器停住（保持当前进度）、定时器取消。
       _paused = true;
       _cancelTimer();
       _controller.stop();
-    } else if (state == AppLifecycleState.resumed && _paused) {
+    } else if (lifecycleAllowsRealtime(state) && _paused) {
       // 恢复续跑：滚动中的从当前进度继续，静止/淡出中的重走本阶段。
       _paused = false;
       switch (_phase) {

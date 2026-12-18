@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_motion.dart';
+import '../core/app_visibility.dart';
 import '../core/app_theme.dart';
 import '../core/app_tokens.dart';
 import 'refractive_glass.dart';
@@ -438,8 +439,9 @@ class BreathingPowerButton extends StatefulWidget {
 
 class _BreathingPowerButtonState extends State<BreathingPowerButton>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  /// 窗口可见性（0.1.94 性能）：关窗挂后台/最小化/切后台
-  /// 时停呼吸动画，不再每帧重绘玻璃折射；恢复可见再续。
+  /// 窗口可见性（0.1.94 性能；0.1.99 修口径）：关窗挂后台/
+  /// 最小化/切后台（hidden/paused）时停呼吸动画；失焦但
+  /// 可见（inactive）照常呼吸，见 [lifecycleAllowsRealtime]。
   bool _visible = true;
 
   @override
@@ -450,7 +452,7 @@ class _BreathingPowerButtonState extends State<BreathingPowerButton>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final visible = state == AppLifecycleState.resumed;
+    final visible = lifecycleAllowsRealtime(state);
     if (visible == _visible) return;
     _visible = visible;
     if (!visible) {
