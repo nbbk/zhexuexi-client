@@ -503,6 +503,13 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
     // 切片 3 首页大开关靠它推状态；失败不阻断界面，大开关点开时
     // 会再报具体原因。
     unawaited(_initCore());
+    // 启动即加载订阅（0.1.98）：先显落盘缓存的节点与订阅信息、
+    // 后台并行刷新更新，不等用户进节点页。0.1.95 tab 懒构建后
+    // 节点页不在启动时构建，它 initState 里的 refresh 不再触发，
+    // 启动只剩下面的 24 小时自动更新——打开客户端首页六卡与
+    // 节点列表一片空白，点一下节点页才显示（三端同症）。
+    // 与自动更新/节点页首次进入并发时由 notifier 合并成一轮。
+    unawaited(ref.read(nodesProvider.notifier).refresh());
     // 订阅自动更新（切片 5）：每天一次、仅 Wi-Fi；条件不满足时
     // 什么都不做，不阻断界面。
     unawaited(maybeAutoRefreshSubscription(ref));

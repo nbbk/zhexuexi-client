@@ -82,15 +82,18 @@ class _MePageState extends ConsumerState<MePage> {
   /// （24 小时内自动更新不再拉）；失败原因在更新卡片里常驻显示。
   Future<void> _onRefresh() async {
     if (_refreshing) return;
-    final nodesState = ref.read(nodesProvider);
-    if (nodesState.status == NodesStatus.initial) {
-      _showSnack(tr('请先绑定订阅'));
-      return;
-    }
+    // 0.1.98：不再按 status==initial 预拦——启动加载还没跑完时
+    // 状态停在 initial，已绑定的用户点刷新会被误报“请先绑定
+    // 订阅”（绑定在存储里、只是还没加载进内存）。先触发/合并
+    // 加载，加载完仍是 initial（确实没绑定没单节点）才提示。
     setState(() => _refreshing = true);
     try {
       await ref.read(nodesProvider.notifier).refresh();
       final state = ref.read(nodesProvider);
+      if (state.status == NodesStatus.initial) {
+        _showSnack(tr('请先绑定订阅'));
+        return;
+      }
       if (state.status == NodesStatus.loaded) {
         await ref.read(subscriptionAutoRefreshProvider).markRefreshed();
         _showSnack(tr('订阅已更新'));

@@ -742,7 +742,20 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 只换地址）；新地址也拉不到才报原错。重试成功时节点页顶部
   /// 显示一句“订阅地址已变，已自动切换到新地址”。手动加的订阅
   /// 不参与远程配置更新、不参与 404 重试。
-  Future<void> refresh() async {
+  /// 进行中的全量刷新（0.1.98）：启动刷新、自动更新、节点页
+  /// 首次进入与手动刷新可能同时触发，合并成同一轮——重复
+  /// 并发刷新会互相覆盖缓存与状态。完成后清空，后续刷新照常。
+  Future<void>? _refreshInFlight;
+
+  Future<void> refresh() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final run = _refreshOnce().whenComplete(() => _refreshInFlight = null);
+    _refreshInFlight = run;
+    return run;
+  }
+
+  Future<void> _refreshOnce() async {
     final loaded = await Future.wait([_loadEntries(), _loadTaggedSingleNodes()]);
     final entries = loaded[0] as List<SubscriptionEntry>;
     final singles = loaded[1] as List<Node>;
