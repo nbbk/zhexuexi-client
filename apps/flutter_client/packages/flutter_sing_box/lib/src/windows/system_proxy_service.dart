@@ -82,11 +82,73 @@ abstract class SystemProxyApplier {
 /// 走 win32 FFI 直调 advapi32，不起 reg.exe 子进程（无控制台
 /// 闪烁、无输出解析、无引号转义问题）。
 class SystemProxyService {
-  /// 构造服务；可注入 [SystemProxyApplier] 替代默认注册表实现。
-  SystemProxyService({SystemProxyApplier? applier})
-    : _applier = applier ?? _WindowsRegistryApplier();
+  /// 构造服务；可注入 [SystemProxyApplier] 替代默认注册表实现；
+  /// [portAlive] 可注入回环端口存活探测（测试替身）。
+  SystemProxyService({
+    SystemProxyApplier? applier,
+    Future<bool> Function(int port)? portAlive,
+  }) : _applier = applier ?? _WindowsRegistryApplier(),
+       _portAlive = portAlive ?? _defaultPortAlive;
 
   final SystemProxyApplier _applier;
+  final Future<bool> Function(int port) _portAlive;
+
+  /// 回环端口是否有人监听（0.1.100）：恢复原设置前核原代理
+  /// 还活着——原代理是已退出的其它客户端（或自家旧端口残留）
+  /// 时原样恢复等于把系统代理指向死端口，关代理/退出后全网
+  /// 无网（国内也无）。连不上即按无代理恢复直连；还活着的
+  /// 其它客户端照常还它。探测只连回环、短超时。
+  static Future<bool> _defaultPortAlive(int port) async {
+    try {
+      final socket = await io.Socket.connect(
+        '127.0.0.1',
+        port,
+        timeout: const Duration(milliseconds: 300),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 解析 ProxyServer 里的回环端口集：支持 `127.0.0.1:7890`、
+  /// `localhost:7890`、`[::1]:7890` 与协议前缀形
+  /// `http=127.0.0.1:7890;https=...`。非回环返回空集。
+  static Set<int> loopbackPortsOf(Object? serverValue) {
+    if (serverValue is! String) return const {};
+    final ports = <int>{};
+    for (final part in serverValue.split(';')) {
+      var hostPort = part.trim();
+      final eq = hostPort.indexOf('=');
+      if (eq >= 0) hostPort = hostPort.substring(eq + 1).trim();
+      final m = RegExp(
+        r'^(?:127\.\d+\.\d+\.\d+|localhost|\[::1\]):(\d+)$',
+        caseSensitive: false,
+      ).firstMatch(hostPort);
+      if (m != null) ports.add(int.parse(m.group(1)!));
+      // PAC URL 形 http://127.0.0.1:7890/pac 同样认。
+      final uri = Uri.tryParse(hostPort);
+      if (uri != null &&
+          (uri.host == '127.0.0.1' ||
+              uri.host == 'localhost' ||
+              uri.host == '::1') &&
+          uri.hasPort) {
+        ports.add(uri.port);
+      }
+    }
+    return ports;
+  }
+
+  /// [serverValue] 是不是已死的回环代理（回环端口全连不上）。
+  Future<bool> _isDeadLoopback(Object? serverValue) async {
+    final ports = loopbackPortsOf(serverValue);
+    if (ports.isEmpty) return false;
+    for (final port in ports) {
+      if (await _portAlive(port)) return false;
+    }
+    return true;
+  }
 
   /// 备份/恢复的四项注册表值名。
   static const List<String> valueNames = [
@@ -167,6 +229,29 @@ class SystemProxyService {
   /// 标志与已应用端口。任一步失败返回 false、不置标志。
   Future<bool> enable(int port) => _serialized(() async {
     try {
+      // 已有备份但原值是已死的回环代理（0.1.100）：备份已被
+      // 污染（自家旧端口残留/已退出的其它客户端被存成原设置），
+      // 净化成无代理再复用，否则 disable 永远恢复到死端口。
+      final existing = _readBackup();
+      if (existing != null) {
+        final rawOriginal = existing['ProxyServer'];
+        final originalServer = rawOriginal is Map<String, dynamic>
+            ? rawOriginal['v']
+            : null;
+        if (await _isDeadLoopback(originalServer)) {
+          existing['ProxyEnable'] = const WinRegistryValue(
+            WinRegistryValue.typeDword,
+            0,
+          ).toJson();
+          existing['ProxyServer'] = null;
+          if (await _isDeadLoopback(
+            (existing['AutoConfigURL'] as Map<String, dynamic>?)?['v'],
+          )) {
+            existing['AutoConfigURL'] = null;
+          }
+          CsSettingsStorage().systemProxyBackup = jsonEncode(existing);
+        }
+      }
       if (_readBackup() == null) {
         final ours = _oursServers(port);
         final backup = <String, dynamic>{};
@@ -175,7 +260,8 @@ class SystemProxyService {
           backup[name] = current?.toJson();
         }
         final server = await _applier.read('ProxyServer');
-        if (ours.contains(server?.value)) {
+        if (ours.contains(server?.value) ||
+            await _isDeadLoopback(server?.value)) {
           backup['ProxyEnable'] = const WinRegistryValue(
             WinRegistryValue.typeDword,
             0,
@@ -244,10 +330,38 @@ class SystemProxyService {
             !ours.contains(serverValue) &&
             serverValue != originalServer;
         if (foreign) {
+          // 别人新写的是已死的回环代理（0.1.100）：留着就是
+          // 全网无网，清 ProxyEnable 回直连；还活着的（Clash
+          // 在跑）不动对方设置。
+          if (await _isDeadLoopback(serverValue)) {
+            final enable = await _applier.read('ProxyEnable');
+            if (enable?.value == 1) {
+              await _applier.write(
+                'ProxyEnable',
+                const WinRegistryValue(WinRegistryValue.typeDword, 0),
+              );
+              await _applier.notify();
+            }
+          }
           storage.systemProxyBackup = null;
           storage.systemProxyActive = false;
           storage.systemProxyAppliedPort = 0;
           return true;
+        }
+        // 原值是已死的回环代理（0.1.100）：不原样恢复（指向
+        // 死端口全网无网），按无代理恢复直连；还活着的其它
+        // 客户端照常还它。
+        if (await _isDeadLoopback(originalServer)) {
+          backup['ProxyEnable'] = const WinRegistryValue(
+            WinRegistryValue.typeDword,
+            0,
+          ).toJson();
+          backup['ProxyServer'] = null;
+          if (await _isDeadLoopback(
+            (backup['AutoConfigURL'] as Map<String, dynamic>?)?['v'],
+          )) {
+            backup['AutoConfigURL'] = null;
+          }
         }
         for (final name in valueNames) {
           final raw = backup[name];
@@ -266,7 +380,10 @@ class SystemProxyService {
         storage.systemProxyAppliedPort = 0;
         return true;
       }
-      if (ours.contains(serverValue)) {
+      if (ours.contains(serverValue) || await _isDeadLoopback(serverValue)) {
+        // 自家残留、或任意已死的回环代理（旧端口残留/已退出
+        // 的其它客户端，0.1.100）：清 ProxyEnable 回直连。
+        // 还活着的其它客户端不动。
         await _applier.write(
           'ProxyEnable',
           const WinRegistryValue(WinRegistryValue.typeDword, 0),
@@ -294,7 +411,17 @@ class SystemProxyService {
         CsSettingsStorage().systemProxyBackup == null &&
         !await isApplied(port) &&
         !(appliedPort > 0 && await isApplied(appliedPort))) {
-      return true;
+      // 标志/备份都丢、注册表指向任意已死的回环端口（旧端口
+      // 残留，0.1.100）：同样自愈清回直连，不留死代理。
+      try {
+        final enable = await _applier.read('ProxyEnable');
+        final server = await _applier.read('ProxyServer');
+        if (enable?.value != 1 || !await _isDeadLoopback(server?.value)) {
+          return true;
+        }
+      } catch (_) {
+        return true;
+      }
     }
     return disable(port: port);
   }
@@ -354,7 +481,10 @@ class _WindowsRegistryApplier implements SystemProxyApplier {
       final type = typePtr.value;
       final size = sizePtr.value;
       if (size == 0) {
-        return WinRegistryValue(type, type == WinRegistryValue.typeDword ? 0 : '');
+        return WinRegistryValue(
+          type,
+          type == WinRegistryValue.typeDword ? 0 : '',
+        );
       }
       final data = arena<Uint8>(size);
       rc = RegQueryValueEx(hKey, namePtr, typePtr, data, sizePtr);
@@ -428,9 +558,11 @@ class _WindowsRegistryApplier implements SystemProxyApplier {
       // INTERNET_OPTION_SETTINGS_CHANGED = 39,
       // INTERNET_OPTION_REFRESH = 37
       final wininet = DynamicLibrary.open('wininet.dll');
-      final internetSetOption = wininet.lookupFunction<
-          Int32 Function(IntPtr, Uint32, Pointer<Void>, Uint32),
-          int Function(int, int, Pointer<Void>, int)>('InternetSetOptionW');
+      final internetSetOption = wininet
+          .lookupFunction<
+            Int32 Function(IntPtr, Uint32, Pointer<Void>, Uint32),
+            int Function(int, int, Pointer<Void>, int)
+          >('InternetSetOptionW');
       internetSetOption(0, 39, nullptr, 0);
       internetSetOption(0, 37, nullptr, 0);
     } catch (e) {

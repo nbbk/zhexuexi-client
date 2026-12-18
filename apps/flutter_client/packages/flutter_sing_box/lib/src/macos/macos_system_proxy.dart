@@ -110,8 +110,10 @@ class MacosSystemProxyService {
     MacosProxyLog? onLog,
     String? coreBinaryPath,
     String? coreConfigPath,
+    Future<bool> Function(int port)? portAlive,
     this._helperTimeout = const Duration(seconds: 8),
   }) : _runner = runner ?? io.Process.run,
+       _portAlive = portAlive ?? _defaultPortAlive,
        _helperDataDir = helperDataDir ?? defaultHelperDataDir,
        _coreBinaryPath =
            coreBinaryPath ?? p.join(storageDir, MacosConstants.singBoxFileName),
@@ -168,6 +170,41 @@ class MacosSystemProxyService {
   /// 备份文件所在目录（插件存储目录）。
   final String storageDir;
   final MacosCommandRunner _runner;
+  final Future<bool> Function(int port) _portAlive;
+
+  /// 回环端口是否有人监听（0.1.100，与 Windows 同口径）：
+  /// 恢复原设置前核原代理还活着——原代理是已退出的其它
+  /// 客户端（或自家旧端口残留）时原样恢复等于指向死端口，
+  /// 关代理/退出后全网无网。连不上按无代理恢复直连。
+  static Future<bool> _defaultPortAlive(int port) async {
+    try {
+      final socket = await io.Socket.connect(
+        '127.0.0.1',
+        port,
+        timeout: const Duration(milliseconds: 300),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 条目是不是已死的回环代理（启用中＋回环＋端口连不上）。
+  Future<bool> _isDeadLoopback(MacosProxyEntry entry) async =>
+      entry.enabled &&
+      _isLoopback(entry.server) &&
+      entry.port > 0 &&
+      !await _portAlive(entry.port);
+
+  /// PAC URL 是不是已死的回环地址。
+  Future<bool> _isDeadLoopbackUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasPort) return false;
+    if (!_isLoopback(uri.host)) return false;
+    return !await _portAlive(uri.port);
+  }
+
   final String _helperDataDir;
   final Duration _helperTimeout;
 
@@ -1238,7 +1275,8 @@ exit 0
         final r = await _ns(['-get${commandInfix(kind)}proxy', service]);
         if (r.exitCode != 0) continue;
         final entry = parseProxyEntry(r.stdout as String);
-        if (entry.enabled && _isOurs(entry, oursPorts)) {
+        if (entry.enabled &&
+            (_isOurs(entry, oursPorts) || await _isDeadLoopback(entry))) {
           return disable(port: port);
         }
       }
@@ -1283,10 +1321,24 @@ exit 0
         final current = parseProxyEntry(r.stdout as String);
         final raw = perKind?[kind] as Map<String, dynamic>?;
         if (raw != null) {
-          final original = MacosProxyEntry.fromJson(raw);
+          var original = MacosProxyEntry.fromJson(raw);
           if (_isForeign(current, original, oursPorts)) {
-            // Clash 等已接管这一项：不覆盖对方新设置。
+            // Clash 等已接管这一项：不覆盖对方新设置；但对方
+            // 是已死的回环代理（0.1.100）留着全网无网，关掉
+            // 回直连。还活着的不动。
+            if (await _isDeadLoopback(current)) {
+              commands.add([
+                '-set${commandInfix(kind)}proxystate',
+                service,
+                'off',
+              ]);
+            }
             continue;
+          }
+          // 原值是已死的回环代理（0.1.100）：不原样恢复，
+          // 按无代理恢复直连。
+          if (await _isDeadLoopback(original)) {
+            original = const MacosProxyEntry(enabled: false);
           }
           final alreadyOriginal =
               current.enabled == original.enabled &&
@@ -1297,13 +1349,11 @@ exit 0
           if (!alreadyOriginal) {
             commands.addAll(restoreProxyArgs(kind, service, original));
           }
-        } else if (current.enabled && _isOurs(current, oursPorts)) {
-          // 无备份记录：只清自家端口残留，Clash 的回环代理不动。
-          commands.add([
-            '-set${commandInfix(kind)}proxystate',
-            service,
-            'off',
-          ]);
+        } else if (current.enabled &&
+            (_isOurs(current, oursPorts) || await _isDeadLoopback(current))) {
+          // 无备份记录：清自家端口残留与任意已死的回环代理
+          // （0.1.100）；还活着的 Clash 回环代理不动。
+          commands.add(['-set${commandInfix(kind)}proxystate', service, 'off']);
         }
       }
       // bypass 恢复：备份里有这一键、且当前清单是自家写的
@@ -1339,11 +1389,18 @@ exit 0
         } else {
           final current = parseAutoProxy(r.stdout as String);
           final originalUrl = pacRaw['url'] as String? ?? '';
-          final originalEnabled = pacRaw['enabled'] == true;
+          var originalEnabled = pacRaw['enabled'] == true;
+          // 原 PAC 是已死的回环地址（0.1.100）：不恢复开启。
+          if (originalEnabled && await _isDeadLoopbackUrl(originalUrl)) {
+            originalEnabled = false;
+          }
           final foreignPac =
               current.enabled &&
               !(originalEnabled && current.url == originalUrl);
-          if (!foreignPac) {
+          if (foreignPac && await _isDeadLoopbackUrl(current.url)) {
+            // 别人新设的是已死的回环 PAC：关掉回直连。
+            commands.add(['-setautoproxystate', service, 'off']);
+          } else if (!foreignPac) {
             if (originalUrl.isNotEmpty && current.url != originalUrl) {
               commands.add(['-setautoproxyurl', service, originalUrl]);
             }
@@ -1444,7 +1501,7 @@ exit 0
       // 当前值就是自家残留（备份丢了/损坏后重新接管）时，
       // 原设置按「无代理」记，绝不把死端口备份成原设置
       // （0.1.95）；Clash 的回环其它端口照常备份、恢复时还它。
-      perKind[kind] = _isOurs(entry, oursPorts)
+      perKind[kind] = _isOurs(entry, oursPorts) || await _isDeadLoopback(entry)
           ? const MacosProxyEntry(enabled: false).toJson()
           : entry.toJson();
     }
@@ -1584,68 +1641,71 @@ exit 0
   /// 备份原 DNS（已有备份不覆盖，防把隧道地址备份成
   /// 原值），再整批写 [server]。失败返回分型，调用方停
   /// 核心不假运行。
-  Future<MacosProxyResult> backupAndSetDns(String server) =>
-      _serialized(() async {
-        final services = await _services();
-        if (services.isEmpty) return MacosProxyResult.failed;
-        Map<String, dynamic>? backup;
-        if (await _dnsBackupFile.exists()) {
-          try {
-            backup =
-                jsonDecode(await _dnsBackupFile.readAsString())
-                    as Map<String, dynamic>;
-          } catch (_) {
-            backup = null;
-          }
+  Future<MacosProxyResult> backupAndSetDns(String server) => _serialized(
+    () async {
+      final services = await _services();
+      if (services.isEmpty) return MacosProxyResult.failed;
+      Map<String, dynamic>? backup;
+      if (await _dnsBackupFile.exists()) {
+        try {
+          backup =
+              jsonDecode(await _dnsBackupFile.readAsString())
+                  as Map<String, dynamic>;
+        } catch (_) {
+          backup = null;
         }
-        if (backup == null) {
-          backup = <String, dynamic>{};
-          for (final service in services) {
-            final r = await _ns(['-getdnsservers', service]);
-            if (r.exitCode != 0) {
-              _logCommandFailure('networksetup -getdnsservers（备份读取）', r);
-              return MacosProxyResult.failed;
-            }
-            final current = parseDnsServers(r.stdout as String);
-            // 当前已是隧道 DNS 残留（备份丢了/损坏）：原值按
-            // DHCP 空清单记，绝不把隧道地址备份成原值，
-            // 否则恢复永远还原到死隧道、解析全断（0.1.95）。
-            backup[service] =
-                current.length == 1 && current.first == tunDnsServer
-                ? <String>[]
-                : current;
-          }
-          await io.Directory(storageDir).create(recursive: true);
-          await _dnsBackupFile.writeAsString(jsonEncode(backup));
-        }
-        // 共存（0.1.95）：已有备份说明此前已接管；某服务当前
-        // DNS 已被别人改成非隧道、非原值的新值（Clash 等）
-        // 就跳过该服务，守卫不抢对方 DNS。
-        final commands = <List<String>>[];
+      }
+      if (backup == null) {
+        backup = <String, dynamic>{};
         for (final service in services) {
           final r = await _ns(['-getdnsservers', service]);
-          if (r.exitCode == 0) {
-            final current = parseDnsServers(r.stdout as String);
-            final raw = backup[service];
-            final original = raw is List
-                ? [for (final d in raw) if (d is String) d]
-                : const <String>[];
-            bool sameList(List<String> a, List<String> b) =>
-                a.length == b.length &&
-                List.generate(a.length, (i) => a[i] == b[i]).every((e) => e);
-            if (current.isNotEmpty &&
-                !current.contains(server) &&
-                !sameList(current, original)) {
-              continue;
-            }
-            if (sameList(current, [server])) continue;
+          if (r.exitCode != 0) {
+            _logCommandFailure('networksetup -getdnsservers（备份读取）', r);
+            return MacosProxyResult.failed;
           }
-          commands.add(dnsArgs(service, [server]));
+          final current = parseDnsServers(r.stdout as String);
+          // 当前已是隧道 DNS 残留（备份丢了/损坏）：原值按
+          // DHCP 空清单记，绝不把隧道地址备份成原值，
+          // 否则恢复永远还原到死隧道、解析全断（0.1.95）。
+          backup[service] = current.length == 1 && current.first == tunDnsServer
+              ? <String>[]
+              : current;
         }
-        if (commands.isEmpty) return MacosProxyResult.ok;
-        final batch = await _runBatch(commands, '设置 DNS 需要管理员授权');
-        return batch.result;
-      });
+        await io.Directory(storageDir).create(recursive: true);
+        await _dnsBackupFile.writeAsString(jsonEncode(backup));
+      }
+      // 共存（0.1.95）：已有备份说明此前已接管；某服务当前
+      // DNS 已被别人改成非隧道、非原值的新值（Clash 等）
+      // 就跳过该服务，守卫不抢对方 DNS。
+      final commands = <List<String>>[];
+      for (final service in services) {
+        final r = await _ns(['-getdnsservers', service]);
+        if (r.exitCode == 0) {
+          final current = parseDnsServers(r.stdout as String);
+          final raw = backup[service];
+          final original = raw is List
+              ? [
+                  for (final d in raw)
+                    if (d is String) d,
+                ]
+              : const <String>[];
+          bool sameList(List<String> a, List<String> b) =>
+              a.length == b.length &&
+              List.generate(a.length, (i) => a[i] == b[i]).every((e) => e);
+          if (current.isNotEmpty &&
+              !current.contains(server) &&
+              !sameList(current, original)) {
+            continue;
+          }
+          if (sameList(current, [server])) continue;
+        }
+        commands.add(dnsArgs(service, [server]));
+      }
+      if (commands.isEmpty) return MacosProxyResult.ok;
+      final batch = await _runBatch(commands, '设置 DNS 需要管理员授权');
+      return batch.result;
+    },
+  );
 
   /// 恢复 DNS 原设置（0.1.95 共存口径）：扫全部服务（含
   /// 停用的）；按备份恢复前核当前值——当前含隧道地址或

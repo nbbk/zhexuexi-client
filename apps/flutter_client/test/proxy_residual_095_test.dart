@@ -159,10 +159,14 @@ void main() {
   });
   tearDown(() async => dir.delete(recursive: true));
 
+  // 模拟 Clash 还活着（7890/7891 有人监听，0.1.100 存活探测）。
+  Future<bool> clashAlive(int port) async => port == 7890 || port == 7891;
+
   MacosSystemProxyService macSvc(FakeMacState fake) => MacosSystemProxyService(
     storageDir: dir.path,
     runner: fake.run,
     helperDataDir: '${dir.path}/no-helper',
+    portAlive: clashAlive,
   );
 
   group('macOS 备份恢复与共存', () {
@@ -221,18 +225,16 @@ void main() {
     test('备份损坏：清自家残留并删坏备份；Clash 不动', () async {
       final fake = FakeMacState();
       final wifi = fake.add('Wi-Fi')..setAll(true, '127.0.0.1', 2080);
-      await File(
-        '${dir.path}/system-proxy-backup.json',
-      ).writeAsString('{broken');
+      await File('${dir.path}/system-proxy-backup.json')
+          .writeAsString('{broken');
       final svc = macSvc(fake);
       expect(await svc.disable(port: 2080), MacosProxyResult.ok);
       expect(wifi.proxy['web']!.$1, isFalse);
       expect(await svc.hasBackup(), isFalse);
 
       wifi.setAll(true, '127.0.0.1', 7890);
-      await File(
-        '${dir.path}/system-proxy-backup.json',
-      ).writeAsString('{broken');
+      await File('${dir.path}/system-proxy-backup.json')
+          .writeAsString('{broken');
       expect(await svc.disable(port: 2080), MacosProxyResult.ok);
       expect(wifi.proxy['web'], (true, '127.0.0.1', 7890));
     });
@@ -361,7 +363,7 @@ void main() {
       final reg = _FakeRegistry();
       reg.values['ProxyEnable'] = _dword(1);
       reg.values['ProxyServer'] = _sz('127.0.0.1:7890');
-      final svc = SystemProxyService(applier: reg);
+      final svc = SystemProxyService(applier: reg, portAlive: clashAlive);
       expect(await svc.enable(2080), isTrue);
       reg.values['ProxyServer'] = _sz('127.0.0.1:7891');
       reg.values['AutoConfigURL'] = _sz('http://127.0.0.1:7891/pac');
@@ -376,7 +378,7 @@ void main() {
       reg.values['ProxyEnable'] = _dword(1);
       reg.values['ProxyServer'] = _sz('127.0.0.1:2080');
       CsSettingsStorage().systemProxyBackup = '{broken';
-      final svc = SystemProxyService(applier: reg);
+      final svc = SystemProxyService(applier: reg, portAlive: clashAlive);
       expect(await svc.disable(port: 2080), isTrue);
       expect(reg.values['ProxyEnable'], _dword(0));
       expect(CsSettingsStorage().systemProxyBackup, isNull);
@@ -394,7 +396,7 @@ void main() {
       reg.values['ProxyEnable'] = _dword(1);
       reg.values['ProxyServer'] = _sz('127.0.0.1:2080');
       reg.values['ProxyOverride'] = _sz(SystemProxyService.localBypass);
-      final svc = SystemProxyService(applier: reg);
+      final svc = SystemProxyService(applier: reg, portAlive: clashAlive);
       expect(await svc.enable(2080), isTrue);
       expect(await svc.disable(port: 2080), isTrue);
       expect(reg.values['ProxyEnable'], _dword(0));
@@ -404,7 +406,7 @@ void main() {
     test('改端口后旧残留：disable 无端口参数也认已应用端口', () async {
       final reg = _FakeRegistry();
       reg.values['ProxyServer'] = _sz('10.0.0.2:8080');
-      final svc = SystemProxyService(applier: reg);
+      final svc = SystemProxyService(applier: reg, portAlive: clashAlive);
       expect(await svc.enable(2080), isTrue);
       CsSettingsStorage().mixedPort = 2090; // 用户改了端口
       expect(await svc.disable(), isTrue);
@@ -414,7 +416,7 @@ void main() {
     test('enable/disable 并发排队：后发 disable 最终恢复原设置', () async {
       final reg = _FakeRegistry();
       reg.values['ProxyServer'] = _sz('10.0.0.2:8080');
-      final svc = SystemProxyService(applier: reg);
+      final svc = SystemProxyService(applier: reg, portAlive: clashAlive);
       final f1 = svc.enable(2080);
       final f2 = svc.disable(port: 2080);
       expect(await f1, isTrue);
