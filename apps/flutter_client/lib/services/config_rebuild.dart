@@ -43,6 +43,8 @@ Future<bool> _rebuild(
       nodesState.nodes,
       mode: read(routingModeProvider).mode,
       selectedNodeName: nodesState.selectedNodeName,
+      selectedSubscriptionId: nodesState.selectedSubscriptionId,
+      selectedNodeKey: nodesState.selectedNodeKey,
       // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
       // autoSelect 只保留透传）。
       autoSelect: nodesState.autoSelectEnabled,

@@ -640,6 +640,30 @@ class _NodesPageState extends ConsumerState<NodesPage> {
   /// 只记在页面 State 里，更新完就清掉。
   final Set<String> _refreshingGroups = {};
 
+  /// 底行全量刷新是否由本页触发（0.1.102）：与
+  /// [NodesState.refreshing] 一起驱动按钮文案/禁用，点下立刻有反馈。
+  bool _refreshingAll = false;
+
+  Future<void> _refreshAll() async {
+    if (_refreshingAll) return;
+    setState(() => _refreshingAll = true);
+    try {
+      await ref.read(nodesProvider.notifier).refresh();
+      if (!mounted) return;
+      final state = ref.read(nodesProvider);
+      final hasError =
+          state.errorMessage != null ||
+          state.subscriptionSummaries.any(
+            (summary) => summary.enabled && summary.errorMessage != null,
+          );
+      _showSnack(hasError ? tr('刷新失败，原因见列表') : tr('刷新完成'));
+    } catch (_) {
+      if (mounted) _showSnack(tr('刷新失败，原因见列表'));
+    } finally {
+      if (mounted) setState(() => _refreshingAll = false);
+    }
+  }
+
   /// 只刷一订阅组（组头“更新”入口，见 [_GroupHeader]）：只重拉该组
   /// 对应的那一条订阅（[NodesNotifier.refreshSubscription]，其余用缓存
   /// 重建），成功后节点列表自动更新、底部“上次更新”跟着变；
@@ -671,7 +695,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
     required bool directFallback,
   }) {
     // ignore: lines_longer_than_80_chars
-    final modes = tr('测速走核心的真实端到端拨测（代理延迟）；开关关着时 Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。');
+    final modes = tr('测速走核心的真实端到端拨测（代理延迟）；开关关着时 Windows 起测量核心、移动端走直连拨测（直连延迟，仅供参考），拨不通的节点显示失败。长按“一键测速”可全部重测（现拨全部节点，不读组扫测结果）。',
+    );
     if (testedAt == null) return modes;
     final kind = speedKind ?? LatencyKind.proxy;
     var text = kind == LatencyKind.direct
@@ -1014,10 +1039,21 @@ class _NodesPageState extends ConsumerState<NodesPage> {
               ),
             ),
           ),
-          TextButton(
-            style: compactStyle,
-            onPressed: () => ref.read(nodesProvider.notifier).refresh(),
-            child: Text(tr('刷新'), maxLines: 1, softWrap: false),
+          Builder(
+            builder: (context) {
+              final refreshing =
+                  _refreshingAll ||
+                  ref.watch(nodesProvider.select((s) => s.refreshing));
+              return TextButton(
+                style: compactStyle,
+                onPressed: refreshing ? null : _refreshAll,
+                child: Text(
+                  refreshing ? tr('刷新中…') : tr('刷新'),
+                  maxLines: 1,
+                  softWrap: false,
+                ),
+              );
+            },
           ),
           TextButton(
             style: compactStyle,
@@ -1134,8 +1170,8 @@ class _NodesPageState extends ConsumerState<NodesPage> {
       ),
       SizedBox(height: AppTokens.spacingMd),
       FilledButton(
-        onPressed: () => ref.read(nodesProvider.notifier).refresh(),
-        child: Text(tr('重新拉取')),
+        onPressed: _refreshingAll ? null : _refreshAll,
+        child: Text(_refreshingAll ? tr('刷新中…') : tr('重新拉取')),
       ),
       SizedBox(height: AppTokens.spacingXs),
       OutlinedButton.icon(
@@ -2038,7 +2074,9 @@ class _LatencyChip extends ConsumerWidget {
               ? trf('{0}测的延迟（已过期），点一下重测', [_staleAgoText(latencyAt)])
               : latencyFromGroupHistory
               // ignore: lines_longer_than_80_chars
-              ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点', [_staleAgoText(latencyAt)])
+              ? trf('组扫测结果：核心后台每 5 分钟测一次，{0}测的（口径是 http，比现拨低约一个往返）；点一下只测这一个节点',
+                  [_staleAgoText(latencyAt)],
+                )
               : latencyKind == LatencyKind.direct
               ? tr('直连延迟：开关未开时直连 TCP 握手量的，仅供参考；开开关后再测为代理延迟')
               : tr('代理延迟：走核心的真实端到端拨测')

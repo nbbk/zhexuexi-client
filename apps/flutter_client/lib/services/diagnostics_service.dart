@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/clash_api_client.dart';
 import '../core/singbox_config.dart';
 
 /// 诊断包的输入（切片 6：设置页“导出诊断包”）。
@@ -34,6 +35,10 @@ class DiagnosticsReportInput {
     this.speedTestError,
     this.configSnapshot,
     this.connectionChains,
+    this.connectionSummary,
+    this.selectorSummary,
+    this.perAppProxySummary,
+    this.androidPrivateDnsMode,
     this.timeline,
     this.blackoutAt,
     this.coreLogTail,
@@ -109,6 +114,20 @@ class DiagnosticsReportInput {
   /// 核心没跑或拿不到时为空，不在报告里占行）。
   final List<String>? connectionChains;
 
+  /// 实时连接聚合（0.1.102）：入站、TCP/UDP、IP 版本、关键端口、
+  /// 直连/代理、只发不收与命中规则分类；不含域名与目的 IP。
+  final String? connectionSummary;
+
+  /// selector 期望/实际摘要（只含节点 tag，不含地址与令牌）。
+  final String? selectorSummary;
+
+  /// Android 分应用代理摘要（模式与选中数量，不含包名）。
+  final String? perAppProxySummary;
+
+  /// Android 私人 DNS 档位（off/opportunistic/hostname/unknown，
+  /// 不含指定主机名）。
+  final String? androidPrivateDnsMode;
+
   /// 采样时序（0.1.9：开开关后每 20 秒采一次，格式化好的行；核心
   /// 没跑或尚未采样时为空/为 null，报告里印“无”，绝不编造）。
   final List<String>? timeline;
@@ -122,6 +141,55 @@ class DiagnosticsReportInput {
   final List<String>? coreLogTail;
 }
 
+/// 把实时连接压成不含域名、目的 IP 与包名的聚合摘要（0.1.102）。
+String summarizeDiagnosticConnections(List<ConnectionEntry> entries) {
+  int count(bool Function(ConnectionEntry entry) test) =>
+      entries.where(test).length;
+  final ruleCounts = <String, int>{};
+  for (final entry in entries) {
+    final kind = entry.ruleKind ?? 'unknown';
+    ruleCounts[kind] = (ruleCounts[kind] ?? 0) + 1;
+  }
+  final rules = ruleCounts.entries
+      .map((entry) => '${entry.key} ${entry.value}')
+      .join('、');
+  return '总 ${entries.length} 条；'
+      'TUN TCP ${count((e) => e.inboundType == 'tun' && e.network == 'tcp')}、'
+      'TUN UDP ${count((e) => e.inboundType == 'tun' && e.network == 'udp')}、'
+      'mixed ${count((e) => e.inboundType == 'mixed')}、'
+      '其他入站 ${count((e) => e.inboundType != 'tun' && e.inboundType != 'mixed')}；'
+      'IPv4 ${count((e) => e.destinationIpVersion == 4)}、'
+      'IPv6 ${count((e) => e.destinationIpVersion == 6)}、'
+      'IP 版本未知 ${count((e) => e.destinationIpVersion == null)}；'
+      '端口 53 ${count((e) => e.destinationPort == 53)}、'
+      '端口 853 ${count((e) => e.destinationPort == 853)}、'
+      'UDP 443 ${count((e) => e.network == 'udp' && e.destinationPort == 443)}；'
+      '直连 ${count((e) => e.chains.isNotEmpty && e.chains.first == 'direct')}、'
+      '阻断 ${count((e) => e.chains.isNotEmpty && e.chains.first == 'block')}、'
+      '代理 ${count((e) => e.chains.isNotEmpty && e.chains.first != 'direct' && e.chains.first != 'block')}；'
+      '有域名 ${count((e) => e.hasHost)}、纯 IP ${count((e) => !e.hasHost)}、'
+      '私网目的 ${count((e) => e.destinationIsPrivate == true)}、'
+      '只发不收 ${count((e) => e.upload > 0 && e.download == 0)}；'
+      '命中规则：${rules.isEmpty ? '无' : rules}';
+}
+
+final _diagnosticUrlPattern = RegExp(r'https?://\S+', caseSensitive: false);
+final _diagnosticIpv4Pattern = RegExp(
+  r'\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b',
+);
+final _diagnosticIpv6Pattern = RegExp(
+  r'(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])',
+);
+final _diagnosticLongTokenPattern = RegExp(r'\b[A-Za-z0-9_-]{32,}\b');
+
+/// 诊断包文本脱敏（0.1.102）：核心日志与错误原文可能带节点 IP、
+/// 订阅链接或长令牌，导出前统一替换；节点名与规则分类保留。
+String redactDiagnosticText(String text) => text
+    .replaceAll(_diagnosticUrlPattern, '[链接已隐藏]')
+    .replaceAll(_diagnosticIpv4Pattern, '[IP 已隐藏]')
+    .replaceAll(_diagnosticIpv6Pattern, '[IP 已隐藏]')
+    .replaceAll(_diagnosticLongTokenPattern, '[令牌已隐藏]');
+
 /// 生成诊断包文本（纯函数，可单测）。
 ///
 /// 格式是给人看的纯文本：版本号、状态、节点名、DNS 摘要、最近错误，
@@ -132,8 +200,10 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
       ? '—'
       : '${input.currentLatencyMs}ms';
   final errors = [
-    if (input.coreLastError != null) '核心：${input.coreLastError}',
-    if (input.nodesErrorMessage != null) '订阅：${input.nodesErrorMessage}',
+    if (input.coreLastError != null)
+      '核心：${redactDiagnosticText(input.coreLastError!)}',
+    if (input.nodesErrorMessage != null)
+      '订阅：${redactDiagnosticText(input.nodesErrorMessage!)}',
   ];
   final lines = [
     '哲学系客户端诊断包',
@@ -149,19 +219,25 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
     '上次测速：${timeOrDash(input.lastSpeedTestAt)}',
     '上次订阅更新：${timeOrDash(input.lastUpdated)}',
     'TUN：${input.tunEnabled ? '开启' : '关闭'}',
+    if (input.perAppProxySummary != null) '分应用代理：${input.perAppProxySummary}',
+    if (input.androidPrivateDnsMode != null)
+      'Android 私人 DNS：${input.androidPrivateDnsMode}',
     '自定义规则：${input.customRulesCount} 条',
     '订阅自动更新：${input.autoUpdateEnabled ? '开启' : '关闭'}',
     'DNS 防泄漏：已开启，不可关闭',
     for (final entry in SingboxConfigBuilder.dnsSummary)
       'DNS ${entry.label}：${entry.value}',
     if (input.configSnapshot != null) '当前配置 route/dns：${input.configSnapshot}',
+    if (input.selectorSummary != null) 'selector：${input.selectorSummary}',
+    if (input.connectionSummary != null) '实时连接聚合：${input.connectionSummary}',
     if (input.connectionChains != null && input.connectionChains!.isNotEmpty)
       '实时连接：${input.connectionChains!.join('；')}',
     '最近错误：${errors.isEmpty ? '无' : errors.join('；')}',
     // 0.1.51：最近一次测速失败的原因（重建后延迟接口没回来、恢复
     // 失败等）单列一行——只看“最近错误”分不清测速失败是接口死了
     // 还是拨号超时；没失败时不占行。
-    if (input.speedTestError != null) '测速失败：${input.speedTestError}',
+    if (input.speedTestError != null)
+      '测速失败：${redactDiagnosticText(input.speedTestError!)}',
     // 0.1.3 D 路修复 2：启动探活状态单列一行——探活失败不翻
     // CoreStatus.error，状态仍显示“运行中”，不写这一行就看不
     // 出“运行中但流量不通”。
@@ -172,7 +248,7 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
     if (input.probeAt == null)
       '启动探活：未探活（核心未启动或尚未拨测）'
     else if (input.probeFailed)
-      '启动探活：失败（${input.probeError ?? '未知原因'}；最近结果：${timeOrDash(input.probeAt)}）'
+      '启动探活：失败（${input.probeError == null ? '未知原因' : redactDiagnosticText(input.probeError!)}；最近结果：${timeOrDash(input.probeAt)}）'
     else
       '启动探活：通过（最近结果：${timeOrDash(input.probeAt)}）',
     // 0.1.9 采样时序：每行含自开开关起的相对秒数、两路 DNS 各自成败
@@ -191,7 +267,7 @@ String buildDiagnosticsReport(DiagnosticsReportInput input) {
       '核心日志：暂无日志行（核心未启动或尚未产生日志）'
     else ...[
       '核心日志尾巴（最近 ${input.coreLogTail!.length} 行）：',
-      ...input.coreLogTail!,
+      ...input.coreLogTail!.map(redactDiagnosticText),
     ],
   ];
   return lines.join('\n');

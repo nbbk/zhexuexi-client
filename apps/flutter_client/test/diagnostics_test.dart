@@ -242,7 +242,8 @@ void main() {
       expect(report, contains('疑似黑断 10:00:20'));
       expect(report, contains('疑似黑断时刻：2026-11-27 10:00:20'));
       expect(report, contains('核心日志尾巴（最近 1 行）：'));
-      expect(report, contains('inbound connection to 203.0.113.1:443'));
+      expect(report, contains('inbound connection to [IP 已隐藏]'));
+      expect(report, isNot(contains('203.0.113.1')));
     });
 
     test('无采样时印“无”，绝不编造；无日志行时如实写暂无', () {

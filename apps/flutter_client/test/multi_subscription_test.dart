@@ -169,6 +169,8 @@ class _StubCoreService extends CoreService {
     List<Node> nodes, {
     RoutingMode mode = RoutingMode.rule,
     String? selectedNodeName,
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
     bool autoSelect = false,
     EgressPreference egressPreference = EgressPreference.followNode,
     Map<String, NodeIPv6Egress>? ipv6EgressOverride,

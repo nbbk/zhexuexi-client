@@ -40,6 +40,7 @@ import '../../services/lan_address.dart';
 import '../../services/lan_proxy_notifier.dart';
 import '../../services/macos_system_proxy.dart';
 import '../../services/favorite_store.dart';
+import '../../services/installed_apps_service.dart';
 import '../../services/nodes_notifier.dart';
 import '../../services/per_app_proxy_notifier.dart';
 import '../../services/remote_config_notifier.dart';
@@ -177,6 +178,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       nodesState.nodes,
       mode: ref.read(routingModeProvider).mode,
       selectedNodeName: nodesState.selectedNodeName,
+      selectedSubscriptionId: nodesState.selectedSubscriptionId,
+      selectedNodeKey: nodesState.selectedNodeKey,
       // 自动选择状态照常带上（0.1.45 follow-up：策略跟选中节点走，
       // autoSelect 只保留透传）。
       autoSelect: nodesState.autoSelectEnabled,
@@ -585,7 +588,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
               SizedBox(height: 12),
               Text(
-                tr('通道地址不用在这里填：地址走远程配置，由管理员在 client-config.json 里配好重签发布，下次启动生效；换通道不用发新版。'),
+                tr('通道地址不用在这里填：地址走远程配置，由管理员在 client-config.json 里配好重签发布，下次启动生效；换通道不用发新版。',
+                ),
               ),
             ],
           ),
@@ -645,7 +649,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       builder: (dialogContext) => AlertDialog(
         title: Text(tr('添加桌面小组件')),
         content: Text(
-          tr('回到桌面，长按空白处，选择“小组件”，找到“哲学系”后拖到桌面。\n\n小组件会显示当前节点与连接状态，点一下即可开关代理。首次使用或需要系统授权时，会打开应用并自动继续开关。'),
+          tr('回到桌面，长按空白处，选择“小组件”，找到“哲学系”后拖到桌面。\n\n小组件会显示当前节点与连接状态，点一下即可开关代理。首次使用或需要系统授权时，会打开应用并自动继续开关。',
+          ),
         ),
         actions: [
           TextButton(
@@ -667,7 +672,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       builder: (context) => AlertDialog(
         title: Text(tr('导出数据备份')),
         content: Text(
-          tr('备份文件包含订阅链接与手动节点链接，拿到文件的人就能用你的订阅，请妥善保管、不要发给别人。登录令牌与密码不在备份里，换机后需重新登录。'),
+          tr('备份文件包含订阅链接与手动节点链接，拿到文件的人就能用你的订阅，请妥善保管、不要发给别人。登录令牌与密码不在备份里，换机后需重新登录。',
+          ),
         ),
         actions: [
           TextButton(
@@ -745,31 +751,78 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } catch (_) {
       geositeDbPath = null;
     }
-    final configResult = SingboxConfigBuilder.build(
-      nodesState.nodes,
-      mode: modeState.mode,
-      selectedNodeName: nodesState.selectedNodeName,
-      customRules: ref.read(customRulesProvider.notifier).activeRules,
-      geoipDbPath: geoipDbPath,
-      geositeDbPath: geositeDbPath,
-      tunEnabled: effectiveTunEnabled(
-        isMacOS: Platform.isMacOS,
-        settings: settings,
-      ),
-      macosTun: Platform.isMacOS && settings.macosTun,
-      // 诊断快照要忠实于当前生成配置，局域网代理也带上。
-      lanProxy: ref.read(lanProxyProvider).enabled,
-      lanProxyPort: ref.read(lanProxyProvider).port,
-      lanProxyUsername: ref.read(lanProxyProvider).authCredentials?.username,
-      lanProxyPassword: ref.read(lanProxyProvider).authCredentials?.password,
+    final effectiveTun = effectiveTunEnabled(
+      isMacOS: Platform.isMacOS,
+      settings: settings,
     );
-    final configSnapshot = jsonEncode({
-      'route': configResult.config['route'],
-      'dns': configResult.config['dns'],
-    });
-    final connectionChains = await ref
-        .read(clashApiClientProvider)
-        .getConnections();
+    var configSnapshot = await core.diagnosticConfigSnapshot();
+    String? expectedSelectorTag = core.lastSelectedTag;
+    if (configSnapshot == null) {
+      final configResult = SingboxConfigBuilder.build(
+        nodesState.nodes,
+        mode: modeState.mode,
+        selectedNodeName: nodesState.selectedNodeName,
+        selectedSubscriptionId: nodesState.selectedSubscriptionId,
+        selectedNodeKey: nodesState.selectedNodeKey,
+        autoSelect: nodesState.autoSelectEnabled,
+        egressPreference: settings.egressPreference,
+        nodeIPv6Egress: {
+          for (final node in nodesState.nodes) node.dedupKey: node.ipv6Egress,
+        },
+        customRules: ref.read(customRulesProvider.notifier).activeRules,
+        geoipDbPath: geoipDbPath,
+        geositeDbPath: geositeDbPath,
+        tunEnabled: effectiveTun,
+        macosTun: Platform.isMacOS && settings.macosTun,
+        androidTun: Platform.isAndroid && effectiveTun,
+        lanProxy: ref.read(lanProxyProvider).enabled,
+        lanProxyPort: ref.read(lanProxyProvider).port,
+      );
+      expectedSelectorTag = configResult.selectedTag;
+      Object? tunInbound;
+      final inbounds = configResult.config['inbounds'];
+      if (inbounds is List) {
+        for (final inbound in inbounds) {
+          if (inbound is Map && inbound['type'] == 'tun') {
+            tunInbound = inbound;
+            break;
+          }
+        }
+      }
+      configSnapshot = jsonEncode({
+        'tun': tunInbound,
+        'route': configResult.config['route'],
+        'dns': configResult.config['dns'],
+      });
+    }
+    final clashApi = ref.read(clashApiClientProvider);
+    final connectionEntries = await clashApi.getConnectionEntries();
+    final connectionChains = connectionEntries
+        .map((entry) => entry.chains.join(' → '))
+        .toList();
+    final actualSelectorTag = await clashApi.selectedProxy('Proxy');
+    final selectorSummary = trf('期望 {0}；实际 {1}；{2}', [
+      expectedSelectorTag ?? tr('未知'),
+      actualSelectorTag ?? tr('未知'),
+      expectedSelectorTag != null &&
+              expectedSelectorTag == actualSelectorTag
+          ? tr('一致')
+          : tr('不一致或未知'),
+    ]);
+    String? perAppProxySummary;
+    String? androidPrivateDnsMode;
+    if (Platform.isAndroid) {
+      final perApp = ref.read(perAppProxyProvider);
+      perAppProxySummary = !perApp.enabled
+          ? trf('关闭（选中 {0} 个）', [perApp.selected.length])
+          : trf('{0}（选中 {1} 个）', [
+              perApp.mode == 1 ? tr('白名单') : tr('黑名单'),
+              perApp.selected.length,
+            ]);
+      androidPrivateDnsMode = await ref
+          .read(installedAppsServiceProvider)
+          .privateDnsMode();
+    }
     final report = buildDiagnosticsReport(
       DiagnosticsReportInput(
         appVersion: _appVersion,
@@ -800,6 +853,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         speedTestError: nodesState.speedTestError,
         configSnapshot: configSnapshot,
         connectionChains: connectionChains,
+        connectionSummary: summarizeDiagnosticConnections(connectionEntries),
+        selectorSummary: selectorSummary,
+        perAppProxySummary: perAppProxySummary,
+        androidPrivateDnsMode: androidPrivateDnsMode,
         // 0.1.9 采样时序＋黑断时刻＋核心日志尾巴（CoreService 的
         // 内存环形缓冲；核心停即清空，导出时没跑就是空，不编造）。
         timeline: core.samplingTimeline,
@@ -1175,6 +1232,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final effectiveDecision = SingboxConfigBuilder.dnsStrategyForSelection(
       nodesState.nodes,
       nodesState.selectedNodeName,
+      selectedSubscriptionId: nodesState.selectedSubscriptionId,
+      selectedNodeKey: nodesState.selectedNodeKey,
       autoSelect: nodesState.autoSelectEnabled,
       egressPreference: settings.egressPreference,
       nodeIPv6Egress: {
@@ -1334,7 +1393,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   Padding(
                     padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: Text(
-                      tr('家里 Wi-Fi 可用，公共 Wi-Fi 有风险：同一 Wi-Fi 下任何人都能连这个代理、走你的流量；建议保持鉴权开启。'),
+                      tr('家里 Wi-Fi 可用，公共 Wi-Fi 有风险：同一 Wi-Fi 下任何人都能连这个代理、走你的流量；建议保持鉴权开启。',
+                      ),
                     ),
                   ),
                   ListTile(
@@ -1446,7 +1506,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       title: Text(tr('系统代理')),
                       subtitle: Text(
                         Platform.isMacOS
-                            ? tr('浏览器等认系统代理的应用走代理，不认系统代理的应用直连；首次需要输入管理员密码授权并安装特权助手，之后自动设置，关开关自动恢复原设置')
+                            ? tr('浏览器等认系统代理的应用走代理，不认系统代理的应用直连；首次需要输入管理员密码授权并安装特权助手，之后自动设置，关开关自动恢复原设置',
+                              )
                             : tr('浏览器等认系统代理的应用走代理，不认系统代理的应用直连；关开关自动恢复原设置'),
                       ),
                       value: settings.systemProxy,
@@ -1456,7 +1517,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       title: Text(tr('TUN 模式')),
                       subtitle: Text(
                         Platform.isMacOS
-                            ? tr('虚拟网卡接管全部流量，不认系统代理的应用也走代理；与系统代理独立开关，首次开启需要管理员授权，切换后重载配置')
+                            ? tr('虚拟网卡接管全部流量，不认系统代理的应用也走代理；与系统代理独立开关，首次开启需要管理员授权，切换后重载配置',
+                              )
                             : tr('虚拟网卡接管全部流量，可与系统代理独立开关；切换后重载配置'),
                       ),
                       value: Platform.isMacOS
@@ -1750,9 +1812,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   ])
                           : settings.updateChannel == UpdateChannel.auto
                           ? Platform.isMacOS
-                                ? tr('按更新通道检查 macOS 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启')
+                                ? tr('按更新通道检查 macOS 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启',
+                                  )
                                 : Platform.isWindows
-                                ? tr('按更新通道检查 Windows 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启')
+                                ? tr('按更新通道检查 Windows 新版本（阿里云 OSS → GitHub → 自家服务器），有新版下载后自动替换重启',
+                                  )
                                 : tr('按更新通道检查新版本（阿里云 OSS → GitHub → 自家服务器）')
                           : Platform.isWindows
                           ? trf('从{0}检查 Windows 新版本，有新版下载后自动替换重启', [

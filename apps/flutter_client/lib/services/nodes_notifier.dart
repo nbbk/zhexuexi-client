@@ -76,6 +76,7 @@ class NodesState {
     this.subscriptionSummaries = const [],
     this.testingSingleNodeKey,
     this.testingGroupKey,
+    this.refreshing = false,
   });
 
   /// 节点列表。
@@ -180,6 +181,10 @@ class NodesState {
   /// 订阅名；null 表示没有在测的组）。组头按钮变“测速中…”靠它认是
   /// 哪一组；一键/单节点/组测速三者互斥（见 [testGroupSpeeds]）。
   final String? testingGroupKey;
+
+  /// 全量订阅刷新是否进行中（0.1.102）：启动刷新与手动刷新
+  /// 共用，节点页底行据此显示“刷新中…”并防重复点。
+  final bool refreshing;
 
   /// 中转节点（名字以 -中转 或 -B 结尾，见 subscription_parser.dart）。
   List<Node> get relayNodes =>
@@ -362,6 +367,7 @@ class NodesState {
     List<SubscriptionSummary>? subscriptionSummaries,
     Object? testingSingleNodeKey = _unset,
     Object? testingGroupKey = _unset,
+    bool? refreshing,
   }) {
     return NodesState(
       nodes: nodes ?? this.nodes,
@@ -414,6 +420,7 @@ class NodesState {
       testingGroupKey: testingGroupKey == _unset
           ? this.testingGroupKey
           : testingGroupKey as String?,
+      refreshing: refreshing ?? this.refreshing,
     );
   }
 }
@@ -802,15 +809,44 @@ class NodesNotifier extends Notifier<NodesState> {
   Future<void> refresh() {
     final inFlight = _refreshInFlight;
     if (inFlight != null) return inFlight;
-    final run = _refreshOnce().whenComplete(() => _refreshInFlight = null);
+    late final Future<void> run;
+    run = () async {
+      try {
+        await _refreshOnce();
+      } catch (_) {
+        state = state.copyWith(
+          status: state.nodes.isEmpty ? NodesStatus.error : state.status,
+          errorMessage: tr('网络不通，稍后重试'),
+        );
+      } finally {
+        if (identical(_refreshInFlight, run)) {
+          _refreshInFlight = null;
+        }
+        if (state.refreshing) {
+          state = state.copyWith(
+            refreshing: false,
+            errorMessage: state.errorMessage,
+          );
+        }
+      }
+    }();
     _refreshInFlight = run;
     return run;
   }
 
   Future<void> _refreshOnce() async {
-    final loaded = await Future.wait([_loadEntries(), _loadTaggedSingleNodes()]);
+    final loaded = await Future.wait([
+      _loadEntries(),
+      _loadTaggedSingleNodes(),
+    ]);
     final entries = loaded[0] as List<SubscriptionEntry>;
     final singles = loaded[1] as List<Node>;
+    if (!state.refreshing) {
+      state = state.copyWith(
+        refreshing: true,
+        errorMessage: state.errorMessage,
+      );
+    }
     if (entries.isEmpty && singles.isEmpty) {
       _cachedResults.clear();
       state = state.copyWith(status: NodesStatus.initial);
@@ -919,7 +955,6 @@ class NodesNotifier extends Notifier<NodesState> {
       _recordFetchFailure(entry, tr('网络不通，稍后重试'));
     }
   }
-
 
   /// 刷新失败保留缓存（0.1.96）：已有节点时只记错误，
   /// 节点/userinfo/更新时间保留，不清空列表。
@@ -1228,9 +1263,7 @@ class NodesNotifier extends Notifier<NodesState> {
       }
     }
     final stillThere = prevNode != null;
-    final restored = stillThere
-        ? null
-        : await _restoreSelectedNode(nodes);
+    final restored = stillThere ? null : await _restoreSelectedNode(nodes);
     if (restored != null && restored.$2) _selectionLocked = true;
     final selected =
         (stillThere ? prevNode.name : restored?.$1.name) ??
@@ -1255,6 +1288,7 @@ class NodesNotifier extends Notifier<NodesState> {
         autoSelectEnabled: state.autoSelectEnabled,
         addressNotice: state.addressNotice,
         subscriptionSummaries: summaries,
+        refreshing: state.refreshing,
       );
     } else if (entries.every((e) => !e.enabled)) {
       // 全都停用了：不是失败，显示空列表（管理页可再打开）。
@@ -1269,6 +1303,7 @@ class NodesNotifier extends Notifier<NodesState> {
         autoSelectEnabled: state.autoSelectEnabled,
         addressNotice: state.addressNotice,
         subscriptionSummaries: summaries,
+        refreshing: state.refreshing,
       );
     } else {
       state = state.copyWith(
@@ -1357,6 +1392,8 @@ class NodesNotifier extends Notifier<NodesState> {
     return SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
       state.selectedNodeName,
+      selectedSubscriptionId: state.selectedSubscriptionId,
+      selectedNodeKey: state.selectedNodeKey,
       autoSelect: state.autoSelectEnabled,
       egressPreference: ref.read(settingsProvider).egressPreference,
       nodeIPv6Egress: egress,
@@ -1405,9 +1442,7 @@ class NodesNotifier extends Notifier<NodesState> {
     if (decision.source == DnsStrategySource.egressIpVersion) {
       // 档位定的 ipv4_only：只有 auto 未确认能靠探测模式翻身（v4
       // 档不要 v6，不探测）。选中节点不在列表里时按不允许处理。
-      final selected = state.selectedNodeName == null
-          ? null
-          : nodes.where((n) => n.name == state.selectedNodeName).firstOrNull;
+      final selected = state.selectedNode;
       if (selected?.egressIpVersion != EgressIpVersion.auto) {
         return (allowed: false, rebuildFailed: false);
       }
@@ -2819,6 +2854,8 @@ class NodesNotifier extends Notifier<NodesState> {
     final oldStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
       state.selectedNodeName,
+      selectedSubscriptionId: state.selectedSubscriptionId,
+      selectedNodeKey: state.selectedNodeKey,
       autoSelect: state.autoSelectEnabled,
       egressPreference: egressPreference,
       nodeIPv6Egress: nodeIPv6Egress,
@@ -2826,6 +2863,8 @@ class NodesNotifier extends Notifier<NodesState> {
     final newStrategy = SingboxConfigBuilder.dnsStrategyForSelection(
       nodes,
       node.name,
+      selectedSubscriptionId: node.subscriptionId,
+      selectedNodeKey: node.dedupKey,
       autoSelect: auto,
       egressPreference: egressPreference,
       nodeIPv6Egress: nodeIPv6Egress,
@@ -2856,6 +2895,12 @@ class NodesNotifier extends Notifier<NodesState> {
     // 重启时配置是重新生成的，生成器拿内存里的 selectedNodeName，
     // 光改磁盘配置重启后还是会被盖回第一个节点。
     await core.updateSelectorDefault(tag);
+    core.noteRuntimeSelection(
+      name: node.name,
+      subscriptionId: node.subscriptionId,
+      nodeKey: node.dedupKey,
+      tag: tag,
+    );
     state = state.copyWith(
       selectedNodeName: node.name,
       selectedSubscriptionId: node.subscriptionId,
@@ -2882,6 +2927,8 @@ class NodesNotifier extends Notifier<NodesState> {
     if (oldStrategy != newStrategy) {
       final rebuilt = await core.rebuildWithSelection(
         node.name,
+        selectedSubscriptionId: node.subscriptionId,
+        selectedNodeKey: node.dedupKey,
         autoSelect: auto,
       );
       if (!rebuilt && reason == null) {

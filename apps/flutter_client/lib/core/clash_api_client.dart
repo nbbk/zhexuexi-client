@@ -71,6 +71,11 @@ class ConnectionEntry {
     // 采样器把 null 当“未知”——不算 TUN、也不算 TCP/UDP。
     this.network,
     this.inboundType,
+    this.destinationPort,
+    this.destinationIpVersion,
+    this.destinationIsPrivate,
+    this.hasHost = false,
+    this.ruleKind,
   });
 
   /// 出站链（叶子在前）；空链的条目由 [ClashApiClient.getConnectionEntries]
@@ -90,6 +95,55 @@ class ConnectionEntry {
   /// 如 "tun/tun-in"，解析时已取首段归一化为 "tun" / "mixed" 等；
   /// 无 metadata 时 null）。
   final String? inboundType;
+
+  /// 目的端口（0.1.102 诊断聚合用；只保留端口，不保留目的 IP）。
+  final int? destinationPort;
+
+  /// 目的 IP 版本：4、6 或未知 null（不保留目的 IP 本身）。
+  final int? destinationIpVersion;
+
+  /// 目的地址是否为私网/回环/链路本地/CGNAT；未知时 null。
+  final bool? destinationIsPrivate;
+
+  /// 核心是否已识别出域名（只保留布尔值，不保留域名本身）。
+  final bool hasHost;
+
+  /// 命中规则的粗分类（final/geosite-cn/geoip-cn/private/domain/
+  /// dns/ipv6-reject/other），不保留规则原文，避免带出自定义域名。
+  final String? ruleKind;
+}
+
+bool _isPrivateAddress(InternetAddress address) {
+  if (address.isLoopback || address.isLinkLocal) return true;
+  final raw = address.rawAddress;
+  if (address.type == InternetAddressType.IPv4 && raw.length == 4) {
+    return raw[0] == 10 ||
+        (raw[0] == 172 && raw[1] >= 16 && raw[1] <= 31) ||
+        (raw[0] == 192 && raw[1] == 168) ||
+        (raw[0] == 100 && raw[1] >= 64 && raw[1] <= 127) ||
+        raw[0] == 0;
+  }
+  if (address.type == InternetAddressType.IPv6 && raw.length == 16) {
+    return (raw[0] & 0xfe) == 0xfc;
+  }
+  return false;
+}
+
+String? _classifyRule(String? rule) {
+  if (rule == null || rule.trim().isEmpty) return null;
+  final value = rule.toLowerCase();
+  if (value == 'final') return 'final';
+  if (value.contains('geosite-cn')) return 'geosite-cn';
+  if (value.contains('geoip-cn')) return 'geoip-cn';
+  if (value.contains('hijack-dns') || value.contains('protocol=dns')) {
+    return 'dns';
+  }
+  if (value.contains('ip_version=6') && value.contains('reject')) {
+    return 'ipv6-reject';
+  }
+  if (value.contains('ip_is_private')) return 'private';
+  if (value.contains('domain')) return 'domain';
+  return 'other';
 }
 
 /// 一次 DNS 探针的结果（Clash API `GET /dns/query`）。
@@ -585,6 +639,12 @@ class ClashApiClient {
         final inboundType = rawType == null || rawType.isEmpty
             ? null
             : rawType.split('/').first;
+        final metadataMap = metadata is Map<String, dynamic>
+            ? metadata
+            : const <String, dynamic>{};
+        final destinationIp = InternetAddress.tryParse(
+          metadataMap['destinationIP']?.toString() ?? '',
+        );
         entries.add(
           ConnectionEntry(
             chains: chain.map((e) => e.toString()).toList(),
@@ -592,6 +652,20 @@ class ClashApiClient {
             download: (entry['download'] as num?)?.toInt() ?? 0,
             network: network,
             inboundType: inboundType,
+            destinationPort: int.tryParse(
+              metadataMap['destinationPort']?.toString() ?? '',
+            ),
+            destinationIpVersion: destinationIp == null
+                ? null
+                : destinationIp.type == InternetAddressType.IPv6
+                ? 6
+                : 4,
+            destinationIsPrivate: destinationIp == null
+                ? null
+                : _isPrivateAddress(destinationIp),
+            hasHost:
+                (metadataMap['host']?.toString().trim().isNotEmpty ?? false),
+            ruleKind: _classifyRule(entry['rule']?.toString()),
           ),
         );
       }

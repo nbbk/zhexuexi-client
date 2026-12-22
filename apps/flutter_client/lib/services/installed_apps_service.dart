@@ -25,9 +25,7 @@ class InstalledApp {
 /// QUERY_ALL_PACKAGES）。一次全量加载后缓存，页面内搜索只过滤内存
 /// 里的列表，不重复调通道。
 class InstalledAppsService {
-  static const _channel = MethodChannel(
-    'com.zhexuexi.client/installed_apps',
-  );
+  static const _channel = MethodChannel('com.zhexuexi.client/installed_apps');
 
   List<InstalledApp>? _cache;
 
@@ -37,16 +35,34 @@ class InstalledAppsService {
     final raw = await _channel.invokeListMethod<Map<Object?, Object?>>(
       'getLaunchableApps',
     );
-    final apps = (raw ?? []).map((entry) {
-      final icon = entry['icon'];
-      return InstalledApp(
-        packageName: entry['packageName'] as String? ?? '',
-        label: entry['label'] as String? ?? '',
-        iconBytes: icon is Uint8List ? icon : null,
-      );
-    }).where((app) => app.packageName.isNotEmpty).toList();
+    final apps = (raw ?? [])
+        .map((entry) {
+          final icon = entry['icon'];
+          return InstalledApp(
+            packageName: entry['packageName'] as String? ?? '',
+            label: entry['label'] as String? ?? '',
+            iconBytes: icon is Uint8List ? icon : null,
+          );
+        })
+        .where((app) => app.packageName.isNotEmpty)
+        .toList();
     _cache = apps;
     return apps;
+  }
+
+  /// Android 私人 DNS 档位（0.1.102 诊断用）：只返回
+  /// off/opportunistic/hostname/unknown，不返回指定主机名。
+  /// 通道不可用或原生读取失败时返回 unknown，不阻塞诊断导出。
+  Future<String> privateDnsMode() async {
+    try {
+      final mode = await _channel.invokeMethod<String>('getPrivateDnsMode');
+      return switch (mode) {
+        'off' || 'opportunistic' || 'hostname' => mode!,
+        _ => 'unknown',
+      };
+    } catch (_) {
+      return 'unknown';
+    }
   }
 }
 

@@ -258,6 +258,25 @@ class CoreService {
   List<Node>? _lastAppliedNodes;
   RoutingMode _lastApplyMode = RoutingMode.rule;
   String? _lastSelectedNodeName;
+  String? _lastSelectedSubscriptionId;
+  String? _lastSelectedNodeKey;
+  String? _lastSelectedTag;
+  String? get lastSelectedTag => _lastSelectedTag;
+
+  /// 记录运行时已确认的选中节点（0.1.102）：切节点只改 selector
+  /// 与磁盘 default、不重建配置时同步这里，避免 Android 启动
+  /// 对齐把选择改回上次 apply 的旧节点。
+  void noteRuntimeSelection({
+    required String name,
+    String? subscriptionId,
+    String? nodeKey,
+    required String tag,
+  }) {
+    _lastSelectedNodeName = name;
+    _lastSelectedSubscriptionId = subscriptionId;
+    _lastSelectedNodeKey = nodeKey;
+    _lastSelectedTag = tag;
+  }
   // 上次 apply 时自动选择模式是否开着（0.1.45）：端口跳跃重试按
   // 同一套参数重建配置时要带上，不然 DNS 策略会被悄悄改回默认。
   bool _lastAutoSelect = false;
@@ -279,6 +298,9 @@ class CoreService {
   /// 上次 apply 时的选中节点名（0.1.50：批尾恢复校验用）。
   String? get lastSelectedNodeName => _lastSelectedNodeName;
   List<CustomRule> _lastCustomRules = const [];
+  Map<String, NodeIPv6Egress> _lastNodeIPv6Egress = const {};
+  bool _lastHostHasGlobalIPv6 = true;
+  Map<String, int> _lastHopPortOverrides = const {};
   bool _lastTunEnabled = false;
   bool _lastLanProxy = false;
   int _lastLanProxyPort = SingboxConfigBuilder.mixedPort;
@@ -477,7 +499,11 @@ class CoreService {
       // 状态、界面跟着刷新。
       if (state is ProxyStopped && state.errMessage != null) {
         final generation = _operationGeneration;
-        unawaited(_enqueueOperation(() => _diagnoseBindFailure(state.errMessage!, generation)));
+        unawaited(
+          _enqueueOperation(
+            () => _diagnoseBindFailure(state.errMessage!, generation),
+          ),
+        );
       }
       // 新一轮启动：上一轮的异常原因与探活失败都清掉（2026-11-26
       // 二轮修复：started 时清 _lastError，首页不再把上一轮的
@@ -547,6 +573,8 @@ class CoreService {
     List<Node> nodes, {
     RoutingMode mode = RoutingMode.rule,
     String? selectedNodeName,
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
     bool autoSelect = false,
     EgressPreference egressPreference = EgressPreference.followNode,
     Map<String, NodeIPv6Egress>? ipv6EgressOverride,
@@ -561,6 +589,8 @@ class CoreService {
       nodes,
       mode: mode,
       selectedNodeName: selectedNodeName,
+      selectedSubscriptionId: selectedSubscriptionId,
+      selectedNodeKey: selectedNodeKey,
       autoSelect: autoSelect,
       egressPreference: egressPreference,
       ipv6EgressOverride: ipv6EgressOverride,
@@ -577,6 +607,8 @@ class CoreService {
     List<Node> nodes, {
     RoutingMode mode = RoutingMode.rule,
     String? selectedNodeName,
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
     // 自动选择模式（0.1.45）：只说明本次选择来自自动选择；DNS 策略
     // 不由它定，只跟选中的节点走（follow-up：自动选择选中节点后
     // 策略同样跟节点族走，见 [SingboxConfigBuilder]）。
@@ -645,22 +677,27 @@ class CoreService {
     // 记“上次选中节点的探测状态”共用同一份快照，不读两遍。
     // 0.1.47：探测模式重建时传覆盖（见上），不读落盘。
     final ipv6Egress = ipv6EgressOverride ?? await _ipv6EgressMap();
+    final hostHasGlobalIPv6 = await deviceHasGlobalIPv6();
+    final hopPortOverrides = await _hopPortOverrides(nodes);
     final built = SingboxConfigBuilder.build(
       nodes,
       mode: mode,
       selectedNodeName: selectedNodeName,
+      selectedSubscriptionId: selectedSubscriptionId,
+      selectedNodeKey: selectedNodeKey,
       autoSelect: autoSelect,
       egressPreference: egressPreference,
       // 逐节点出口 v6 探测结果（0.1.46，P1-4）与本机全局 v6
       // （0.1.46，P1-3）：生成前现读现传，不靠调用点带——调用点
       // 不用知道这两份状态，applyNodes 自己是唯一读口。
       nodeIPv6Egress: ipv6Egress,
-      hostHasGlobalIPv6: await deviceHasGlobalIPv6(),
+      hostHasGlobalIPv6: hostHasGlobalIPv6,
       customRules: customRules,
       geoipDbPath: geoipDbPath,
       geositeDbPath: geositeDbPath,
       tunEnabled: tunEnabled,
       macosTun: Platform.isMacOS && tunEnabled,
+      androidTun: Platform.isAndroid && tunEnabled,
       lanProxy: lanProxy,
       lanProxyPort: lanProxyPort,
       lanProxyUsername: lanProxyUsername,
@@ -668,7 +705,7 @@ class CoreService {
       // 端口跳跃生效端口（0.1.42，②）：落盘的当前选中端口按节点
       // 去重键取，生成时即用它，不用等拨测失败再换——运行时切节点
       // 走 Clash API 不重建配置，启动时就得把各节点的生效端口写对。
-      hopPortOverrides: await _hopPortOverrides(nodes),
+      hopPortOverrides: hopPortOverrides,
     );
     final errors = await _validator.validate(built.config);
     if (errors.isNotEmpty) {
@@ -689,6 +726,9 @@ class CoreService {
     _lastAppliedNodes = nodes;
     _lastApplyMode = mode;
     _lastSelectedNodeName = selectedNodeName;
+    _lastSelectedSubscriptionId = selectedSubscriptionId;
+    _lastSelectedNodeKey = selectedNodeKey;
+    _lastSelectedTag = built.selectedTag;
     _lastAutoSelect = autoSelect;
     _lastEgressPreference = egressPreference;
     // 记下这次生成时选中节点的探测状态（0.1.46，P1-4）：测速后
@@ -700,8 +740,13 @@ class CoreService {
             nodes,
             selectedNodeName,
             ipv6Egress,
+            selectedSubscriptionId: selectedSubscriptionId,
+            selectedNodeKey: selectedNodeKey,
           );
     _lastCustomRules = customRules;
+    _lastNodeIPv6Egress = Map.unmodifiable(ipv6Egress);
+    _lastHostHasGlobalIPv6 = hostHasGlobalIPv6;
+    _lastHopPortOverrides = Map.unmodifiable(hopPortOverrides);
     _lastTunEnabled = tunEnabled;
     _lastLanProxy = lanProxy;
     _lastLanProxyPort = lanProxyPort;
@@ -711,12 +756,12 @@ class CoreService {
     // 0.1.96：配置没变不重载；重载等终态，失败（含 helper
     // 报 is running）走停净再启自恢复，仍失败才报 apply 失败，
     // 调用方据此回滚 TUN/系统代理偏好，不留两张皮。
-    if (_status == CoreStatus.starting ||
-        _status == CoreStatus.stopping) {
+    if (_status == CoreStatus.starting || _status == CoreStatus.stopping) {
       await _waitForTerminalStatus();
     }
     if (_status == CoreStatus.started && _runningConfigJson != json) {
       final reloaded = await _reloadLocked();
+      if (reloaded) await _alignAndroidSelector();
       if (!reloaded) {
         return ConfigApplyResult(
           ok: false,
@@ -733,6 +778,62 @@ class CoreService {
     );
   }
 
+  /// 诊断包用的配置快照（0.1.102）：按最近一次成功 apply 的
+  /// 完整输入重建，只返回 route、dns 与 TUN 入站段，不含出站、
+  /// 节点地址、订阅令牌或局域网代理密码。尚未 apply 过时返回
+  /// null，调用方再按当前界面状态生成预览快照。
+  Future<String?> diagnosticConfigSnapshot() async {
+    final nodes = _lastAppliedNodes;
+    if (nodes == null) return null;
+    String? geoipDbPath;
+    String? geositeDbPath;
+    try {
+      geoipDbPath = await _geoipDatabase.existingPath();
+    } catch (_) {
+      geoipDbPath = null;
+    }
+    try {
+      geositeDbPath = await _geoipDatabase.existingGeositePath();
+    } catch (_) {
+      geositeDbPath = null;
+    }
+    final built = SingboxConfigBuilder.build(
+      nodes,
+      mode: _lastApplyMode,
+      selectedNodeName: _lastSelectedNodeName,
+      selectedSubscriptionId: _lastSelectedSubscriptionId,
+      selectedNodeKey: _lastSelectedNodeKey,
+      autoSelect: _lastAutoSelect,
+      egressPreference: _lastEgressPreference,
+      nodeIPv6Egress: _lastNodeIPv6Egress,
+      hostHasGlobalIPv6: _lastHostHasGlobalIPv6,
+      customRules: _lastCustomRules,
+      geoipDbPath: geoipDbPath,
+      geositeDbPath: geositeDbPath,
+      tunEnabled: _lastTunEnabled,
+      macosTun: Platform.isMacOS && _lastTunEnabled,
+      androidTun: Platform.isAndroid && _lastTunEnabled,
+      lanProxy: _lastLanProxy,
+      lanProxyPort: _lastLanProxyPort,
+      hopPortOverrides: _lastHopPortOverrides,
+    );
+    final inbounds = built.config['inbounds'];
+    Object? tunInbound;
+    if (inbounds is List) {
+      for (final inbound in inbounds) {
+        if (inbound is Map && inbound['type'] == 'tun') {
+          tunInbound = inbound;
+          break;
+        }
+      }
+    }
+    return jsonEncode({
+      'tun': tunInbound,
+      'route': built.config['route'],
+      'dns': built.config['dns'],
+    });
+  }
+
   /// 用上次 apply 的同一套参数、只换选中节点重建配置（0.1.45）。
   ///
   /// 供切节点时 DNS 策略要跟着换（v4↔v6）时调：Clash API 切
@@ -742,6 +843,8 @@ class CoreService {
   /// 与 TUN/模式切换同一行为。
   Future<bool> rebuildWithSelection(
     String? selectedNodeName, {
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
     bool autoSelect = false,
   }) async {
     final nodes = _lastAppliedNodes;
@@ -750,6 +853,9 @@ class CoreService {
       nodes,
       mode: _lastApplyMode,
       selectedNodeName: selectedNodeName,
+      selectedSubscriptionId:
+          selectedSubscriptionId ?? _lastSelectedSubscriptionId,
+      selectedNodeKey: selectedNodeKey ?? _lastSelectedNodeKey,
       autoSelect: autoSelect,
       egressPreference: _lastEgressPreference,
       customRules: _lastCustomRules,
@@ -792,9 +898,23 @@ class CoreService {
     if (nodes == null) return ProbeRebuildResult.notNeeded;
     Node? selected;
     for (final node in nodes) {
-      if (node.name == selectedNodeName) {
+      if (_lastSelectedNodeKey != null &&
+          (node.dedupKey == _lastSelectedNodeKey ||
+              node.originDedupKey == _lastSelectedNodeKey) &&
+          (_lastSelectedSubscriptionId == null ||
+              node.subscriptionId == _lastSelectedSubscriptionId)) {
         selected = node;
         break;
+      }
+    }
+    if (selected == null) {
+      for (final node in nodes) {
+        if (node.name == selectedNodeName &&
+            (_lastSelectedSubscriptionId == null ||
+                node.subscriptionId == _lastSelectedSubscriptionId)) {
+          selected = node;
+          break;
+        }
       }
     }
     if (selected == null) return ProbeRebuildResult.notNeeded;
@@ -830,6 +950,8 @@ class CoreService {
       nodes,
       mode: _lastApplyMode,
       selectedNodeName: selectedNodeName,
+      selectedSubscriptionId: _lastSelectedSubscriptionId,
+      selectedNodeKey: _lastSelectedNodeKey,
       autoSelect: _lastAutoSelect,
       egressPreference: _lastEgressPreference,
       customRules: _lastCustomRules,
@@ -1177,6 +1299,8 @@ class CoreService {
         nodes,
         mode: _lastApplyMode,
         selectedNodeName: _lastSelectedNodeName,
+        selectedSubscriptionId: _lastSelectedSubscriptionId,
+        selectedNodeKey: _lastSelectedNodeKey,
         autoSelect: _lastAutoSelect,
         customRules: _lastCustomRules,
         tunEnabled: _lastTunEnabled,
@@ -1448,7 +1572,8 @@ class CoreService {
   static String _delayFailureText(ProxyDelayFailure? failure) =>
       switch (failure) {
         ProxyDelayFailure.notFound => tr('节点不在运行配置里'),
-        ProxyDelayFailure.timeout => tr('拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，建议换个节点或点「重新拨测」再试一次'),
+        ProxyDelayFailure.timeout => tr('拨测超时（10 秒无响应，已重试一次）：节点响应慢或不通，建议换个节点或点「重新拨测」再试一次',
+        ),
         ProxyDelayFailure.apiUnreachable => tr('控制接口无响应'),
         // 0.1.51：接口接了请求但没回音／回了怪东西，各给一句自己的原因。
         ProxyDelayFailure.apiTimeout => tr('控制接口响应超时'),
@@ -1464,7 +1589,10 @@ class CoreService {
   Future<void> start({bool isRetry = false, int? expectedGeneration}) {
     if (!isRetry) _operationGeneration++;
     return _enqueueOperation(
-      () => _startLocked(isRetry: isRetry, expectedGeneration: expectedGeneration),
+      () => _startLocked(
+        isRetry: isRetry,
+        expectedGeneration: expectedGeneration,
+      ),
     );
   }
 
@@ -1487,14 +1615,14 @@ class CoreService {
       _hopAttemptsThisStart = 0;
       _triedHopPorts.clear();
     }
-    if (_status == CoreStatus.starting ||
-        _status == CoreStatus.stopping) {
+    if (_status == CoreStatus.starting || _status == CoreStatus.stopping) {
       await _waitForTerminalStatus();
     }
     if (_status == CoreStatus.started) {
       if (_runningConfigJson == _currentConfigJson) {
         // 显式再 start 同配置：不重调插件，但重新拨测一轮
         // （跳跃预算已清零，探活失败可再试换端口）。
+        await _alignAndroidSelector();
         unawaited(_verifyControlApi());
         return;
       }
@@ -1525,6 +1653,31 @@ class CoreService {
     throw StateError(_lastError ?? tr('代理核心启动失败'));
   }
 
+  /// Android 启动/重载后把运行时 selector 对齐到配置默认节点
+  /// （0.1.102）。只走 Android 分支，Windows/macOS 不调用；
+  /// 对齐失败只记诊断日志，不把已启动核心判失败。
+  Future<void> _alignAndroidSelector() async {
+    if (!Platform.isAndroid || _status != CoreStatus.started) return;
+    final expected = _lastSelectedTag;
+    if (expected == null || expected.isEmpty) return;
+    String? actual;
+    for (var attempt = 0; attempt < 5; attempt++) {
+      actual = await _clashApi.selectedProxy('Proxy');
+      if (actual == expected) return;
+      final result = await _clashApi.selectProxyDetailed('Proxy', expected);
+      if (result.ok) {
+        actual = await _clashApi.selectedProxy('Proxy');
+        if (actual == expected) return;
+      }
+      if (attempt < 4) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+    appendDiagnosticLog(
+      trf('selector 对齐失败：期望 {0}，实际 {1}', [expected, actual ?? tr('未知')]),
+    );
+  }
+
   Future<bool> _startOnceLocked() async {
     // 0.1.97：安卓 VpnService 的 startVpn() 立即返回、状态
     // 事件稍后才投递。必须先订阅再发起、只认本次操作之后
@@ -1535,7 +1688,11 @@ class CoreService {
       CoreStatus.started,
       CoreStatus.error,
     });
-    return _status == CoreStatus.started;
+    if (_status == CoreStatus.started) {
+      await _alignAndroidSelector();
+      return true;
+    }
+    return false;
   }
 
   Future<bool> _reloadLocked() async {
@@ -1543,7 +1700,10 @@ class CoreService {
       CoreStatus.started,
       CoreStatus.error,
     });
-    if (_status == CoreStatus.started) return true;
+    if (_status == CoreStatus.started) {
+      await _alignAndroidSelector();
+      return true;
+    }
     if (_isAlreadyRunningError(_lastError) ||
         _bindPortOf(_lastError ?? '') != null) {
       await Future<void>.delayed(const Duration(seconds: 1));
@@ -1614,7 +1774,8 @@ class CoreService {
       case WindowsServiceStatus.stopped:
         if (!await _plugin.startService()) {
           throw StateError(
-            tr('系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
+            tr('系统服务 Clash Sing Service 启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次',
+            ),
           );
         }
         return;
@@ -1634,7 +1795,8 @@ class CoreService {
         if (afterInstall == WindowsServiceStatus.stopped) {
           if (!await _plugin.startService()) {
             throw StateError(
-              tr('系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次'),
+              tr('系统服务 Clash Sing Service 已安装但启动失败：请在弹出的窗口点“是”允许，或右键客户端选“以管理员身份运行”再试一次',
+              ),
             );
           }
           return;
@@ -1704,7 +1866,9 @@ class CoreService {
     final owner = await _portOwner.findOwner(port);
     if (owner == null) return;
     if (!owner.isSingBox) {
-      _lastError = trf('端口 {0} 被 {1}（PID {2}）占着，代理核心起不来：请先关掉它，再点开关启动。（原始报错：{3}）', [port, owner.imageName, owner.pid, rawError]);
+      _lastError = trf('端口 {0} 被 {1}（PID {2}）占着，代理核心起不来：请先关掉它，再点开关启动。（原始报错：{3}）',
+        [port, owner.imageName, owner.pid, rawError],
+      );
       _status = CoreStatus.error;
       _statusController.add(_status);
       return;
@@ -1742,7 +1906,9 @@ class CoreService {
     }
     _lastError = freed
         ? trf('已回收占着端口 {0} 的旧 sing-box 进程，请再点一次开关启动。', [port])
-        : trf('端口 {0} 被旧版 sing-box（PID {1}）占着，自动回收失败：请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。（原始报错：{2}）', [port, owner.pid, rawError]);
+        : trf('端口 {0} 被旧版 sing-box（PID {1}）占着，自动回收失败：请手动执行 taskkill /F /IM sing-box.exe 后再点开关启动。（原始报错：{2}）',
+            [port, owner.pid, rawError],
+          );
     _status = CoreStatus.error;
     _statusController.add(_status);
   }

@@ -12,7 +12,11 @@ import '../l10n/l10n.dart';
 
 /// 一次配置生成的结果。
 class SingboxConfigResult {
-  const SingboxConfigResult({required this.config, required this.skipped});
+  const SingboxConfigResult({
+    required this.config,
+    required this.skipped,
+    this.selectedTag,
+  });
 
   /// 完整 sing-box 配置（可直接喂给核心）。
   final Map<String, dynamic> config;
@@ -20,6 +24,9 @@ class SingboxConfigResult {
   /// 生成时跳过的节点（`节点名：原因`），界面可提示“ N 个节点暂不支持”，
   /// 不要静默丢节点。
   final List<String> skipped;
+
+  /// selector Proxy 的默认出站 tag（无节点时 null）。
+  final String? selectedTag;
 
   /// 配置 JSON 字符串。
   String toJsonString() => jsonEncode(config);
@@ -321,6 +328,8 @@ class SingboxConfigBuilder {
     List<Node> nodes, {
     RoutingMode mode = RoutingMode.rule,
     String? selectedNodeName,
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
     // 自动选择模式（0.1.45）：只说明本次选择来自自动选择；DNS 策略
     // 不由它定，只跟选中的节点走（见 [dnsStrategyForSelection]）——
     // follow-up：自动选择选中节点后策略同样跟节点族走，不再默认
@@ -337,9 +346,16 @@ class SingboxConfigBuilder {
     // ——系统 DNS 被指到隧道地址 172.19.0.1（助手备份恢复，
     // 见 MacosSystemProxyService.tunDnsServer），查询进隧道
     // 后靠这条接进核心 DNS，不加会被私网旁路直连到隧道
-    // 地址无人应答。安卓/Windows 不传，行为一字不变（hijack
-    // 对在安卓的删除结论不回滚，见 TUN 入站注释）。
+    // 地址无人应答。Windows 不传，行为一字不变。
     bool macosTun = false,
+    // Android TUN 变体（0.1.102）：tunEnabled 且本机是 Android 时
+    // 调用方传 true。sing-box 1.14.4 在 auto_route 下 dns_mode
+    // 缺省即 hijack，libbox 派生 DNS 地址也会经 VPNService
+    // addDnsServer 交给系统；这里显式写 hijack 固定语义，并把
+    // 应用自带解析器发往任意地址的 53 端口查询接进核心 DNS，
+    // 使 DNS 分流、reverse_mapping 与 route 分流保持一致。
+    // Windows/macOS 不传，配置不变。
+    bool androidTun = false,
     bool lanProxy = false,
     int lanProxyPort = mixedPort,
     String? lanProxyUsername,
@@ -364,6 +380,7 @@ class SingboxConfigBuilder {
     bool hostHasGlobalIPv6 = true,
   }) {
     final skipped = <String>[];
+    String? selectedTag;
     final outbounds = <Map<String, dynamic>>[];
     final usedTags = <String>{};
     final nodeTags = <String>[];
@@ -397,7 +414,10 @@ class SingboxConfigBuilder {
         keptNodes,
         nodeTags,
         selectedNodeName: selectedNodeName,
+        selectedSubscriptionId: selectedSubscriptionId,
+        selectedNodeKey: selectedNodeKey,
       );
+      selectedTag = defaultTag;
       outbounds.add({
         'type': 'selector',
         'tag': 'Proxy',
@@ -486,6 +506,14 @@ class SingboxConfigBuilder {
     // ~/workspace/016-invest/p1-sniff.md，0.1.6 不叠加 sniff
     // 改动）；不加回 hijack-dns、不动 DNS、不动栈、不加 fake-ip。
     routeRules.addAll([
+      // Android TUN（0.1.102）：系统 DNS 已指向 libbox 派生地址并
+      // 在路由规则前进入核心 DNS；应用自带解析器或硬编码公共 DNS
+      // 仍会绕过 dns.rules，形成普通 UDP/TCP 53 转发。此规则只按
+      // 目的端口接管这类查询，不依赖 sniff，也不阻断 QUIC/UDP 443。
+      // 放在私网旁路与自定义域名规则之前，保证银行等国内域名先按
+      // geosite-cn 直连解析并写入 reverse_mapping，后续连接再按
+      // 同一域名直连；境外域名则按 dns.final 经代理解析。
+      if (tunEnabled && androidTun) {'port': 53, 'action': 'hijack-dns'},
       // macOS TUN 的 DNS 劫持（0.1.89，见 macosTun 参数
       // 注释）：放 sniff 之前，DNS 查询先接进核心 DNS，
       // 不被私网旁路送去隧道地址直连。
@@ -504,6 +532,8 @@ class SingboxConfigBuilder {
     final dnsDecision = dnsStrategyForSelection(
       keptNodes,
       selectedNodeName,
+      selectedSubscriptionId: selectedSubscriptionId,
+      selectedNodeKey: selectedNodeKey,
       autoSelect: autoSelect,
       egressPreference: egressPreference,
       nodeIPv6Egress: nodeIPv6Egress,
@@ -519,7 +549,13 @@ class SingboxConfigBuilder {
     if (nodeTags.isNotEmpty &&
         mode != RoutingMode.direct &&
         dnsDecision.strategy == 'ipv4_only') {
-      routeRules.insert(0, {'ip_version': 6, 'action': 'reject'});
+      // Android 的 53 端口 DNS 接管必须排在 v6 拒绝之前：应用向
+      // IPv6 公共解析器查询时应先进入核心 DNS 并按 ipv4_only
+      // 返回 A 记录，而不是被当作普通 IPv6 连接直接拒绝。
+      routeRules.insert(tunEnabled && androidTun ? 1 : 0, {
+        'ip_version': 6,
+        'action': 'reject',
+      });
     }
     // 自定义规则插在两条之后、内置规则之前（先命中先走，
     // 用户规则优先于内置规则）；走代理的规则没有节点时不进
@@ -695,6 +731,7 @@ class SingboxConfigBuilder {
 
     return SingboxConfigResult(
       skipped: skipped,
+      selectedTag: selectedTag,
       config: {
         'log': {'level': 'info'},
         'dns': {
@@ -839,12 +876,12 @@ class SingboxConfigBuilder {
               // 路由（见 build 开头的 `tunIPv6RoutesEnabled`）。
               if (!tunIPv6RoutesEnabled)
                 'route_address': ['0.0.0.0/1', '128.0.0.0/1'],
-              // 0.1.3（D 路第 1 步）：原来这里写 'dns_mode': 'hijack'
-              //（2026-11-26 0.1.2 根因 R1，TUN 接管的 DNS 查询劫持
-              // 进本地 DNS，与 route 的 hijack-dns 规则配套），与
-              // 路由那条 hijack-dns 一起删掉——劫持对是同一机制的两
-              // 端，必须一起开关。不写即默认，恢复 0.1.1 行为：
-              // App DNS 恢复成普通 UDP 53 流量走路由规则。
+              // Android 显式固定 dns_mode（0.1.102）：1.14.4 在
+              // auto_route 下缺省已是 hijack，显式写入避免依赖
+              // 缺省值；libbox 据此给出派生 DNS 地址，VPNService
+              // 再经 addDnsServer 交给 Android 系统解析器。其他
+              // 平台不写，保持原配置。
+              if (androidTun) 'dns_mode': 'hijack',
             },
         ],
         'outbounds': outbounds,
@@ -923,15 +960,53 @@ class SingboxConfigBuilder {
   /// selector 的默认节点：[selectedNodeName] 给了且在配置里时用它；
   /// 否则第一个直连节点，没有直连节点时取第一个节点。
   /// [keptNodes] 与 [nodeTags] 一一对应（跳过的节点不在其中）。
+  static Node? _selectedNode(
+    List<Node> nodes,
+    String? selectedNodeName, {
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
+  }) {
+    if (selectedNodeKey != null) {
+      for (final node in nodes) {
+        if ((node.dedupKey == selectedNodeKey ||
+                node.originDedupKey == selectedNodeKey) &&
+            (selectedSubscriptionId == null ||
+                node.subscriptionId == selectedSubscriptionId)) {
+          return node;
+        }
+      }
+    }
+    if (selectedNodeName != null) {
+      if (selectedSubscriptionId != null) {
+        for (final node in nodes) {
+          if (node.name == selectedNodeName &&
+              node.subscriptionId == selectedSubscriptionId) {
+            return node;
+          }
+        }
+      }
+      for (final node in nodes) {
+        if (node.name == selectedNodeName) return node;
+      }
+    }
+    return null;
+  }
+
   static String _defaultNodeTag(
     List<Node> keptNodes,
     List<String> nodeTags, {
     String? selectedNodeName,
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
   }) {
-    if (selectedNodeName != null) {
-      for (var i = 0; i < keptNodes.length; i++) {
-        if (keptNodes[i].name == selectedNodeName) return nodeTags[i];
-      }
+    final selected = _selectedNode(
+      keptNodes,
+      selectedNodeName,
+      selectedSubscriptionId: selectedSubscriptionId,
+      selectedNodeKey: selectedNodeKey,
+    );
+    if (selected != null) {
+      return nodeTags[keptNodes.indexOf(selected)];
     }
     for (var i = 0; i < keptNodes.length; i++) {
       if (keptNodes[i].source == NodeSource.direct) return nodeTags[i];
@@ -959,15 +1034,18 @@ class SingboxConfigBuilder {
   static NodeIPv6Egress selectedNodeIPv6Egress(
     List<Node> nodes,
     String? selectedNodeName,
-    Map<String, NodeIPv6Egress> nodeIPv6Egress,
-  ) {
-    if (selectedNodeName == null) return NodeIPv6Egress.unknown;
-    for (final node in nodes) {
-      if (node.name == selectedNodeName) {
-        return nodeIPv6Egress[node.dedupKey] ?? NodeIPv6Egress.unknown;
-      }
-    }
-    return NodeIPv6Egress.unknown;
+    Map<String, NodeIPv6Egress> nodeIPv6Egress, {
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
+  }) {
+    final node = _selectedNode(
+      nodes,
+      selectedNodeName,
+      selectedSubscriptionId: selectedSubscriptionId,
+      selectedNodeKey: selectedNodeKey,
+    );
+    if (node == null) return NodeIPv6Egress.unknown;
+    return nodeIPv6Egress[node.dedupKey] ?? NodeIPv6Egress.unknown;
   }
 
   /// 本次选择对应的 DNS 解析策略与决策来源（0.1.45：选哪个入站就走
@@ -1034,6 +1112,8 @@ class SingboxConfigBuilder {
   static ({String strategy, DnsStrategySource source}) dnsStrategyForSelection(
     List<Node> nodes,
     String? selectedNodeName, {
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
     bool autoSelect = false,
     EgressPreference egressPreference = EgressPreference.followNode,
     Map<String, NodeIPv6Egress> nodeIPv6Egress = const {},
@@ -1042,13 +1122,21 @@ class SingboxConfigBuilder {
       return (strategy: 'ipv4_only', source: DnsStrategySource.disabled);
     }
     if (selectedNodeName != null) {
-      if (selectedNodeIPv6Egress(nodes, selectedNodeName, nodeIPv6Egress) ==
+      if (selectedNodeIPv6Egress(
+            nodes,
+            selectedNodeName,
+            nodeIPv6Egress,
+            selectedSubscriptionId: selectedSubscriptionId,
+            selectedNodeKey: selectedNodeKey,
+          ) ==
           NodeIPv6Egress.noIPv6) {
         return (strategy: 'ipv4_only', source: DnsStrategySource.forcedNoIPv6);
       }
       final egressIpVersion = selectedNodeEgressIpVersion(
         nodes,
         selectedNodeName,
+        selectedSubscriptionId: selectedSubscriptionId,
+        selectedNodeKey: selectedNodeKey,
       );
       if (egressIpVersion == EgressIpVersion.v4) {
         return (
@@ -1063,7 +1151,13 @@ class SingboxConfigBuilder {
         );
       }
       if (egressIpVersion == EgressIpVersion.auto) {
-        if (selectedNodeIPv6Egress(nodes, selectedNodeName, nodeIPv6Egress) ==
+        if (selectedNodeIPv6Egress(
+              nodes,
+              selectedNodeName,
+              nodeIPv6Egress,
+              selectedSubscriptionId: selectedSubscriptionId,
+              selectedNodeKey: selectedNodeKey,
+            ) ==
             NodeIPv6Egress.hasIPv6) {
           return (
             strategy: 'prefer_ipv6',
@@ -1081,8 +1175,15 @@ class SingboxConfigBuilder {
       if (egressPreference == EgressPreference.preferIPv6) {
         return (strategy: 'prefer_ipv6', source: DnsStrategySource.preference);
       }
-      for (final node in nodes) {
-        if (node.name == selectedNodeName) {
+      final selectedNode = _selectedNode(
+        nodes,
+        selectedNodeName,
+        selectedSubscriptionId: selectedSubscriptionId,
+        selectedNodeKey: selectedNodeKey,
+      );
+      if (selectedNode != null) {
+        final node = selectedNode;
+        {
           if (isIPv6Node(node)) {
             return (
               strategy: 'prefer_ipv6',
@@ -1096,7 +1197,13 @@ class SingboxConfigBuilder {
           // 优先 v4，能通。探明有 v6 时仍是 `prefer_ipv4`（族决定，
           // v6 通就先试哪个都行）；探明无 v6 时步骤 2 已回
           // `ipv4_only`，不到这里。
-          if (selectedNodeIPv6Egress(nodes, selectedNodeName, nodeIPv6Egress) ==
+          if (selectedNodeIPv6Egress(
+                nodes,
+                selectedNodeName,
+                nodeIPv6Egress,
+                selectedSubscriptionId: selectedSubscriptionId,
+                selectedNodeKey: selectedNodeKey,
+              ) ==
               NodeIPv6Egress.hasIPv6) {
             return (
               strategy: 'prefer_ipv4',
@@ -1123,13 +1230,16 @@ class SingboxConfigBuilder {
   /// 名字不在列表里、或订阅没带档位时返回 null（没有档位）。
   static EgressIpVersion? selectedNodeEgressIpVersion(
     List<Node> nodes,
-    String? selectedNodeName,
-  ) {
-    if (selectedNodeName == null) return null;
-    for (final node in nodes) {
-      if (node.name == selectedNodeName) return node.egressIpVersion;
-    }
-    return null;
+    String? selectedNodeName, {
+    String? selectedSubscriptionId,
+    String? selectedNodeKey,
+  }) {
+    return _selectedNode(
+      nodes,
+      selectedNodeName,
+      selectedSubscriptionId: selectedSubscriptionId,
+      selectedNodeKey: selectedNodeKey,
+    )?.egressIpVersion;
   }
 
   /// 节点在配置里的出站 tag（测速认这个 tag，不是节点名）；

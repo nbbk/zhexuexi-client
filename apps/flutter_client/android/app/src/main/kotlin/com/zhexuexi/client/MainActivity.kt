@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.provider.Settings
 import com.clashsing.flutter_sing_box.FlutterSingBoxPlugin
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -49,6 +50,24 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("LOAD_FAILED", e.message, null)
                     }
+                }
+                "getPrivateDnsMode" -> {
+                    // 诊断只读档位，不读 private_dns_specifier，避免
+                    // 把用户指定的私人 DNS 主机名带进诊断包。
+                    val mode = try {
+                        Settings.Global.getString(
+                            contentResolver,
+                            "private_dns_mode",
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    result.success(
+                        when (mode) {
+                            "off", "opportunistic", "hostname" -> mode
+                            else -> "unknown"
+                        },
+                    )
                 }
                 else -> result.notImplemented()
             }

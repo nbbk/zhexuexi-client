@@ -409,11 +409,9 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
               '--restarted',
             ], mode: ProcessStartMode.detached);
           } else {
-            await Process.start(
-              exe,
-              ['--restarted'],
-              mode: ProcessStartMode.detached,
-            );
+            await Process.start(exe, [
+              '--restarted',
+            ], mode: ProcessStartMode.detached);
           }
           await tray.quitForRestart();
         } catch (_) {
@@ -747,6 +745,8 @@ class _ZhexuexiAppState extends ConsumerState<ZhexuexiApp> {
         nodesState.nodes,
         mode: ref.read(routingModeProvider).mode,
         selectedNodeName: nodesState.selectedNodeName,
+        selectedSubscriptionId: nodesState.selectedSubscriptionId,
+        selectedNodeKey: nodesState.selectedNodeKey,
         autoSelect: nodesState.autoSelectEnabled,
         egressPreference: ref.read(settingsProvider).egressPreference,
         customRules: ref.read(customRulesProvider.notifier).activeRules,

@@ -179,8 +179,21 @@ class VPNService :
                 }
             }
 
-            if (SettingsManager.perAppProxyMode == SettingsManager.Keys.PER_APP_PROXY_INCLUDE) {
-                val appList = SettingsManager.perAppProxyIncludeList
+            val includeAppList = SettingsManager.perAppProxyIncludeList
+            val effectivePerAppProxyMode =
+                if (
+                    SettingsManager.perAppProxyMode ==
+                        SettingsManager.Keys.PER_APP_PROXY_INCLUDE &&
+                    includeAppList.isEmpty()
+                ) {
+                    // 残留的空白名单按关闭处理（0.1.102）：否则既不写
+                    // allowed、也不排除自家包，核心 socket 可能进 TUN。
+                    SettingsManager.Keys.PER_APP_PROXY_DISABLED
+                } else {
+                    SettingsManager.perAppProxyMode
+                }
+            if (effectivePerAppProxyMode == SettingsManager.Keys.PER_APP_PROXY_INCLUDE) {
+                val appList = includeAppList
                 if (appList.isNotEmpty()) {
                     appList.forEach {
                         try {
@@ -190,7 +203,7 @@ class VPNService :
                     }
                     builder.addAllowedApplication(PluginManager.appContext.packageName)
                 }
-            } else if (SettingsManager.perAppProxyMode == SettingsManager.Keys.PER_APP_PROXY_EXCLUDE) {
+            } else if (effectivePerAppProxyMode == SettingsManager.Keys.PER_APP_PROXY_EXCLUDE) {
                 val appList = SettingsManager.perAppProxyExcludeList
                 appList.forEach {
                     try {
@@ -218,7 +231,7 @@ class VPNService :
             // - try/catch：万一某机型拒绝排除自家包，只记一行 WARN、
             //   继续建 TUN（退回今天的行为），不要让一次加排除把整
             //   个 VPN 启动炸掉；logcat 里这行就是真机定罪的证据。
-            if (SettingsManager.perAppProxyMode != SettingsManager.Keys.PER_APP_PROXY_INCLUDE) {
+            if (effectivePerAppProxyMode != SettingsManager.Keys.PER_APP_PROXY_INCLUDE) {
                 val ownPackage = PluginManager.appContext.packageName
                 try {
                     builder.addDisallowedApplication(ownPackage)
