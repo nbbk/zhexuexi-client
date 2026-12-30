@@ -565,16 +565,35 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 默认 60 秒；测试可注入短超时，不用真等 60 秒。
   final Duration fetchGate;
 
-  /// 一轮测速的并发数：2 路并行打 Clash API（2026-11-26 0.1.2
-  /// 根因 B：4 路并发下冷拨号互相抢带宽，一次丢包就越线）。
-  static const int _speedTestConcurrency = 2;
+  /// 一轮测速的并发数（0.1.103：2 → 8 路 worker 池）。
+  ///
+  /// 0.1.2 定 2 路的前提是单地址 5 秒预算、无备用池，4 路冷拨号
+  /// 互相抢带宽、一次丢包就越线；现在有备用池第二地址兜底，
+  /// 批量不通判定也收紧到 5＋3 秒，2 路成了整批耗时的主瓶颈
+  /// （含多个不通节点时按分钟计）。8 路的取舍：同时冷拨号 8 条，
+  /// 本地 NAT／路由器与低配节点机压力上升，延迟值可能因本地
+  /// 出口带宽竞争略偏高（204 小包、各节点独立出站，影响有限）；
+  /// 节点上百时仍有界、不齐发，不打爆本地与节点侧。调度是
+  /// worker 池（测完领下一个，见 [_runSpeedTestWorkers]），
+  /// 不按批等待，快的测完不等慢的。
+  static const int _speedTestConcurrency = 8;
 
-  /// 单个节点测速的服务端超时（毫秒）；Clash API delay 接口
-  /// 按 16 位解析超时，超过 32767 会 400，不要传更大的。
-  /// 10 秒（2026-11-26 0.1.2 根因 B：5 秒单次、无预热、无重试，
-  /// 冷拨号全链路 3–7 RTT 一次丢包就越线；与启动探活 probeTimeout
-  /// 对齐）。
-  static const Duration _speedTestTimeout = Duration(seconds: 10);
+  /// 直连兜底单节点 TCP 握手超时（0.1.103：10 → 5 秒，独立常量）。
+  ///
+  /// TCP 握手正常远小于 5 秒；5 秒还握不上按超时不可达标，
+  /// 不让黑洞地址在直连批量里烧满 10 秒。只管直连兜底
+  /// （[_testDirectOne]），代理拨测预算走备用池的 5 秒／3 秒。
+  static const Duration _directProbeTimeout = Duration(seconds: 5);
+
+  /// 批量测速备用池最多试几个地址（0.1.103）：主地址＋一个独立
+  /// 服务商备用。单点测速不传上限、走完整池子；v6 探测同样走
+  /// 完整池子（全 503 才判无 v6 的语义不变）。
+  static const int _batchPoolMaxAttempts = 2;
+
+  /// 后台 v6 出口探测的并发上限（0.1.103）：最多 2 路同时拨，
+  /// 其余排队（见 [_scheduleV6Probe]）。探测不再与测速本身抢
+  /// 带宽；代价是 v6 角标晚几秒落，不挡延迟结果与进度。
+  static const int _v6ProbeConcurrency = 2;
 
   /// 订阅分组键（0.1.49）：订阅 id 优先（同名不同订阅不混组）；
   /// id 没有时用订阅名；两者都没有时归到同一组（''）。
@@ -629,12 +648,13 @@ class NodesNotifier extends Notifier<NodesState> {
   }
 
   /// 取消进行中的测速（一键/组/自动选择）：在途的单次拨测等它回来
-  /// （不硬杀），下一批不再起；已测出的结果保留，没测到的仍是
-  /// “未测速”。每轮测速开始时清掉；不在测速中时点它什么都不做。
+  /// （不硬杀），worker 不再领新节点；已测出的结果保留，没测到的
+  /// 仍是“未测速”。每轮测速开始时清掉；不在测速中时点它什么
+  /// 都不做。
   bool _speedTestCancelRequested = false;
 
-  /// 点“取消测速”：只置标志，真正停在下一批开始前
-  /// （见 [_testNodeBatch]／[_testDirectBatch] 的批间检查）。
+  /// 点“取消测速”：只置标志，worker 测完在途的那个就停
+  /// （见 [_runSpeedTestWorkers] 的领活检查）。
   void cancelSpeedTest() {
     if (!state.testingSpeed) return;
     _speedTestCancelRequested = true;
@@ -664,12 +684,13 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 超过一个间隔就当过期、现拨补测，不拿旧数充新数。
   static const Duration _groupHistoryFreshWindow = Duration(minutes: 5);
 
-  /// 补拨（0.1.53 方案 A）时池子的超时：只有过期／缺失的少数节点
-  /// 才现拨，用放宽预算（第 1 次 10 秒、后面 5 秒，审查备选 C 只
-  /// 用于补拨分支）——补拨的节点少，放宽不拖整批；预算仍 ≤16 位
-  /// 毫秒上限（/delay 的 timeout 是 int16 毫秒）。
-  static const Duration _retestPoolFirstAttemptTimeout = Duration(seconds: 10);
-  static const Duration _retestPoolAttemptTimeout = Duration(seconds: 5);
+  // 批量补拨预算（0.1.103）：删 0.1.53 的放宽预算（第 1 次 10 秒、
+  // 后面 5 秒、试满 4 地址，不通单条最坏 25 秒）。放宽的前提是
+  // “补拨节点少”，但 history 缺失／全过期／全部重测时补拨就是
+  // 全量，前提不成立。批量与单点同预算（第 1 次 5 秒、后面 3 秒，
+  // 见 [_poolFirstAttemptTimeout]／[_poolAttemptTimeout]），批量
+  // 最多试 [_batchPoolMaxAttempts] 个地址，不通最坏 8 秒判定；
+  // 需要更久冷拨号的慢节点单点测仍走完整池子。
 
   /// 后台重测的间隔（DEV-PLAN §4.3 1-6：每 5 分钟，仅已连接时）。
   static const Duration _retestInterval = Duration(minutes: 5);
@@ -1491,26 +1512,31 @@ class NodesNotifier extends Notifier<NodesState> {
   ///   [probeV6Allowed]，不在这里每节点重算——配置只在测速收尾重建，
   ///   批内核心跑的还是批开始那份配置；每节点重算会在批内刚把选中
   ///   节点标成 noIPv6 后跳掉后面的节点（见 [_batchDnsDecision]）。
+  /// 这次 v6 探测是否直接跳过（不拨测）：门控不允许，或已有新鲜的
+  /// 成功结论。跳过的探测不占并发槽（见 [_runV6Probe]），排队只
+  /// 排真要拨的。
+  bool _v6ProbeSkipped(Node node, {required bool probeV6Allowed}) {
+    if (!probeV6Allowed) return true;
+    // 0.1.47：只有“新鲜的成功结论”（hasIPv6 且 24 小时内）才跳过
+    // 复测；新鲜的失败结论（noIPv6）每次测速都重测——0.1.46 的死
+    // 探测地址会把全部 v6 节点误标成 noIPv6 并锁 24 小时（失败锁
+    // 死），一次抖动或一次探测地址故障就翻不了身。unknown 本来就
+    // 不新鲜（见 [NodeIPv6EgressStore.isFresh] 的口径）。
+    if (node.ipv6Egress != NodeIPv6Egress.hasIPv6) return false;
+    final cached = NodeIPv6EgressRecord(
+      status: node.ipv6Egress,
+      probedAt: node.ipv6EgressAt ?? DateTime.fromMillisecondsSinceEpoch(0),
+    );
+    return NodeIPv6EgressStore.isFresh(cached, DateTime.now());
+  }
+
   Future<void> _probeIPv6Egress(
     Node node, {
     required String tag,
     required ClashApiClient api,
     required bool probeV6Allowed,
   }) async {
-    // 0.1.47：只有“新鲜的成功结论”（hasIPv6 且 24 小时内）才跳过
-    // 复测；新鲜的失败结论（noIPv6）每次测速都重测——0.1.46 的死
-    // 探测地址会把全部 v6 节点误标成 noIPv6 并锁 24 小时（失败锁
-    // 死），一次抖动或一次探测地址故障就翻不了身。unknown 本来就
-    // 不新鲜（见 [NodeIPv6EgressStore.isFresh] 的口径）。
-    final cached = NodeIPv6EgressRecord(
-      status: node.ipv6Egress,
-      probedAt: node.ipv6EgressAt ?? DateTime.fromMillisecondsSinceEpoch(0),
-    );
-    if (node.ipv6Egress == NodeIPv6Egress.hasIPv6 &&
-        NodeIPv6EgressStore.isFresh(cached, DateTime.now())) {
-      return;
-    }
-    if (!probeV6Allowed) return;
+    if (_v6ProbeSkipped(node, probeV6Allowed: probeV6Allowed)) return;
     // 备用池拨测（0.1.47）：按顺序试 [ClashApiClient.ipv6SpeedTestUrls]，
     // 第一个测出延迟就判 hasIPv6、立刻停，不再试后面的；某个地址
     // 503/超时就试下一个。单个地址超时第 1 次 5 秒、后面 3 秒
@@ -1545,9 +1571,41 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 释放会话前等它们跑完（见 [_waitForPendingV6Probes]）。
   final Set<Future<void>> _pendingV6Probes = <Future<void>>{};
 
+  /// v6 探测信号量（0.1.103）：正在拨的路数＋排队等槽的等待者。
+  /// 槽位转移时计数不变（释放直接把槽交给队首），所以在跑路数
+  /// 恒 ≤ [_v6ProbeConcurrency]。
+  int _v6ProbesRunning = 0;
+  final List<Completer<void>> _v6ProbeWaiters = <Completer<void>>[];
+
+  /// 领一个 v6 探测槽：有空位立刻领（检查＋计数同步完成，Dart
+  /// 单线程下不会两个探测同时领到最后一个槽）；没空位排队等
+  /// [_releaseV6ProbeSlot] 把槽转交过来。
+  Future<void> _acquireV6ProbeSlot() async {
+    if (_v6ProbesRunning < _v6ProbeConcurrency) {
+      _v6ProbesRunning++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _v6ProbeWaiters.add(waiter);
+    await waiter.future;
+    // 槽已由释放方转交，_v6ProbesRunning 不变。
+  }
+
+  /// 还一个 v6 探测槽：有人排队就直接转交队首（计数不变），
+  /// 没人排队才减计数。
+  void _releaseV6ProbeSlot() {
+    if (_v6ProbeWaiters.isNotEmpty) {
+      _v6ProbeWaiters.removeAt(0).complete();
+    } else {
+      _v6ProbesRunning--;
+    }
+  }
+
   /// v4 测通后把 v6 探测放到后台（0.1.52）：不占测速并发槽，
   /// [_testOneNode] 在 v4 结果推给界面后即返回；探测跑完把角标
-  /// 写回 state。单点测试也一样（异步即可）。
+  /// 写回 state。单点测试也一样（异步即可）。0.1.103 起探测本身
+  /// 限 [_v6ProbeConcurrency] 路排队，不再几十个一起拨、与测速
+  /// 抢带宽。
   void _scheduleV6Probe(
     Node node, {
     required String tag,
@@ -1567,12 +1625,16 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 后台 v6 探测的执行体：异常全部 catch＋记日志，不向上传播——
   /// 后台任务不许把 App 拖垮。跑完推一次 state，让角标显示出来
   /// （节点对象是共享引用，这里只换列表、复用同一批节点对象）。
+  /// 真要拨的探测先领信号量槽（0.1.103，限 2 路排队）；跳过的
+  /// （门控不允许／新鲜成功结论）不占槽、直接走完。
   Future<void> _runV6Probe(
     Node node, {
     required String tag,
     required ClashApiClient api,
     required bool probeV6Allowed,
   }) async {
+    final needsSlot = !_v6ProbeSkipped(node, probeV6Allowed: probeV6Allowed);
+    if (needsSlot) await _acquireV6ProbeSlot();
     try {
       await _probeIPv6Egress(
         node,
@@ -1583,6 +1645,8 @@ class NodesNotifier extends Notifier<NodesState> {
       state = state.copyWith(nodes: List.of(state.nodes));
     } on Object catch (e) {
       debugPrint('[NodesNotifier] 后台 v6 探测失败：$e');
+    } finally {
+      if (needsSlot) _releaseV6ProbeSlot();
     }
   }
 
@@ -2179,7 +2243,7 @@ class NodesNotifier extends Notifier<NodesState> {
 
   /// 只测一订阅组的节点（首页节点弹窗组头的“测速”入口）。
   ///
-  /// 复用 [_testNodeBatch] 与一键测速同一套逻辑、超时与预热：只清
+  /// 复用 [_testNodeBatch] 与一键测速同一套逻辑与超时：只清
   /// 这一组的延迟标记、只测这一组，不碰其他组、不重排列表。
   /// 进行中按一键测速的规则禁用其他测速入口（[testingSpeed] 为真，
   /// 组头按钮变“测速中…”靠 [testingGroupKey] 认是哪一组）。
@@ -2295,12 +2359,39 @@ class NodesNotifier extends Notifier<NodesState> {
     return true;
   }
 
+  /// worker 池调度（0.1.103）：[_speedTestConcurrency] 个 worker
+  /// 共享一个下标，测完一个立刻领下一个，不按批 `Future.wait`
+  /// （旧调度同批快的要等慢的，队头阻塞白丢吞吐）。结果由
+  /// [testOne] 逐个回填 state。取消语义不变（0.1.49）：在途的
+  /// 等它回来（不硬杀），worker 不再领新节点；已测结果保留。
+  /// 领活的检查＋下标自增同步完成，Dart 单线程下不会两个
+  /// worker 领到同一个节点。代理批量与直连批量共用。
+  Future<void> _runSpeedTestWorkers(
+    List<Node> targets,
+    Future<void> Function(Node node) testOne,
+  ) async {
+    var next = 0;
+    Future<void> worker() async {
+      while (!_speedTestCancelRequested && next < targets.length) {
+        final node = targets[next++];
+        await testOne(node);
+      }
+    }
+
+    final workerCount = targets.length < _speedTestConcurrency
+        ? targets.length
+        : _speedTestConcurrency;
+    await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
+  }
+
   /// 批量测一批节点（testAllSpeeds 与 testGroupSpeeds 共用）：
   /// 0.1.53 方案 A：先读一次 `GET /proxies` 拿组扫测的逐节点
   /// history，新鲜（≤5 分钟）的直接复用（延迟＋测量时间一起进
-  /// state，不再拨测）；缺失或过期的节点才走现有池子补拨（放宽
-  /// 预算，并发仍是 2 路）。调用方负责清延迟标记与 testingSpeed /
-  /// speedTestTotal 的首尾状态，以及测速会话的释放。
+  /// state，不再拨测）；缺失或过期的节点才现拨补测（0.1.103：
+  /// 与单点同预算、最多试 [_batchPoolMaxAttempts] 个地址，
+  /// [_speedTestConcurrency] 路 worker 池）。调用方负责清延迟
+  /// 标记与 testingSpeed / speedTestTotal 的首尾状态，以及
+  /// 测速会话的释放。
   ///
   /// 顺序注意：history 读在门控之前——门控重建要重启核心，组扫测
   /// 的 history 存在核心内存里，重启就没了；先读再重建，读到的
@@ -2326,8 +2417,8 @@ class NodesNotifier extends Notifier<NodesState> {
     // 共用（见 [_batchDnsDecision]）；批内不重算。0.1.47：策略是
     // ipv4_only 且原因是选中节点被标无 v6 时，先临时重建成探测模式
     // 再测（见 [_probeV6AllowedForBatch]），不然失败结论永远翻不了身。
-    // 0.1.50：门控放 warmup 之前——重建要重启核心，warmup 本来就
-    // 会被重启作废；且重建失败时整批不跑，warmup 也不发。
+    // 0.1.50：门控放拨测之前——重建要重启核心，先重建再拨；
+    // 重建失败时整批不跑，一个 delay 调用都不发。
     final probe = await _probeV6AllowedForBatch(allNodes);
     if (probe.rebuildFailed) {
       // 0.1.50：探测模式重建后延迟接口没回来——整批不跑 delay 调用，
@@ -2397,47 +2488,28 @@ class NodesNotifier extends Notifier<NodesState> {
       );
     }
     if (stale.isEmpty) return;
-    // 预热（2026-11-26 0.1.2 根因 B）：开批前先对当前默认出站
-    // （selector `Proxy`）做一次拨测，把冷拨号的首次握手＋落地
-    // 解析＋TLS 提前暖起来，后面的单节点测速就不用全走冷链路。
-    // 预热失败不阻塞测速，只记一行日志。0.1.53：全新鲜时不预热
-    // （一个拨测都不发，批量就是一次 GET /proxies 的事）。
-    final warmup = await api.proxyDelayDetailed(
-      'Proxy',
-      timeout: _speedTestTimeout,
-    );
-    debugPrint(
-      '[NodesNotifier] 测速预热 Proxy：delay=${warmup.delay} '
-      'failure=${warmup.failure}',
-    );
-    // 补拨：只有过期／缺失的节点才现拨（放宽预算：第 1 次 10 秒、
-    // 后面 5 秒，审查备选 C 只用于补拨分支）。并发仍是 2 路——审查
-    // 备选 B（提并发）不采纳：0.1.2 根因 B 定过 4 路并发下冷拨号互相
-    // 抢带宽、一次丢包就越线，“并发不超过 2 路”有测试锁定；补拨的
-    // 节点少，2 路够了。进度从已复用的数接着数。
+    // 0.1.103：删开批串行预热（旧版先对 selector `Proxy` 串行拨
+    // 一次，当前节点不通时整批先干等最坏 10 秒、一个结果都不出）。
+    // 8 路并行冷拨号本身就暖核心，当前节点与其它节点同池并发；
+    // 冷链路丢包由备用池第二地址兜底。
+    // 补拨：只有过期／缺失的节点才现拨，与单点同预算（第 1 次
+    // 5 秒、后面 3 秒）、最多试 [_batchPoolMaxAttempts] 个地址，
+    // 不通最坏 8 秒判定。进度从已复用的数接着数，逐个回填。
     var tested = reused;
-    for (var i = 0; i < stale.length; i += _speedTestConcurrency) {
-      // 取消（0.1.49）：在途的单次拨测等它回来（不硬杀），
-      // 下一批不再起；已测出的结果保留。
-      if (_speedTestCancelRequested) break;
-      final batch = stale.skip(i).take(_speedTestConcurrency).toList();
-      await Future.wait(
-        batch.map((node) async {
-          await _testOneNode(
-            node,
-            allNodes,
-            api: api,
-            probeV6Allowed: probeV6Allowed,
-            retestBudget: true,
-          );
-          tested++;
-          state = state.copyWith(
-            nodes: List.of(allNodes),
-            speedTestedCount: tested,
-          );
-        }),
+    await _runSpeedTestWorkers(stale, (node) async {
+      await _testOneNode(
+        node,
+        allNodes,
+        api: api,
+        probeV6Allowed: probeV6Allowed,
+        maxPoolAttempts: _batchPoolMaxAttempts,
       );
-    }
+      tested++;
+      state = state.copyWith(
+        nodes: List.of(allNodes),
+        speedTestedCount: tested,
+      );
+    });
   }
 
   /// 只测一个节点（节点行延迟芯片点一下触发）。
@@ -2552,41 +2624,36 @@ class NodesNotifier extends Notifier<NodesState> {
   }
 
   /// 直连拨测一批节点（开关关着时移动端测速的兜底，0.1.31）：
-  /// 与 [_testNodeBatch] 同样的并发（[_speedTestConcurrency]）与
-  /// 超时（[_speedTestTimeout]）、同样的进度更新；不同的是每节点
-  /// 只做一次 TCP 握手（不预热、不重试——握手要么通要么不通），
-  /// 结果标 [LatencyKind.direct]、不落盘（直连数不能当代理延迟用）。
+  /// 与 [_testNodeBatch] 同样的 worker 池并发
+  /// （[_speedTestConcurrency] 路，0.1.103）、同样的进度逐个
+  /// 回填与取消语义；不同的是每节点只做一次 TCP 握手（不重试
+  /// ——握手要么通要么不通），结果标 [LatencyKind.direct]、
+  /// 不落盘（直连数不能当代理延迟用）。
   Future<void> _testDirectBatch(List<Node> targets, List<Node> allNodes) async {
     var tested = 0;
-    for (var i = 0; i < targets.length; i += _speedTestConcurrency) {
-      // 取消（0.1.49）：同 [_testNodeBatch]，批间停、在途的等回来。
-      if (_speedTestCancelRequested) break;
-      final batch = targets.skip(i).take(_speedTestConcurrency).toList();
-      await Future.wait(
-        batch.map((node) async {
-          await _testDirectOne(node);
-          tested++;
-          state = state.copyWith(
-            nodes: List.of(allNodes),
-            speedTestedCount: tested,
-          );
-        }),
+    await _runSpeedTestWorkers(targets, (node) async {
+      await _testDirectOne(node);
+      tested++;
+      state = state.copyWith(
+        nodes: List.of(allNodes),
+        speedTestedCount: tested,
       );
-    }
+    });
   }
 
   /// 直连测一个节点：TCP 握手到节点地址:端口，量往返。
   ///
   /// 测到写 [Node.latencyMs]＋口径 direct；探不通标失败，原因
   /// 按探不通分（超时不可达 vs 连接失败）。不落盘（见上）。
+  /// 超时独立 5 秒（[_directProbeTimeout]，0.1.103 由 10 秒收紧）。
   Future<void> _testDirectOne(Node node) async {
     final probe = ref.read(directLatencyProbeProvider);
     final stopwatch = Stopwatch()..start();
-    final ms = await probe.probe(node, timeout: _speedTestTimeout);
+    final ms = await probe.probe(node, timeout: _directProbeTimeout);
     stopwatch.stop();
     if (ms == null) {
       node.latencyFailed = true;
-      node.latencyFailureReason = stopwatch.elapsed >= _speedTestTimeout
+      node.latencyFailureReason = stopwatch.elapsed >= _directProbeTimeout
           ? tr('超时不可达')
           : tr('连接失败');
       return;
@@ -2611,9 +2678,10 @@ class NodesNotifier extends Notifier<NodesState> {
     List<Node> nodes, {
     required ClashApiClient api,
     required bool probeV6Allowed,
-    // 0.1.53：补拨分支用放宽预算（第 1 次 10 秒、后面 5 秒）；
-    // 单点测速与普通批量仍用 5 秒／3 秒（见 [_poolFirstAttemptTimeout]）。
-    bool retestBudget = false,
+    // 0.1.103：批量传 [_batchPoolMaxAttempts]（最多试 2 个地址）；
+    // 单点测速不传、走完整 4 地址池。预算批量与单点同为
+    // 5 秒／3 秒（见 [_poolFirstAttemptTimeout]）。
+    int? maxPoolAttempts,
   }) async {
     final tag = SingboxConfigBuilder.tagForNode(nodes, node);
     if (tag == null) {
@@ -2627,8 +2695,9 @@ class NodesNotifier extends Notifier<NodesState> {
     // v4 测速走备用池（0.1.47）：按顺序试 [ClashApiClient
     // .speedTestUrls]，第一个测出延迟就返回，不再试后面的；第 1 次
     // 尝试超时 5 秒、后面 3 秒（0.1.52：冷拨号多给 2 秒，见
-    // [_poolFirstAttemptTimeout]）；补拨分支第 1 次 10 秒、后面
-    // 5 秒（0.1.53，见 [_retestPoolFirstAttemptTimeout]）。
+    // [_poolFirstAttemptTimeout]）。批量最多试
+    // [_batchPoolMaxAttempts] 个地址（0.1.103，不通最坏 8 秒
+    // 判定），单点走完整池子。
     // 池子本身就是重试——0.1.2 那次“超时重试一次”不用再单拎出来：
     // 第一个地址超时（冷拨号丢包）就试下一个地址，同样是全新拨号，
     // 第二次往往能通；快速 503（拨号失败）也不用等，池子直接试下
@@ -2636,10 +2705,9 @@ class NodesNotifier extends Notifier<NodesState> {
     final pool = await api.proxyDelayPool(
       tag,
       ClashApiClient.speedTestUrls,
-      timeout: retestBudget ? _retestPoolAttemptTimeout : _poolAttemptTimeout,
-      firstTimeout: retestBudget
-          ? _retestPoolFirstAttemptTimeout
-          : _poolFirstAttemptTimeout,
+      timeout: _poolAttemptTimeout,
+      firstTimeout: _poolFirstAttemptTimeout,
+      maxAttempts: maxPoolAttempts,
     );
     final result = pool.result;
     stopwatch.stop();
@@ -2694,7 +2762,7 @@ class NodesNotifier extends Notifier<NodesState> {
   /// 测通了就把结果落盘（0.1.25）。
   ///
   /// 只写成功：失败不写，上次的好结果留着（下次刷新/重启还能恢复）。
-  /// 串行写：[_testNodeBatch] 两路并发，读-改-写要排队，不然两路
+  /// 串行写：[_testNodeBatch] 多路并发，读-改-写要排队，不然多路
   /// 同时读到同一份旧 map、后写的会把先写的盖掉。落盘失败不影响
   /// 测速本身（内存里的结果照常显示，下次测速再写）。
   Future<void> _persistQueue = Future.value();

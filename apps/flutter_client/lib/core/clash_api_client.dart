@@ -343,10 +343,16 @@ class ClashApiClient {
   /// “超时不可达”；第 1 次多给 2 秒，后面几次保持 3 秒）。
   /// 首选地址通了就一次过，不多花一毫秒；只有失败才试下一个。
   ///
+  /// [maxAttempts]（0.1.103）是最多试几个地址：null＝整个池子都试
+  /// （单点测速与 v6 探测）；批量测速传 2（主地址＋一个独立服务商
+  /// 备用），不通节点最坏 5＋3 秒就判定，不再逐个烧满整个池子。
+  /// 超出池子长度按池子长度算，小于 1 按 1 算。
+  ///
   /// 返回第一个成功的结果；全部失败时返回最后一次的结果，并把
-  /// [allFailed] 置 true 当且仅当每一次都是 503（拨号失败）——
+  /// [allFailed] 置 true 当且仅当试过的每一次都是 503（拨号失败）——
   /// v6 池靠它区分“节点真的没 v6”（全 503）与“说不清”（混着超时/
-  /// 不可达，不写缓存）。404（没有这个出站）与核心接口层失败
+  /// 不可达，不写缓存）；v6 池不传 [maxAttempts]，全池语义不变。
+  /// 404（没有这个出站）与核心接口层失败
   /// （apiUnreachable／apiTimeout／apiError，0.1.51）不是
   /// 单个地址的问题，重试别的地址也没用，直接返回，不多试。
   Future<({ProxyDelayResult result, bool allFailed, int attempts})>
@@ -355,11 +361,16 @@ class ClashApiClient {
     List<String> urls, {
     Duration timeout = const Duration(seconds: 3),
     Duration firstTimeout = const Duration(seconds: 5),
+    int? maxAttempts,
   }) async {
+    var limit = urls.length;
+    if (maxAttempts != null && maxAttempts < limit) {
+      limit = maxAttempts < 1 ? 1 : maxAttempts;
+    }
     var allFailed = true;
     var attempts = 0;
     ProxyDelayResult? last;
-    for (var i = 0; i < urls.length; i++) {
+    for (var i = 0; i < limit; i++) {
       attempts++;
       final r = await proxyDelayDetailed(
         proxyName,
@@ -388,6 +399,12 @@ class ClashApiClient {
     return (result: last!, allFailed: allFailed, attempts: attempts);
   }
 
+  /// 整表读 history 的单段超时（0.1.103）：建连／等响应／读体三段
+  /// 各 3 秒（原各 10 秒）。这是本机控制接口，正常毫秒级回；3 秒
+  /// 回不来基本等于接口挂了，按读不到处理、全部现拨，不在开批前
+  /// 干等最坏 30 秒。
+  static const Duration proxiesHistoryTimeout = Duration(seconds: 3);
+
   /// 一次读回全部出站的 urltest 历史（0.1.53 方案 A）：`GET /proxies`。
   ///
   /// 返回 tag → 该出站 history 最新一条（延迟＋测量时间）；读不到／
@@ -403,16 +420,12 @@ class ClashApiClient {
     final client = _httpClientFactory();
     try {
       final uri = Uri.parse('$_baseUrl/proxies');
-      final request = await client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 10));
-      final response = await request.close().timeout(
-        const Duration(seconds: 10),
-      );
+      final request = await client.getUrl(uri).timeout(proxiesHistoryTimeout);
+      final response = await request.close().timeout(proxiesHistoryTimeout);
       final body = await response
           .transform(utf8.decoder)
           .join()
-          .timeout(const Duration(seconds: 10));
+          .timeout(proxiesHistoryTimeout);
       if (response.statusCode != HttpStatus.ok) return null;
       final parsed = jsonDecode(body);
       if (parsed is! Map<String, dynamic>) return null;

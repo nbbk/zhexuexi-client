@@ -48,10 +48,9 @@ void main() {
   test('流式读取：逐帧出数，坏行跳过不中断', () async {
     final baseUrl = await startTrafficServer();
     final client = ClashApiClient(baseUrl: baseUrl);
-    final samples = await client
-        .trafficStream()
-        .toList()
-        .timeout(const Duration(seconds: 5));
+    final samples = await client.trafficStream().toList().timeout(
+      const Duration(seconds: 5),
+    );
     expect(samples.length, 2);
     expect(samples[0].up, 100);
     expect(samples[0].down, 200);
@@ -363,6 +362,52 @@ void main() {
       expect(allFailed, isFalse);
       expect(attempts, 1);
     });
+
+    test('maxAttempts 限最多试 N 个（0.1.103 批量传 2）：第 3 个通也不试', () async {
+      final (baseUrl, tried) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      // 前两个 503、第三个通：批量上限 2 时判定失败，不试第三个。
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [first, first, second],
+        maxAttempts: 2,
+      );
+      expect(result.ok, isFalse);
+      expect(attempts, 2);
+      expect(tried, [first, first]);
+      // 试过的两次全 503，allFailed 按试过的算。
+      expect(allFailed, isTrue);
+    });
+
+    test('不传 maxAttempts 走完整池子（单点／v6 语义不变）', () async {
+      final (baseUrl, tried) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [first, first, second],
+      );
+      expect(result.delay, 55);
+      expect(allFailed, isFalse);
+      expect(attempts, 3);
+      expect(tried, [first, first, second]);
+    });
+
+    test('maxAttempts 超出池长按池长、小于 1 按 1', () async {
+      final (baseUrl, tried) = await startPoolServer();
+      final client = ClashApiClient(baseUrl: baseUrl);
+      final over = await client.proxyDelayPool('good-node', [
+        first,
+        second,
+      ], maxAttempts: 99);
+      expect(over.result.delay, 55);
+      expect(over.attempts, 2);
+      final under = await client.proxyDelayPool('good-node', [
+        first,
+        second,
+      ], maxAttempts: 0);
+      expect(under.attempts, 1);
+      expect(tried, [first, second, first]);
+    });
   });
 
   group('proxyDelayPool 按次超时（0.1.52）', () {
@@ -385,10 +430,7 @@ void main() {
               segments[2] == 'delay') {
             final url = request.uri.queryParameters['url'] ?? '';
             final requestedTimeoutMs =
-                int.tryParse(
-                  request.uri.queryParameters['timeout'] ?? '',
-                ) ??
-                0;
+                int.tryParse(request.uri.queryParameters['timeout'] ?? '') ?? 0;
             tried.add(url);
             timeouts.add(request.uri.queryParameters['timeout'] ?? '');
             MapEntry<String, (int, int, String)>? hit;
@@ -456,11 +498,10 @@ void main() {
       });
       final client = ClashApiClient(baseUrl: baseUrl);
       final stopwatch = Stopwatch()..start();
-      final (:result, :allFailed, :attempts) =
-          await client.proxyDelayPool(
-            'good-node',
-            [slowOk],
-          );
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [slowOk],
+      );
       stopwatch.stop();
       // 旧的 3 秒会在 3 秒时 408；5 秒等到了 4 秒的响应。
       expect(result.delay, 77);
@@ -479,11 +520,10 @@ void main() {
         'slow-ok.example': (4000, HttpStatus.ok, '{"delay":77}'),
       });
       final client = ClashApiClient(baseUrl: baseUrl);
-      final (:result, :allFailed, :attempts) =
-          await client.proxyDelayPool(
-            'good-node',
-            [slowDead, slowOk],
-          );
+      final (:result, :allFailed, :attempts) = await client.proxyDelayPool(
+        'good-node',
+        [slowDead, slowOk],
+      );
       // 第 1 次 5 秒：4 秒拿到 503，试下一个；第 2 次 3 秒：4 秒
       // 的响应没等到就 408，池子走完判超时。
       expect(result.ok, isFalse);
@@ -531,9 +571,8 @@ void main() {
 }
 ''';
       final baseUrl = await startProxiesServer(body: body);
-      final history = await ClashApiClient(
-        baseUrl: baseUrl,
-      ).getProxiesHistory();
+      final history = await ClashApiClient(baseUrl: baseUrl)
+          .getProxiesHistory();
       expect(history, isNotNull);
       // 只有两条有效：delay 为 0（sing-box 错误信号）、时间戳坏的、
       // history 为空／没有 history 的都丢掉。
@@ -579,6 +618,37 @@ void main() {
       expect(
         await ClashApiClient(baseUrl: notJson).getProxiesHistory(),
         isNull,
+      );
+    });
+
+    test('接口挂起 3 秒就放弃（0.1.103 三段超时 10→3 秒）', () async {
+      // 三段共用同一个 3 秒常量。
+      expect(ClashApiClient.proxiesHistoryTimeout, const Duration(seconds: 3));
+      // 服务器接了请求但迟迟不回响应头：等响应那段 3 秒超时，
+      // 返回 null（调用方全部现拨），不在开批前干等 10 秒。
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        await Future<void>.delayed(const Duration(seconds: 10));
+        try {
+          request.response.write('{"proxies": {}}');
+          await request.response.close();
+        } catch (_) {}
+      });
+      final stopwatch = Stopwatch()..start();
+      final history = await ClashApiClient(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+      ).getProxiesHistory();
+      stopwatch.stop();
+      expect(history, isNull);
+      expect(
+        stopwatch.elapsed >= const Duration(seconds: 3),
+        isTrue,
+        reason: '等满 3 秒才放弃，不是立刻报错',
+      );
+      expect(
+        stopwatch.elapsed < const Duration(seconds: 6),
+        isTrue,
+        reason: '3 秒量级放弃，不是旧的 10 秒',
       );
     });
   });
@@ -798,9 +868,7 @@ void main() {
           await request.response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       final result = await client.proxyDelayDetailed(
         'good-node',
         timeout: const Duration(seconds: 10),
@@ -830,9 +898,7 @@ void main() {
           await response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       expect(await client.getConnections(), [
         'Proxy → 直连节点 → direct',
         'direct',
@@ -869,9 +935,7 @@ void main() {
           await response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       final entries = await client.getConnectionEntries();
       expect(entries.length, 3);
       expect(entries[0].chains.first, '美国01-hy2-443-A');
@@ -912,9 +976,7 @@ void main() {
           await response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       final entries = await client.getConnectionEntries();
       expect(entries.length, 4);
       expect(entries[0].network, 'tcp');
@@ -953,9 +1015,7 @@ void main() {
           await response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       final entries = await client.getConnectionEntries();
       expect(entries.length, 5);
       expect(entries[0].network, 'tcp');
@@ -990,9 +1050,7 @@ void main() {
           await response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       final direct = await client.queryDns('www.baidu.com');
       expect(direct.ok, isTrue);
       expect(direct.latencyMs, isNotNull);
@@ -1026,9 +1084,7 @@ void main() {
           await request.response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       expect(await client.ping(), isTrue);
     });
 
@@ -1040,9 +1096,7 @@ void main() {
           await request.response.close();
         } catch (_) {}
       });
-      final client = ClashApiClient(
-        baseUrl: 'http://127.0.0.1:${server.port}',
-      );
+      final client = ClashApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
       expect(await client.ping(), isFalse);
       final probe = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final port = probe.port;
